@@ -157,6 +157,7 @@ document.addEventListener('keydown', async e => {
 });
 
 /* ---------------- updates ---------------- */
+setInterval(() => { if (!$('#updBtn')) checkUpdate(); }, 20 * 60 * 1000);  // look for updates every 20 min
 async function checkUpdate() {
   try {
     const v = await api('/api/version'); S.version = v.version;

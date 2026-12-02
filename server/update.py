@@ -28,17 +28,28 @@ def _v(s):
         return (0,)
 
 
+def _fetch_text(path, timeout=6):
+    """Read a file from the repo. GitHub API first (always fresh), raw CDN as fallback (can lag ~5 min)."""
+    import base64, time as _t
+    try:
+        url = f"https://api.github.com/repos/{REPO}/contents/{path}?ref={BRANCH}"
+        with urllib.request.urlopen(urllib.request.Request(url, headers={**UA, "Accept": "application/vnd.github+json"}),
+                                    timeout=timeout) as r:
+            return base64.b64decode(json.loads(r.read())["content"]).decode()
+    except Exception:
+        url = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/{path}?t={int(_t.time())}"
+        with urllib.request.urlopen(urllib.request.Request(url, headers={**UA, "Cache-Control": "no-cache"}),
+                                    timeout=timeout) as r:
+            return r.read().decode()
+
+
 def remote_version(timeout=6):
-    url = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/VERSION"
-    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
-        return r.read().decode().strip()
+    return _fetch_text("VERSION", timeout).strip()
 
 
 def remote_notes(timeout=6):
     try:
-        url = f"https://raw.githubusercontent.com/{REPO}/{BRANCH}/CHANGELOG.md"
-        with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
-            return r.read().decode()[:3000]
+        return _fetch_text("CHANGELOG.md", timeout)[:3000]
     except Exception:
         return ""
 
