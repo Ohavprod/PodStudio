@@ -1,0 +1,125 @@
+"""Project storage: each project is a folder with project.json + media/cache/exports."""
+import json, os, time, uuid, threading, shutil
+from pathlib import Path
+
+BASE = Path(os.environ.get("PODSTUDIO_HOME", Path.home() / "PodStudio"))
+PROJECTS = BASE / "projects"
+PROJECTS.mkdir(parents=True, exist_ok=True)
+_lock = threading.RLock()
+
+SPEAKER_COLORS = ["#FFFFFF", "#FFD84D", "#7FE3FF", "#FF9EC7", "#B4FF8A", "#FFB070"]
+
+DEFAULT_SETTINGS = {
+    "format": "9:16",          # 9:16 | 16:9 | 1:1
+    "height": 1920,
+    "fps": 30,
+    "intro_split": 6.0,        # seconds of shared (split/wide) shot at the start
+    "min_shot": 2.0,           # minimum seconds per shot
+    "switch_delay": 0.5,       # new speaker must talk this long before cutting
+    "punch_in": True,          # alternate wide/close-up during long monologues
+    "punch_every": 9.0,
+    "zoom": 1.18,
+    "overlap_split": True,     # both talk at once -> split / wide
+    "sub_enabled": True,
+    "sub_size": 90,            # px at 1080 width
+    "sub_pos": 0.70,           # vertical position (0 top .. 1 bottom), center of text
+    "sub_max_words": 4,
+    "sub_max_chars": 22,
+    "sub_font": "Heebo ExtraBold",
+    "sub_outline": 5,
+    "sub_box": False,
+    "loudnorm": True,
+    "lufs": -14,
+    "whisper_model": "ivrit-ai/whisper-large-v3-turbo-ct2",
+    "intro_file": None,
+    "clean_on": True,          # audio cleanup
+    "clean_nr": 10,            # hiss / broadband noise reduction (dB)
+    "clean_gate": True,        # lower each mic when its speaker isn't talking
+    "clean_floor": -18,        # how much to lower (dB)
+    "clean_hpf": 80,           # high-pass (Hz), 0 = off
+}
+
+
+def _pdir(pid):
+    return PROJECTS / pid
+
+
+def new_project(name):
+    pid = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
+    d = _pdir(pid)
+    for sub in ("media", "cache", "exports", "proxies"):
+        (d / sub).mkdir(parents=True, exist_ok=True)
+    p = {
+        "id": pid, "name": name or "פרק חדש", "created": time.time(),
+        "speakers": [
+            {"id": "s1", "name": "מנחה", "color": SPEAKER_COLORS[0]},
+            {"id": "s2", "name": "אורח", "color": SPEAKER_COLORS[1]},
+        ],
+        "cameras": [], "audio": [],
+        "sync": None, "activity": None,
+        "segments": [], "subtitles": [],
+        "settings": dict(DEFAULT_SETTINGS),
+        "status": {},
+    }
+    save(p)
+    return p
+
+
+def load(pid):
+    with _lock:
+        p = json.loads((_pdir(pid) / "project.json").read_text("utf-8"))
+    s = dict(DEFAULT_SETTINGS); s.update(p.get("settings") or {}); p["settings"] = s
+    return p
+
+
+def save(p, write_pod=True):
+    with _lock:
+        f = _pdir(p["id"]) / "project.json"
+        tmp = f.with_suffix(".tmp")
+        tmp.write_text(json.dumps(p, ensure_ascii=False, indent=1), "utf-8")
+        os.replace(tmp, f)
+        if write_pod and p.get("pod_path"):
+            try:  # keep the user's .pod file always up to date
+                from . import podfile
+                podfile.write(p)
+            except Exception:
+                pass
+
+
+def update(pid, fn):
+    """Atomic read-modify-write."""
+    with _lock:
+        p = load(pid)
+        fn(p)
+        save(p)
+        return p
+
+
+def list_projects():
+    out = []
+    for d in sorted(PROJECTS.iterdir(), reverse=True):
+        f = d / "project.json"
+        if f.exists():
+            try:
+                p = json.loads(f.read_text("utf-8"))
+                out.append({"id": p["id"], "name": p["name"], "created": p["created"],
+                            "cameras": len(p["cameras"]), "audio": len(p["audio"]),
+                            "duration": (p.get("sync") or {}).get("duration"), "pod_path": p.get("pod_path"),
+                            "thumb": next((c.get("thumb") for c in p["cameras"] if c.get("thumb")), None)})
+            except Exception:
+                pass
+    return out
+
+
+def delete_project(pid):
+    shutil.rmtree(_pdir(pid), ignore_errors=True)
+
+
+def path(pid, *parts):
+    return _pdir(pid).joinpath(*parts)
+
+
+def media_path(p, item):
+    """Absolute path of a media item (copied into project or linked by path)."""
+    f = item["file"]
+    return Path(f) if os.path.isabs(f) else _pdir(p["id"]) / f

@@ -1,0 +1,1066 @@
+/* PodStudio – frontend (vanilla JS) */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const PAL = ['#c26a2d', '#3d73c2', '#7b59b8', '#2f8a7e', '#b24f7c', '#9a8c2c'];
+const SPLIT_COLOR = '#5b6270';
+const SUBCOLORS = ['#FFFFFF', '#FFD84D', '#7FE3FF', '#FF9EC7', '#B4FF8A'];
+
+async function api(path, method = 'GET', body) {
+  const o = { method, headers: {} };
+  if (body !== undefined) { o.headers['content-type'] = 'application/json'; o.body = JSON.stringify(body); }
+  const r = await fetch(path, o);
+  if (!r.ok) { let d = r.statusText; try { d = (await r.json()).detail || d; } catch (e) { } throw new Error(d); }
+  return r.json();
+}
+function toast(msg, ms = 2600) { const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), ms); }
+function tc(t, frac = true) {
+  t = Math.max(0, t || 0);
+  const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = Math.floor(t % 60), f = Math.floor((t % 1) * 30);
+  const p = n => String(n).padStart(2, '0');
+  return `${p(h)}:${p(m)}:${p(s)}${frac ? ':' + p(f) : ''}`;
+}
+const tcs = t => tc(t, false).replace(/^00:/, '');
+function debounce(fn, ms) { let id; return (...a) => { clearTimeout(id); id = setTimeout(() => fn(...a), ms); }; }
+
+const I = (d, extra = '') => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" ${extra}>${d}</svg>`;
+const ICON = {
+  play: I('<path d="M7 4.5v15l12-7.5z" fill="currentColor"/>'),
+  pause: I('<path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" fill="currentColor" stroke="none"/>'),
+  start: I('<path d="M6 5v14M18 5 9 12l9 7z" fill="currentColor"/>'),
+  end: I('<path d="M18 5v14M6 5l9 7-9 7z" fill="currentColor"/>'),
+  back: I('<path d="M11 6 5 12l6 6M19 6l-6 6 6 6"/>'),
+  fwd: I('<path d="m13 6 6 6-6 6M5 6l6 6-6 6"/>'),
+  wand: I('<path d="m4 20 11-11M14 4v2M19 9h2M17.5 5.5 19 4M17.5 12.5 19 14M10 5.5 8.5 4"/><path d="m13 8 3 3"/>'),
+  plus: I('<path d="M12 5v14M5 12h14"/>'),
+  cam: I('<rect x="3" y="6" width="13" height="12" rx="2"/><path d="m16 10 5-3v10l-5-3z"/>'),
+  mic: I('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>'),
+  trash: I('<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>'),
+  dl: I('<path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/>'),
+  folder: I('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),
+  cut: I('<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M8 7.5 20 18M8 16.5 20 6"/>'),
+  zoom: I('<circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5M11 8v6M8 11h6"/>'),
+  undo: I('<path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/>'),
+  join: I('<path d="M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4"/>'),
+  swap: I('<path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>'),
+  film: I('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>'),
+  media: I('<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>'),
+  cc: I('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 10.5a2 2 0 1 0 0 3M17 10.5a2 2 0 1 0 0 3"/>'),
+  out: I('<path d="M12 15V3m0 0L8 7m4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>'),
+  link: I('<path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/>'),
+  flag: I('<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>'),
+  check: I('<path d="m5 12 5 5 9-10"/>'),
+  x: I('<path d="M6 6l12 12M18 6 6 18"/>'),
+  alert: I('<path d="M12 4 2.5 20h19z"/><path d="M12 10v4M12 17v.5"/>'),
+  search: I('<circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/>'),
+  merge: I('<path d="M12 4v8m0 0-4 4m4-4 4 4"/><path d="M6 20h12"/>'),
+  imp: I('<path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/>'),
+  grid: I('<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/>'),
+  rec: I('<circle cx="12" cy="12" r="6" fill="currentColor" stroke="none"/>'),
+};
+
+/* ---------------- modal ---------------- */
+function modal({ title, text = '', input = null, ok = 'אישור', cancel = 'ביטול', danger = false }) {
+  return new Promise(res => {
+    const bg = document.createElement('div'); bg.className = 'modalbg';
+    bg.innerHTML = `<div class="modal"><div class="mh">${esc(title)}</div><div class="mb">${esc(text)}${input !== null ? `<input type="text" value="${esc(input)}">` : ''}</div>
+      <div class="mf">${cancel ? `<button class="btn" data-c>${cancel}</button>` : ''}<button class="btn ${danger ? 'danger' : 'pri'}" data-o>${ok}</button></div></div>`;
+    document.body.appendChild(bg);
+    const inp = $('input', bg); if (inp) { inp.focus(); inp.select(); }
+    const close = v => { bg.remove(); res(v); };
+    $('[data-o]', bg).onclick = () => close(inp ? inp.value : true);
+    if ($('[data-c]', bg)) $('[data-c]', bg).onclick = () => close(null);
+    bg.onkeydown = e => { if (e.key === 'Enter') close(inp ? inp.value : true); if (e.key === 'Escape') close(null); };
+    bg.onmousedown = e => { if (e.target === bg) close(null); };
+    if (!inp) $('[data-o]', bg).focus();
+  });
+}
+const ask = (title, text, ok = 'המשך', danger = false) => modal({ title, text, ok, danger });
+
+/* ---------------- state & router ---------------- */
+const S = { p: null, player: null, tl: null, jobsSeen: {}, doneAt: {}, inT: null, outT: null, undo: [] };
+window.addEventListener('hashchange', route);
+window.addEventListener('resize', debounce(() => { if (S.p && /\/(edit|subs)$/.test(location.hash)) route(); }, 300));
+
+async function route() {
+  const h = location.hash.replace(/^#\/?/, '').split('/');
+  $$('#topnav a').forEach(a => a.classList.toggle('on', a.dataset.nav === (h[0] === 'rec' ? 'rec' : 'home')));
+  if (S.player) { S.player.destroy(); S.player = null; }
+  if (S.mini) { S.mini.pause(); S.mini = null; }
+  S.tl = null;
+  if (h[0] !== 'rec') recPage.stop();
+  if (h[0] === 'p' && h[1]) return projectPage(h[1], h[2] || 'media');
+  $('#crumb').innerHTML = '';
+  if (h[0] === 'rec') return recPage.render();
+  return homePage();
+}
+
+/* ---------------- home ---------------- */
+async function homePage(q = '') {
+  const list = await api('/api/projects');
+  S.p = null; renderStatus([]);
+  $('#view').innerHTML = `<div class="home">
+    <div class="nav"><div class="lbl">ספרייה</div><a class="on">${ICON.grid} כל הפרויקטים <span class="spacer"></span><span class="dim">${list.length}</span></a>
+      <a href="#/rec">${ICON.mic} הקלטה חדשה</a></div>
+    <div class="panel"><div class="ph"><span class="t">פרויקטים</span><span class="spacer"></span>
+      <input type="search" id="q" placeholder="חיפוש" value="${esc(q)}" style="height:24px;width:200px">
+      <button class="btn sm" id="openPod">${ICON.folder} פתח קובץ <span dir="ltr">.pod</span></button><button class="btn sm pri" id="newP">${ICON.plus} פרויקט חדש</button></div>
+      <div class="pb"><div class="tiles">
+        <div class="tile new" id="newTile"><div class="th">${ICON.plus}</div><div class="nm">פרויקט חדש</div><div class="mt">פרק חדש מאפס</div></div>
+        ${list.filter(p => !q || p.name.includes(q)).map(p => `<div class="tile" data-id="${p.id}">
+          <div class="th" style="${p.thumb ? `background-image:url('/files/${p.id}/${p.thumb}')` : ''}">${p.thumb ? '' : ICON.film}</div>
+          <div class="nm">${esc(p.name)}</div>
+          <div class="mt">${new Date(p.created * 1000).toLocaleDateString('he-IL')} · ${p.cameras} מצלמות${p.duration ? ' · ' + tcs(p.duration) : ''}</div>
+          ${p.pod_path ? `<div class="mt" dir="ltr" style="text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(p.pod_path)}">${esc(p.pod_path.split(/[\\/]/).pop())}</div>` : ''}
+          <button class="btn sm ico danger del" data-del="${p.id}" title="מחיקה">${ICON.trash}</button></div>`).join('')}
+      </div></div></div></div>`;
+  const create = async () => { const name = await modal({ title: 'פרויקט חדש', text: 'שם הפרק', input: 'פרק חדש', ok: 'צור' }); if (!name) return; const p = await api('/api/projects', 'POST', { name }); location.hash = `#/p/${p.id}/media`; };
+  $('#newP').onclick = create; $('#newTile').onclick = create; $('#openPod').onclick = () => openPod();
+  $('#q').oninput = debounce(e => homePage(e.target.value).then(() => { const i = $('#q'); i.focus(); i.setSelectionRange(99, 99); }), 250);
+  $$('.tile[data-id]').forEach(c => c.onclick = e => { if (!e.target.closest('[data-del]')) location.hash = `#/p/${c.dataset.id}/media`; });
+  $$('[data-del]').forEach(b => b.onclick = async () => {
+    if (!await ask('מחיקת פרויקט', 'הפרויקט וכל הקבצים שהועלו אליו יימחקו לצמיתות.', 'מחק', true)) return;
+    await api('/api/projects/' + b.dataset.del, 'DELETE'); homePage();
+  });
+}
+
+/* ---------------- .pod files ---------------- */
+async function openPod(path) {
+  let r = await api('/api/open_pod', 'POST', path ? { path } : {}).catch(e => { toast(e.message, 4000); return null; });
+  if (r?.need_path) {
+    const p2 = await modal({ title: 'פתיחת פרויקט', text: 'הנתיב לקובץ ה-‎.pod', input: '', ok: 'פתח' });
+    if (!p2) return; return openPod(p2);
+  }
+  if (!r || r.cancelled) return;
+  if (r.missing?.length) toast('לא נמצאו קבצים: ' + r.missing.join(', ') + '. מוסיפים אותם מחדש במסך המדיה', 6000);
+  location.hash = `#/p/${r.project}/edit`;
+}
+async function saveAs(path) {
+  let r = await api(`/api/projects/${S.p.id}/save_as`, 'POST', path ? { path } : {}).catch(e => { toast(e.message); return null; });
+  if (r?.need_path) {
+    const p2 = await modal({ title: 'שמירת פרויקט', text: 'איפה לשמור? (נתיב מלא לקובץ)', input: `C:\\Podcasts\\${S.p.name}.pod`, ok: 'שמור' });
+    if (!p2) return; return saveAs(p2);
+  }
+  if (!r || r.cancelled) return;
+  toast('נשמר: ' + r.path, 3500);
+  const tab = location.hash.split('/')[3] || 'media';
+  if (S.player) { S.player.destroy(); S.player = null; }
+  projectPage(S.p.id, tab);
+}
+document.addEventListener('keydown', async e => {
+  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS' && S.p) {
+    e.preventDefault();
+    const r = await api(`/api/projects/${S.p.id}/save`, 'POST');
+    if (r.need_save_as) saveAs(); else toast('נשמר');
+  }
+  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyO') { e.preventDefault(); openPod(); }
+});
+
+/* ---------------- updates ---------------- */
+async function checkUpdate() {
+  try {
+    const v = await api('/api/version'); S.version = v.version;
+    const u = await api('/api/update/check');
+    if (!u.update) return;
+    $('#recIndicator').insertAdjacentHTML('beforebegin', `<button class="btn sm on" id="updBtn">${ICON.dl} עדכון ${esc(u.available)} זמין</button>`);
+    $('#updBtn').onclick = async () => {
+      if (!await modal({ title: `עדכון לגרסה ${u.available}`, text: (u.notes || '').replace(/^#.*$/gm, '').trim().slice(0, 600) || 'גרסה חדשה זמינה.', ok: 'עדכן עכשיו' })) return;
+      const bg = document.createElement('div'); bg.className = 'modalbg'; bg.innerHTML = `<div class="modal"><div class="mb row"><span class="spin"></span> מעדכן ומפעיל מחדש…</div></div>`; document.body.appendChild(bg);
+      try { await api('/api/update/apply', 'POST'); } catch (e) { bg.remove(); return toast('העדכון נכשל: ' + e.message, 5000); }
+      const wait = async () => { try { const v2 = await api('/api/version'); if (v2.version) return location.reload(); } catch (e) { } setTimeout(wait, 1500); };
+      setTimeout(wait, 3000);
+    };
+  } catch (e) { }
+}
+
+/* ---------------- project shell ---------------- */
+const TABS = [['media', 'מדיה', 'media'], ['edit', 'עריכה', 'film'], ['subs', 'כתוביות', 'cc'], ['export', 'ייצוא', 'out']];
+async function loadP(pid) { S.p = await api('/api/projects/' + pid); return S.p; }
+const saveP = debounce(async (fields) => { try { await api('/api/projects/' + S.p.id, 'PATCH', fields); } catch (e) { toast('שמירה נכשלה: ' + e.message); } }, 400);
+const saveSegs = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { segments: S.p.segments }), 500);
+const saveSubs = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { subtitles: S.p.subtitles }), 600);
+
+async function projectPage(pid, tab) {
+  if (tab === 'files') tab = 'media';
+  if (!S.p || S.p.id !== pid) { S.inT = S.outT = null; S.undo = []; }
+  const p = await loadP(pid);
+  $('#crumb').innerHTML = `<a href="#/" class="muted">פרויקטים</a><span class="dim">/</span><input id="pname" value="${esc(p.name)}">
+    ${p.pod_path ? `<span class="tag ok" title="${esc(p.pod_path)} · נשמר אוטומטית בכל שינוי">${ICON.check.replace('class="icon"', 'class="icon" style="width:11px;height:11px"')}<span dir="ltr">${esc(p.pod_path.split(/[\\/]/).pop())}</span></span>
+      <button class="btn sm ghost" id="saveAs" title="שמירה בשם אחר">שמור בשם…</button>`
+      : `<button class="btn sm" id="saveAs" title="שמירת הפרויקט כקובץ במחשב (Ctrl+S)">${ICON.dl} שמור כקובץ <span dir="ltr">.pod</span></button>`}`;
+  $('#saveAs').onclick = () => saveAs();
+  $('#pname').onchange = e => { S.p.name = e.target.value; saveP({ name: e.target.value }); };
+  const done = { media: p.cameras.length > 0 && !!p.sync, edit: p.segments.length > 0, subs: p.subtitles.length > 0 };
+  $('#view').innerHTML = `<div class="ws">
+    <div class="pagetabs">${TABS.map(([k, l, ic]) => `<a href="#/p/${pid}/${k}" class="${k === tab ? 'on' : ''}">${ICON[ic]}${l}${done[k] ? '<span class="ck"></span>' : ''}</a>`).join('')}
+      <div class="tools"><button class="btn sm pri" id="autoBtn" title="סנכרון, זיהוי דוברים, מולטיקאם וכתוביות">${ICON.wand} עריכה אוטומטית</button></div></div>
+    <div class="wsbody" id="tab"></div></div>`;
+  $('#autoBtn').onclick = () => runSteps(['sync', 'speakers', 'mix', 'edit', 'subs']);
+  ({ media: mediaTab, edit: editTab, subs: subsTab, export: exportTab })[tab]?.();
+  pollJobs();
+}
+
+async function runSteps(steps) {
+  const p = S.p;
+  if (!p.cameras.length && !p.audio.length) return toast('קודם מייבאים קבצים');
+  if (steps.includes('edit') && p.segments.length && !await ask('עריכה אוטומטית', 'העריכה האוטומטית תחליף את החיתוכים הקיימים בציר הזמן.')) return;
+  try { await api(`/api/projects/${p.id}/run`, 'POST', { steps }); pollJobs(); } catch (e) { toast(e.message); }
+}
+
+/* ---------------- status bar / jobs ---------------- */
+let pollT = null;
+function renderStatus(jobs) {
+  const run = jobs.filter(j => j.status === 'running' || j.status === 'queued');
+  const err = jobs.find(j => j.status === 'error' && !S.jobsSeen[j.id + 'x']);
+  const cur = run[0];
+  const dur = S.p?.sync?.duration;
+  $('#status').innerHTML = `
+    ${cur ? `<div class="job" id="jobBtn"><span class="spin"></span><b style="color:var(--text)">${esc(cur.title)}</b><span>${esc(cur.step || '')}</span><div class="pbar"><i style="width:${Math.round(cur.progress * 100)}%"></i></div><span class="mono">${Math.round(cur.progress * 100)}%</span>${run.length > 1 ? `<span class="dim">+${run.length - 1}</span>` : ''}</div>`
+      : err ? `<div class="job err" id="jobBtn">${ICON.alert} ${esc(err.title)} נכשל – לחץ לפרטים</div>`
+        : `<div class="job" id="jobBtn"><span class="dotok"></span>מוכן</div>`}
+    <span class="spacer"></span>
+    ${S.p ? `<span>${S.p.cameras.length} מצלמות · ${S.p.audio.length} אודיו</span>${dur ? `<span class="mono">${tc(dur, false)}</span>` : ''}<span>${S.p.settings.format}</span>` : ''}
+    <span class="dim">PodStudio ${esc(S.version || '')}</span>`;
+  $('#jobBtn').onclick = () => $('#pop').classList.toggle('on');
+  $('#pop').innerHTML = jobs.length ? jobs.slice(0, 8).map(j => `<div class="it ${j.status}"><div class="h">${j.status === 'running' || j.status === 'queued' ? '<span class="spin"></span>' : j.status === 'done' ? ICON.check : ICON.alert}${esc(j.title)}<span class="spacer"></span>
+      ${j.status === 'running' ? `<button class="btn sm" data-cancel="${j.id}">ביטול</button>` : ''}</div>
+      <div class="pbar"><i style="width:${Math.round((j.status === 'done' ? 1 : j.progress) * 100)}%"></i></div>
+      <div class="lg">${esc([j.error, ...j.log.slice(-6)].filter(Boolean).join('\n'))}</div></div>`).join('') : '<div class="it dim">אין משימות</div>';
+  $$('[data-cancel]').forEach(b => b.onclick = () => api(`/api/jobs/${b.dataset.cancel}/cancel`, 'POST'));
+  if (err) S.jobsSeen[err.id + 'x'] = 0;
+}
+document.addEventListener('mousedown', e => { if (!e.target.closest('#pop,#jobBtn')) $('#pop').classList.remove('on'); });
+
+async function pollJobs() {
+  clearTimeout(pollT);
+  if (!S.p) return;
+  const pid = S.p.id;
+  let jobs = [];
+  try { jobs = await api('/api/jobs?project=' + pid); } catch (e) { }
+  if (!S.p || S.p.id !== pid) return;
+  renderStatus(jobs);
+  let refresh = false;
+  const curTab = (location.hash.split('/')[3]) || 'media';
+  for (const j of jobs) {
+    const prev = S.jobsSeen[j.id];
+    if (prev && prev !== 'done' && j.status === 'done') {
+      if (j.kind === 'pipeline' || curTab === 'media' || (j.kind === 'export' && curTab === 'export')) refresh = true;
+      if (j.kind === 'export') toast('הייצוא הסתיים');
+    }
+    if (prev && prev !== 'error' && j.status === 'error') toast('המשימה נכשלה – פרטים בשורת הסטטוס', 4000);
+    S.jobsSeen[j.id] = j.status;
+  }
+  if (refresh) { if (S.player) { S.player.destroy(); S.player = null; } await projectPage(pid, curTab); return; }
+  const active = jobs.some(j => j.status === 'running' || j.status === 'queued');
+  pollT = setTimeout(pollJobs, active ? 700 : 4000);
+}
+
+/* ---------------- media tab ---------------- */
+function spkName(id) { if (id === 'wide') return 'שוט רחב'; return S.p.speakers.find(s => s.id === id)?.name || '—'; }
+function syncTag(id) {
+  const r = S.p.sync?.sources?.[id];
+  if (!r) return '<span class="tag">לא מסונכרן</span>';
+  if (r.reference) return '<span class="tag acc">ציר ראשי</span>';
+  const off = `<span class="mono">${r.start >= 0 ? '+' : ''}${r.start.toFixed(3)}s</span>`;
+  if (r.manual) return `<span class="tag warn">ידני ${off}</span>`;
+  return `<span class="tag ${r.ok ? 'ok' : 'bad'}" title="ביטחון ${r.confidence}${r.drift ? ' · סטייה ' + (r.drift * 3600).toFixed(2) + ' שנ׳/שעה' : ''}">${r.ok ? ICON.check.replace('class="icon"', 'class="icon" style="width:11px;height:11px"') : '!'} ${off}</span>`;
+}
+function mediaTab() {
+  const p = S.p;
+  const spkOpts = (sel, wide) => `<option value="">—</option>` + p.speakers.map(s => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(s.name)}</option>`).join('') + (wide ? `<option value="wide" ${sel === 'wide' ? 'selected' : ''}>שוט רחב</option>` : '');
+  $('#tab').innerHTML = `<div style="flex:1;display:grid;grid-template-rows:auto 1px 1fr 1px auto;min-height:0">
+    <div class="panel"><div class="ph"><span class="t">משתתפים</span><span class="dim" style="font-weight:400">הצבע הוא צבע הכתוביות של כל דובר</span></div>
+      <div style="padding:8px 10px"><div class="chips" id="spks">${p.speakers.map((s, i) => `<div class="chip"><input type="color" value="${s.color}" data-i="${i}" data-k="color"><input type="text" value="${esc(s.name)}" data-i="${i}" data-k="name">${p.speakers.length > 1 ? `<button class="btn sm ico ghost" data-rm="${i}" title="הסר">${ICON.x}</button>` : ''}</div>`).join('')}
+        <button class="btn sm ghost" id="addSpk">${ICON.plus} דובר</button></div></div></div>
+    <div class="gutter"></div>
+    <div style="display:grid;grid-template-columns:1fr 1px 1fr;min-height:0">
+      <div class="panel dropzone" data-kind="camera"><div class="ph"><span class="t">וידאו</span><span class="dim">${p.cameras.length}</span><span class="spacer"></span><button class="btn sm" data-imp="camera">${ICON.imp} ייבוא</button></div>
+        <div class="pb">${p.cameras.length ? `<table class="tbl"><thead><tr><th></th><th>שם</th><th>משך</th><th>פורמט</th><th>במצלמה</th><th>סנכרון</th><th></th></tr></thead><tbody>
+          ${p.cameras.map((c, i) => `<tr><td style="width:60px"><div class="thumb" style="${c.thumb ? `background-image:url('/files/${p.id}/${c.thumb}');` : ''}box-shadow:inset 0 -2px 0 ${PAL[i % PAL.length]}">${c.thumb ? '' : '<span class="spin"></span>'}</div></td>
+            <td><b>${esc(c.name)}</b></td><td class="mono dim">${tcs(c.duration)}</td><td class="mono dim" style="font-size:11.5px">${c.width}×${c.height} · ${Math.round(c.fps)}p</td>
+            <td><select data-cam="${c.id}">${spkOpts(c.speaker, true)}</select></td><td>${syncTag(c.id)}</td>
+            <td style="width:34px"><button class="btn sm ico ghost danger" data-del="${c.id}" title="הסר">${ICON.trash}</button></td></tr>`).join('')}</tbody></table>`
+      : `<div class="emptyp"><div>${ICON.cam}גוררים לכאן את קבצי המצלמות<br><span style="font-size:12px">MP4 · MOV · MTS</span></div></div>`}</div></div>
+      <div class="gutter"></div>
+      <div class="panel dropzone" data-kind="audio"><div class="ph"><span class="t">אודיו</span><span class="dim">${p.audio.length}</span><span class="spacer"></span><button class="btn sm" data-imp="audio">${ICON.imp} ייבוא</button></div>
+        <div class="pb">${p.audio.length ? `<table class="tbl"><thead><tr><th></th><th>שם</th><th>משך</th><th>ערוצים ושיוך לדובר</th><th>סנכרון</th><th></th></tr></thead><tbody>
+          ${p.audio.map(a => `<tr><td style="width:40px"><button class="btn sm ico" data-listen="${a.id}" title="השמעה">${ICON.play}</button></td><td><b>${esc(a.name)}</b></td><td class="mono dim">${tcs(a.duration)}</td>
+            <td><div class="chmap">${a.channel_map.map((m, ch) => `<label><span class="mono">${ch + 1}</span><select data-aud="${a.id}" data-ch="${ch}">${spkOpts(m)}</select></label>`).join('')}</div></td>
+            <td>${syncTag(a.id)}</td><td style="width:34px"><button class="btn sm ico ghost danger" data-del="${a.id}">${ICON.trash}</button></td></tr>`).join('')}</tbody></table>`
+      : `<div class="emptyp"><div>${ICON.mic}גוררים לכאן את קבצי המיקרופונים<br><span style="font-size:12px">WAV מכרטיס הקול או מהרקורדר. ערוץ נפרד לכל דובר נותן את הזיהוי הכי מדויק</span></div></div>`}</div><div id="mini"></div></div>
+    </div>
+    <div class="gutter"></div>
+    <div class="panel"><div style="display:flex;align-items:center;gap:8px;padding:6px 10px">${ICON.link}<span class="muted" style="white-space:nowrap">הוספה לפי נתיב</span>
+      <input type="text" id="lpath" placeholder="D:\\צילומים\\פרק 3\\cam1.mp4" style="flex:1;direction:ltr;text-align:left;height:26px">
+      <select id="lkind" style="height:26px"><option value="camera">וידאו</option><option value="audio">אודיו</option></select><button class="btn sm" id="lbtn">הוסף</button>
+      <span class="dim" style="font-size:11.5px;white-space:nowrap">בלי להעתיק את הקובץ · Shift+קליק ימני ← "העתק כנתיב"</span></div></div>
+  </div><input type="file" id="fpick" multiple hidden>`;
+
+  $$('#spks input').forEach(inp => inp.onchange = () => { p.speakers[+inp.dataset.i][inp.dataset.k] = inp.value; saveP({ speakers: p.speakers }); });
+  $$('[data-rm]').forEach(b => b.onclick = () => { p.speakers.splice(+b.dataset.rm, 1); api('/api/projects/' + p.id, 'PATCH', { speakers: p.speakers }).then(mediaTab); });
+  $('#addSpk').onclick = () => {
+    const ids = p.speakers.map(s => s.id); let n = 1; while (ids.includes('s' + n)) n++;
+    p.speakers.push({ id: 's' + n, name: 'דובר ' + n, color: SUBCOLORS[p.speakers.length % 5] });
+    api('/api/projects/' + p.id, 'PATCH', { speakers: p.speakers }).then(mediaTab);
+  };
+  $$('[data-cam]').forEach(s => s.onchange = () => { const c = p.cameras.find(c => c.id === s.dataset.cam); c.speaker = s.value; saveP({ cameras: [{ id: c.id, speaker: s.value }] }); });
+  $$('[data-aud]').forEach(s => s.onchange = () => { const a = p.audio.find(a => a.id === s.dataset.aud); a.channel_map[+s.dataset.ch] = s.value || null; api('/api/projects/' + p.id, 'PATCH', { audio: [{ id: a.id, channel_map: a.channel_map }] }); });
+  $$('[data-del]').forEach(b => b.onclick = async () => { if (!await ask('הסרת קובץ', 'להסיר את הקובץ מהפרויקט?', 'הסר', true)) return; S.p = await api(`/api/projects/${p.id}/media/${b.dataset.del}`, 'DELETE'); mediaTab(); renderStatus([]); });
+  $('#lbtn').onclick = async () => { try { await api(`/api/projects/${p.id}/link`, 'POST', { path: $('#lpath').value, kind: $('#lkind').value }); await loadP(p.id); mediaTab(); pollJobs(); } catch (e) { toast(e.message); } };
+  const pick = kind => { const f = $('#fpick'); f.accept = kind === 'camera' ? 'video/*,.mov,.mts,.mxf' : 'audio/*,.wav,.mp3,.m4a,.aif,.aiff,.flac,video/*'; f.onchange = () => uploadFiles([...f.files], kind); f.click(); };
+  $$('[data-imp]').forEach(b => b.onclick = () => pick(b.dataset.imp));
+  $$('[data-listen]').forEach(b => b.onclick = () => miniPlayer(p.audio.find(a => a.id === b.dataset.listen)));
+  $$('.emptyp').forEach(e => e.onclick = () => pick(e.closest('[data-kind]').dataset.kind));
+  bindDrop($$('.dropzone'), (files, kind) => uploadFiles(files, kind));
+}
+function bindDrop(els, fn) {
+  els.forEach(d => {
+    d.ondragover = e => { e.preventDefault(); d.classList.add('hover'); };
+    d.ondragleave = e => { if (!d.contains(e.relatedTarget)) d.classList.remove('hover'); };
+    d.ondrop = e => { e.preventDefault(); d.classList.remove('hover'); fn([...e.dataTransfer.files], d.dataset.kind); };
+  });
+}
+async function uploadFiles(files, kind, after) {
+  for (const f of files) {
+    const st = $('#status'); const prevHTML = st.innerHTML;
+    await new Promise(res => {
+      const x = new XMLHttpRequest();
+      x.open('POST', `/api/projects/${S.p.id}/upload?kind=${kind}`);
+      x.upload.onprogress = e => { st.innerHTML = `<div class="job"><span class="spin"></span><b style="color:var(--text)">מייבא</b><span>${esc(f.name)}</span><div class="pbar"><i style="width:${e.loaded / e.total * 100}%"></i></div><span class="mono">${Math.round(e.loaded / e.total * 100)}%</span></div>`; };
+      x.onload = () => { if (x.status >= 300) { try { toast(JSON.parse(x.responseText).detail); } catch (e) { toast('הייבוא נכשל'); } } res(); };
+      x.onerror = () => { toast('הייבוא נכשל'); res(); };
+      const fd = new FormData(); fd.append('file', f); x.send(fd);
+    });
+    st.innerHTML = prevHTML;
+  }
+  await loadP(S.p.id); (after || mediaTab)(); pollJobs();
+}
+
+/* ---------------- mini player (media tab) ---------------- */
+async function miniPlayer(a, ch = 'all') {
+  const p = S.p, box = $('#mini'); if (!box) return;
+  if (S.mini) { S.mini.pause(); S.mini.src = ''; }
+  const opts = `<option value="all">כל הערוצים</option>` + a.channel_map.map((sid, i) => `<option value="${i}" ${String(i) === String(ch) ? 'selected' : ''}>ערוץ ${i + 1}${sid ? ' · ' + esc(spkName(sid)) : ''}</option>`).join('');
+  box.innerHTML = `<div class="mini"><span class="spin"></span><span class="nm">${esc(a.name)}</span><span class="dim">מכין להשמעה…</span></div>`;
+  let r; try { r = await api(`/api/projects/${p.id}/preview_audio?mid=${a.id}&ch=${ch}&aligned=0`); } catch (e) { box.innerHTML = `<div class="mini">${ICON.alert} ${esc(e.message)}</div>`; return; }
+  const au = new Audio(r.url); S.mini = au;
+  box.innerHTML = `<div class="mini"><button class="btn sm ico pri" id="mPlay">${ICON.pause}</button><span class="nm">${esc(a.name)}</span>
+    <select id="mCh" style="height:24px">${opts}</select><span class="mono dim" id="mT">00:00</span>
+    <input type="range" id="mSeek" min="0" max="1000" value="0" dir="ltr"><span class="mono dim">${tcs(a.duration)}</span>
+    <button class="btn sm ico ghost" id="mClose" title="סגירה">${ICON.x}</button></div>`;
+  au.play();
+  const upd = () => { if (!$('#mT')) return; $('#mT').textContent = tcs(au.currentTime); $('#mSeek').value = au.currentTime / (au.duration || a.duration) * 1000; $('#mPlay').innerHTML = au.paused ? ICON.play : ICON.pause; };
+  au.ontimeupdate = upd; au.onpause = upd; au.onplay = upd;
+  $('#mPlay').onclick = () => au.paused ? au.play() : au.pause();
+  $('#mSeek').oninput = e => { au.currentTime = e.target.value / 1000 * (au.duration || a.duration); };
+  $('#mCh').onchange = e => { const t = au.currentTime; miniPlayer(a, e.target.value).then(() => { if (S.mini) S.mini.currentTime = t; }); };
+  $('#mClose').onclick = () => { au.pause(); box.innerHTML = ''; S.mini = null; };
+}
+
+/* ---------------- player ---------------- */
+function fitStage(fmt, maxW, maxH) {
+  const ar = fmt === '16:9' ? 16 / 9 : fmt === '1:1' ? 1 : 9 / 16;
+  let w = maxW, h = w / ar; if (h > maxH) { h = maxH; w = h * ar; }
+  return [Math.floor(w), Math.floor(h)];
+}
+class Player {
+  constructor(el, p) {
+    this.p = p; this.el = el; this.cbs = []; this.raf = null; this.lastHeavy = 0;
+    const host = el.parentElement;
+    const [w, h] = fitStage(p.settings.format, host.clientWidth - 40, host.clientHeight - 30); this.w = w; this.h = h;
+    el.style.width = w + 'px'; el.style.height = h + 'px'; el.innerHTML = '';
+    this.slots = {};
+    p.cameras.forEach((c, i) => {
+      const slot = document.createElement('div'); slot.className = 'slot';
+      const v = document.createElement('video'); v.muted = true; v.preload = 'auto'; v.playsInline = true;
+      v.src = `/files/${p.id}/${c.proxy || 'media:' + c.id}`;
+      slot.appendChild(v); el.appendChild(slot); this.slots[c.id] = { slot, v, c, i };
+    });
+    this.sub = document.createElement('div'); this.sub.className = 'sub'; el.appendChild(this.sub);
+    this.audio = new Audio(`/files/${p.id}/cache/mix.m4a?v=${Date.now()}`); this.audio.preload = 'auto';
+    this.audio.onerror = () => el.insertAdjacentHTML('beforeend', '<div class="nosrc">אין עדיין מיקס אודיו. מריצים "עריכה אוטומטית".</div>');
+    this.dur = p.sync?.duration || 0;
+    this.audioOnly = !p.cameras.length || !!S.audioMode;
+    const loop = () => { this.frame(); this.raf = requestAnimationFrame(loop); }; loop();
+  }
+  get t() { return this.audio.currentTime || 0; }
+  get playing() { return !this.audio.paused; }
+  seek(t) { t = Math.max(0, Math.min(this.dur - 0.02, t)); this.audio.currentTime = t; if (!this.audioOnly) for (const s of Object.values(this.slots)) this.syncVid(s, t, true); this.frame(true); }
+  toggle() { this.playing ? this.pause() : this.play(); }
+  play() { this.audio.play(); if (this.audioOnly) return; for (const s of Object.values(this.slots)) { this.syncVid(s, this.t, true); s.v.play().catch(() => { }); } }
+  setAudioOnly(v) {
+    this.audioOnly = v;
+    if (v) for (const s of Object.values(this.slots)) s.v.pause();
+    else for (const s of Object.values(this.slots)) { this.syncVid(s, this.t, true); if (this.playing) s.v.play().catch(() => { }); }
+    this.frame(true);
+  }
+  setSource(url) {
+    const t = this.t, was = this.playing;
+    this.audio.pause(); this.audio.src = url;
+    this.audio.addEventListener('loadedmetadata', () => { this.audio.currentTime = t; if (was) this.audio.play(); }, { once: true });
+  }
+  pause() { this.audio.pause(); for (const s of Object.values(this.slots)) s.v.pause(); this.frame(true); }
+  srcTime(c, t) { const r = this.p.sync?.sources?.[c.id] || { start: 0, drift: 0 }; return (t - r.start) / (1 + (r.drift || 0)); }
+  syncVid(s, t, hard) {
+    const tt = this.srcTime(s.c, t);
+    if (tt < 0 || tt > s.c.duration) { s.slot.style.opacity = 0; if (!s.v.paused) s.v.pause(); return; }
+    s.slot.style.opacity = 1;
+    const d = s.v.currentTime - tt;
+    if (hard || Math.abs(d) > 0.25) { s.v.currentTime = tt; s.v.playbackRate = 1; }
+    else if (this.playing) s.v.playbackRate = Math.abs(d) > 0.04 ? (d > 0 ? 0.96 : 1.04) : 1;
+    if (this.playing && s.v.paused) s.v.play().catch(() => { });
+  }
+  layoutShot(seg) {
+    const p = this.p, set = p.settings;
+    for (const s of Object.values(this.slots)) s.slot.style.display = 'none';
+    if (!seg || this.audioOnly) return;
+    const place = (s, x, y, w, h, zoom) => {
+      Object.assign(s.slot.style, { display: 'block', left: x + '%', top: y + '%', width: w + '%', height: h + '%' });
+      const fx = (s.c.fx ?? 0.5) * 100, fy = (s.c.fy ?? 0.4) * 100;
+      s.v.style.objectPosition = `${fx}% ${fy}%`; s.v.style.transformOrigin = `${fx}% ${fy}%`;
+      s.v.style.transform = zoom ? `scale(${set.zoom})` : '';
+    };
+    if (seg.shot === 'split') {
+      const cams = splitCams(p), n = cams.length;
+      cams.forEach((cid, i) => { const s = this.slots[cid]; if (!s) return; if (set.format === '9:16') place(s, 0, i * 100 / n, 100, 100 / n); else place(s, i * 100 / n, 0, 100 / n, 100); });
+    } else if (this.slots[seg.shot]) place(this.slots[seg.shot], 0, 0, 100, 100, seg.zoom);
+  }
+  frame(force) {
+    const t = this.t, now = performance.now();
+    const seg = segAt(this.p.segments, t);
+    const key = (seg ? seg.shot + seg.zoom + seg.start + this.p.settings.format + this.p.settings.zoom : '') + this.audioOnly;
+    if (force || key !== this.lastKey) { this.layoutShot(seg); this.lastKey = key; }
+    if (this.playing && !this.audioOnly && now - this.lastHeavy > 250) { this.lastHeavy = now; for (const s of Object.values(this.slots)) this.syncVid(s, t); }
+    this.drawSub(t);
+    for (const cb of this.cbs) cb(t);
+  }
+  drawSub(t) {
+    const set = this.p.settings, subs = this.p.subtitles; let cur = null;
+    if (set.sub_enabled && subs.length) {
+      let lo = 0, hi = subs.length - 1;
+      while (lo <= hi) { const m = (lo + hi) >> 1; if (subs[m].end <= t) lo = m + 1; else hi = m - 1; }
+      if (subs[lo] && subs[lo].start <= t) cur = subs[lo];
+    }
+    if (!cur) { this.sub.style.display = 'none'; this.curSub = null; return; }
+    this.curSub = cur;
+    const sc = Math.min(this.w, this.h) / 1080, col = this.p.speakers.find(s => s.id === cur.speaker)?.color || '#fff';
+    const o = Math.max(1, set.sub_outline * sc);
+    Object.assign(this.sub.style, {
+      display: 'block', top: (set.sub_pos * 100) + '%', fontSize: (set.sub_size * sc) + 'px', color: col, fontFamily: '"Heebo",sans-serif', fontWeight: 800,
+      textShadow: set.sub_box ? 'none' : [...Array(12)].map((_, k) => { const a = k / 12 * Math.PI * 2; return `${(Math.cos(a) * o).toFixed(1)}px ${(Math.sin(a) * o).toFixed(1)}px 0 #000`; }).join(','),
+    });
+    this.sub.innerHTML = set.sub_box ? `<span style="background:#000a;padding:0 .25em;box-decoration-break:clone;-webkit-box-decoration-break:clone">${esc(cur.text)}</span>` : esc(cur.text);
+  }
+  destroy() { cancelAnimationFrame(this.raf); this.audio.pause(); this.audio.src = ''; for (const s of Object.values(this.slots)) { s.v.pause(); s.v.src = ''; } }
+}
+function segAt(segs, t) {
+  let lo = 0, hi = segs.length - 1;
+  while (lo <= hi) { const m = (lo + hi) >> 1; if (segs[m].end <= t) lo = m + 1; else if (segs[m].start > t) hi = m - 1; else return segs[m]; }
+  return segs[segs.length - 1];
+}
+function segIndex(t) { const s = S.p.segments; for (let i = 0; i < s.length; i++) if (t < s[i].end) return i; return s.length - 1; }
+function splitCams(p) { const out = []; for (const sp of p.speakers) { const c = p.cameras.find(c => c.speaker === sp.id); if (c && !out.includes(c.id)) out.push(c.id); } return out; }
+function shotList(p) {
+  const L = p.cameras.map((c, i) => ({ id: c.id, label: c.name, sub: spkName(c.speaker), color: PAL[i % PAL.length] }));
+  if (splitCams(p).length >= 2) L.push({ id: 'split', label: 'מסך מפוצל', sub: 'כולם', color: SPLIT_COLOR });
+  return L;
+}
+function shotColor(id) { if (id === 'split') return SPLIT_COLOR; const i = S.p.cameras.findIndex(c => c.id === id); return PAL[(i < 0 ? 0 : i) % PAL.length]; }
+function shotName(id) { return id === 'split' ? 'מפוצל' : (S.p.cameras.find(c => c.id === id)?.name || '?'); }
+function spkColor(sid) {
+  if (sid === 'both') return '#80869a';
+  const c = S.p.cameras.find(c => c.speaker === sid); if (c) return shotColor(c.id);
+  const i = S.p.speakers.findIndex(s => s.id === sid); return PAL[(i + 3) % PAL.length];
+}
+
+/* ---------------- transport ---------------- */
+function transportHTML() {
+  return `<div class="transport">
+    <div class="tcd" id="tcode">00:00:00:00</div>
+    <div class="ctl"><button class="btn ghost" id="tStart" title="להתחלה (Home)">${ICON.start}</button><button class="btn ghost" id="tBack" title="5 שנ׳ אחורה">${ICON.back}</button>
+      <button class="btn play" id="playBtn" title="ניגון (רווח)">${ICON.play}</button>
+      <button class="btn ghost" id="tFwd" title="5 שנ׳ קדימה">${ICON.fwd}</button><button class="btn ghost" id="tEnd" title="לסוף (End)">${ICON.end}</button></div>
+    <div class="rt" id="tright"></div></div>`;
+}
+function bindTransport() {
+  const P = S.player;
+  $('#playBtn').onclick = () => P.toggle();
+  $('#tBack').onclick = () => P.seek(P.t - 5); $('#tFwd').onclick = () => P.seek(P.t + 5);
+  $('#tStart').onclick = () => P.seek(0); $('#tEnd').onclick = () => P.seek(P.dur);
+  let lastPlaying = null, lastIO = '';
+  P.cbs.push(t => {
+    $('#tcode').innerHTML = tc(t) + ` <span>/ ${tc(P.dur, false)}</span>`;
+    if (P.playing !== lastPlaying) { lastPlaying = P.playing; $('#playBtn').innerHTML = P.playing ? ICON.pause : ICON.play; }
+    const io = `${S.inT}|${S.outT}`;
+    if (io !== lastIO) { lastIO = io; $('#tright').innerHTML = (S.inT != null || S.outT != null) ? `IN <b>${tc(S.inT ?? 0)}</b> OUT <b>${tc(S.outT ?? P.dur)}</b>` : ''; }
+  });
+}
+
+/* ---------------- timeline ---------------- */
+const TL = { ruler: 24, shotY: 30, shotH: 58, actY: 94, actH: 18, subY: 118, subH: 34, H: 158 };
+class Timeline {
+  constructor(host, player) {
+    this.player = player; this.p = S.p; this.dur = this.p.sync?.duration || 1;
+    host.innerHTML = `<div class="tl"><div class="tlh">
+        <div style="top:0;height:${TL.ruler}px"></div>
+        <div style="top:${TL.shotY - 3}px;height:${TL.shotH + 6}px">וידאו <em>V1</em></div>
+        <div style="top:${TL.actY - 3}px;height:${TL.actH + 6}px">דוברים <em>A</em></div>
+        <div style="top:${TL.subY - 3}px;height:${TL.subH + 6}px">כתוביות <em>ST</em></div></div>
+      <div class="tlscroll"><div class="sp" style="height:${TL.H}px"></div><canvas></canvas></div></div>`;
+    this.sc = $('.tlscroll', host); this.cv = $('canvas', host); this.spc = $('.sp', host);
+    this.cv.style.position = 'absolute'; this.cv.style.top = '0';
+    this.zoom = 1; this.sel = -1; this.H = TL.H;
+    this.resize();
+    this.sc.onscroll = () => { this.cv.style.left = this.sc.scrollLeft + 'px'; this.draw(); };
+    new ResizeObserver(() => this.resize()).observe(this.sc);
+    this.cv.onmousedown = e => this.down(e);
+    this.cv.onmousemove = e => this.hover(e);
+    this.cv.addEventListener('wheel', e => { if (e.ctrlKey || e.metaKey || e.altKey) { e.preventDefault(); this.setZoom(this.zoom * (e.deltaY < 0 ? 1.25 : 0.8), e); } else if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); this.sc.scrollLeft += e.deltaY; } }, { passive: false });
+    player.cbs.push(t => { this.follow(t); this.draw(); });
+  }
+  get pps() { return (this.sc.clientWidth / this.dur) * this.zoom; }
+  resize() {
+    const dpr = window.devicePixelRatio || 1; this.W = this.sc.clientWidth; if (!this.W) return;
+    this.cv.width = this.W * dpr; this.cv.height = this.H * dpr; this.cv.style.width = this.W + 'px'; this.cv.style.height = this.H + 'px';
+    this.ctx = this.cv.getContext('2d'); this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.spc.style.width = Math.max(this.W, this.dur * this.pps) + 'px'; this.draw();
+  }
+  setZoom(z, e) {
+    const x = e ? e.offsetX : this.W / 2, t = this.xToT(x);
+    this.zoom = Math.max(1, Math.min(400, z)); this.spc.style.width = (this.dur * this.pps) + 'px';
+    this.sc.scrollLeft = t * this.pps - x; this.cv.style.left = this.sc.scrollLeft + 'px'; this.draw();
+    const zr = $('#tlzoom'); if (zr) zr.value = Math.log(this.zoom) / Math.log(400) * 100;
+  }
+  xToT(x) { return (x + this.sc.scrollLeft) / this.pps; }
+  tToX(t) { return t * this.pps - this.sc.scrollLeft; }
+  follow(t) { if (!this.player.playing) return; const x = this.tToX(t); if (x > this.W * 0.9 || x < 0) this.sc.scrollLeft = t * this.pps - this.W * 0.1; }
+  inShots(y) { return y >= TL.shotY && y <= TL.shotY + TL.shotH; }
+  boundaryAt(x) { const s = this.p.segments; for (let i = 1; i < s.length; i++) if (Math.abs(this.tToX(s[i].start) - x) < 5) return i; return -1; }
+  hover(e) { this.cv.style.cursor = this.inShots(e.offsetY) && this.boundaryAt(e.offsetX) > 0 ? 'ew-resize' : 'default'; }
+  down(e) {
+    const y = e.offsetY, x = e.offsetX, segs = this.p.segments;
+    const b = this.inShots(y) ? this.boundaryAt(x) : -1;
+    const loc = ev => { const r = this.cv.getBoundingClientRect(); return this.xToT(ev.clientX - r.left); };
+    if (b > 0) {
+      pushUndo();
+      const move = ev => { let t = Math.max(segs[b - 1].start + 0.2, Math.min(segs[b].end - 0.2, loc(ev))); segs[b - 1].end = segs[b].start = Math.round(t * 100) / 100; this.player.seek(t); };
+      const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); saveSegs(); };
+      addEventListener('mousemove', move); addEventListener('mouseup', up); return;
+    }
+    const t = this.xToT(x);
+    this.sel = this.inShots(y) ? segIndex(t) : -1; refreshShotRows();
+    this.player.seek(t);
+    const move = ev => this.player.seek(loc(ev));
+    const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); };
+    addEventListener('mousemove', move); addEventListener('mouseup', up);
+  }
+  draw() {
+    const c = this.ctx, W = this.W, p = this.p; if (!c) return;
+    const pps = this.pps, t0 = this.xToT(0), t1 = this.xToT(W);
+    c.clearRect(0, 0, W, this.H);
+    // track lanes
+    c.fillStyle = '#1b1c1f'; c.fillRect(0, TL.shotY - 3, W, TL.shotH + 6); c.fillRect(0, TL.subY - 3, W, TL.subH + 6);
+    c.fillStyle = '#18191c'; c.fillRect(0, TL.actY - 3, W, TL.actH + 6);
+    c.fillStyle = '#0d0e10'; [TL.shotY + TL.shotH + 3, TL.actY + TL.actH + 3, TL.subY + TL.subH + 3].forEach(y => c.fillRect(0, y, W, 1));
+    // ruler
+    c.fillStyle = '#222327'; c.fillRect(0, 0, W, TL.ruler); c.fillStyle = '#0d0e10'; c.fillRect(0, TL.ruler - 1, W, 1);
+    const steps = [1 / 30 * 5, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900]; const st = steps.find(s => s * pps > 80) || 1800;
+    c.font = '10px ' + getComputedStyle(document.body).getPropertyValue('--mono'); c.textBaseline = 'middle'; c.textAlign = 'left';
+    for (let t = Math.floor(t0 / st) * st; t < t1; t += st) {
+      const x = Math.round(this.tToX(t)) + 0.5; c.fillStyle = '#5d6068'; c.fillRect(x, 12, 1, 12);
+      for (let k = 1; k < 5; k++) { const xm = Math.round(this.tToX(t + st * k / 5)); c.fillRect(xm, 19, 1, 5); }
+      c.fillStyle = '#8e9198'; c.fillText(tc(t, st < 1), x + 4, 8);
+    }
+    // in/out
+    if (S.inT != null || S.outT != null) {
+      const a = this.tToX(S.inT ?? 0), b = this.tToX(S.outT ?? this.dur);
+      c.fillStyle = '#4c8dff14'; c.fillRect(a, TL.ruler, b - a, this.H); c.fillStyle = '#4c8dff'; c.fillRect(a, 0, b - a, 3);
+    }
+    // clips
+    const segs = p.segments;
+    c.font = '600 11px Heebo';
+    segs.forEach((g, i) => {
+      if (g.end < t0 || g.start > t1) return;
+      const x = Math.round(this.tToX(g.start)) + 1, w = Math.max(1, Math.round((g.end - g.start) * pps) - 1), y = TL.shotY, h = TL.shotH;
+      const col = shotColor(g.shot);
+      c.fillStyle = col; c.globalAlpha = 0.88; rr(c, x, y, w, h, 3); c.fill(); c.globalAlpha = 1;
+      c.fillStyle = '#00000038'; c.fillRect(x, y, w, 16);
+      if (g.zoom) { c.save(); rr(c, x, y + 16, w, h - 16, 0); c.clip(); c.strokeStyle = '#ffffff22'; c.lineWidth = 1; for (let k = x - h; k < x + w; k += 7) { c.beginPath(); c.moveTo(k, y + h); c.lineTo(k + h, y + 16); c.stroke(); } c.restore(); }
+      if (i === this.sel) { c.strokeStyle = '#fff'; c.lineWidth = 1.5; rr(c, x + 0.75, y + 0.75, w - 1.5, h - 1.5, 3); c.stroke(); }
+      else { c.strokeStyle = '#00000066'; c.lineWidth = 1; rr(c, x + 0.5, y + 0.5, w - 1, h - 1, 3); c.stroke(); }
+      if (w > 34) { c.save(); c.beginPath(); c.rect(x + 4, y, w - 8, h); c.clip(); c.fillStyle = '#fff'; c.textAlign = 'left'; c.direction = 'rtl'; c.fillText(shotName(g.shot) + (g.zoom ? ' · תקריב' : ''), x + 6, y + 8.5); c.restore(); c.direction = 'ltr'; }
+    });
+    // activity
+    const act = p.activity;
+    if (act) {
+      const hop = act.hop, a = Math.max(0, Math.floor(t0 / hop)), b = Math.min(act.labels.length, Math.ceil(t1 / hop));
+      const stepI = Math.max(1, Math.floor(1 / (pps * hop)));
+      for (let i = a; i < b; i += stepI) { const l = act.labels[i]; if (!l) continue; c.fillStyle = spkColor(l); c.fillRect(this.tToX(i * hop), TL.actY + 2, Math.max(1, hop * pps * stepI + 0.5), TL.actH - 4); }
+    }
+    // subs
+    c.font = '500 11px Heebo';
+    for (const s of p.subtitles) {
+      if (s.end < t0 || s.start > t1) continue;
+      const x = this.tToX(s.start), w = Math.max(1, (s.end - s.start) * pps - 1);
+      c.fillStyle = '#2b2d33'; rr(c, x, TL.subY, w, TL.subH, 2); c.fill();
+      c.fillStyle = p.speakers.find(sp => sp.id === s.speaker)?.color || '#ccc'; c.fillRect(x, TL.subY, 2, TL.subH);
+      if (w > 26) { c.save(); c.beginPath(); c.rect(x + 3, TL.subY, w - 5, TL.subH); c.clip(); c.fillStyle = '#c4c8d2'; c.textAlign = 'right'; c.direction = 'rtl'; c.fillText(s.text, x + w - 4, TL.subY + TL.subH / 2); c.restore(); c.direction = 'ltr'; }
+    }
+    // playhead
+    const px = Math.round(this.tToX(this.player.t)) + 0.5;
+    c.fillStyle = '#ff5a36'; c.fillRect(px - 0.5, 0, 1.5, this.H);
+    c.beginPath(); c.moveTo(px - 6, 0); c.lineTo(px + 6, 0); c.lineTo(px + 6, 8); c.lineTo(px, 14); c.lineTo(px - 6, 8); c.closePath(); c.fill();
+  }
+}
+function rr(c, x, y, w, h, r) { r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+
+/* ---------------- edit operations ---------------- */
+function pushUndo() { S.undo.push(JSON.stringify(S.p.segments)); if (S.undo.length > 100) S.undo.shift(); }
+function mergeSegs() { const out = []; for (const g of S.p.segments) { const l = out[out.length - 1]; if (l && l.shot === g.shot && (l.zoom || 0) === (g.zoom || 0)) l.end = g.end; else out.push(g); } S.p.segments = out; }
+function applyShot(shot) {
+  const P = S.player, segs = S.p.segments; if (!segs.length) return;
+  pushUndo();
+  const t = P.t, i = segIndex(t), g = segs[i];
+  let target;
+  if (P.playing && t - g.start > 0.2 && g.end - t > 0.2) { target = { start: Math.round(t * 100) / 100, end: g.end, shot, zoom: 0 }; segs.splice(i + 1, 0, target); g.end = target.start; }
+  else { const j = S.tl.sel >= 0 && !P.playing ? S.tl.sel : i; target = segs[j]; target.shot = shot; target.zoom = 0; }
+  mergeSegs(); S.tl.sel = S.p.segments.findIndex(x => x.start <= target.start + 0.001 && x.end > target.start + 0.001); afterEdit();
+}
+function cutHere() { const t = S.player.t, segs = S.p.segments, i = segIndex(t), g = segs[i]; if (t - g.start < 0.2 || g.end - t < 0.2) return; pushUndo(); segs.splice(i + 1, 0, { ...g, start: Math.round(t * 100) / 100 }); g.end = Math.round(t * 100) / 100; S.tl.sel = i + 1; afterEdit(false); }
+function toggleZoom() { const i = S.tl.sel >= 0 ? S.tl.sel : segIndex(S.player.t); const g = S.p.segments[i]; if (!g || g.shot === 'split') return; pushUndo(); g.zoom = g.zoom ? 0 : 1; afterEdit(false); }
+function removeCut() { const segs = S.p.segments; const i = S.tl.sel >= 0 ? S.tl.sel : segIndex(S.player.t); if (i <= 0) return; pushUndo(); segs[i - 1].end = segs[i].end; segs.splice(i, 1); S.tl.sel = i - 1; afterEdit(); }
+function undo() { const s = S.undo.pop(); if (!s) return toast('אין מה לבטל'); S.p.segments = JSON.parse(s); afterEdit(false); }
+function afterEdit(merge = true) { if (merge) mergeSegs(); S.player.frame(true); S.tl.draw(); refreshShotRows(); saveSegs(); }
+function refreshShotRows() { const g = S.tl && S.tl.sel >= 0 ? S.p.segments[S.tl.sel] : segAt(S.p.segments, S.player?.t || 0); $$('.shotrow').forEach(b => b.classList.toggle('on', !!g && b.dataset.shot === g.shot)); }
+
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input,textarea,select') || $('.modalbg')) return;
+  const P = S.player; if (!P) return;
+  const k = e.code;
+  if (k === 'Space') { e.preventDefault(); P.toggle(); return; }
+  if ((e.ctrlKey || e.metaKey) && k === 'KeyZ') { e.preventDefault(); if (S.tl) undo(); return; }
+  if (k === 'ArrowLeft' || k === 'ArrowRight') { e.preventDefault(); P.seek(P.t + (e.shiftKey ? 5 : 1 / 30) * (k === 'ArrowRight' ? 1 : -1)); return; }
+  if (k === 'Home') return P.seek(0); if (k === 'End') return P.seek(P.dur);
+  if (k === 'KeyJ') return P.seek(P.t - 2); if (k === 'KeyL') return P.seek(P.t + 2); if (k === 'KeyK') return P.pause();
+  if (k === 'KeyI') { S.inT = P.t; S.tl?.draw(); return; }
+  if (k === 'KeyO') { S.outT = P.t; S.tl?.draw(); return; }
+  if (!S.tl) return;
+  if (/^Digit[1-9]$/.test(k)) { const s = shotList(S.p)[+k.slice(5) - 1]; if (s) applyShot(s.id); return; }
+  if (k === 'KeyS' || k === 'KeyB') return cutHere();
+  if (k === 'KeyZ') return toggleZoom();
+  if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); return removeCut(); }
+  if (k === 'Equal' || k === 'NumpadAdd') return S.tl.setZoom(S.tl.zoom * 1.5);
+  if (k === 'Minus' || k === 'NumpadSubtract') return S.tl.setZoom(S.tl.zoom / 1.5);
+});
+
+/* ---------------- shared ---------------- */
+function needSync(title) {
+  $('#tab').innerHTML = `<div class="panel" style="flex:1"><div class="emptyp"><div style="max-width:420px">${ICON.wand}
+    <div style="color:var(--text);font-weight:700;font-size:15px;margin-bottom:6px">${title}: עוד אין עריכה</div>
+    <div style="margin-bottom:14px">אחרי ייבוא המצלמות והמיקרופונים, "עריכה אוטומטית" מסנכרנת את הקבצים, מזהה מי מדבר ובונה את ציר הזמן.</div>
+    <div class="row" style="justify-content:center"><button class="btn pri" onclick="runSteps(['sync','speakers','mix','edit','subs'])">${ICON.wand} עריכה אוטומטית</button><button class="btn" onclick="runSteps(['sync','mix'])">סנכרון בלבד</button></div></div></div></div>`;
+}
+function prop(k, label, min, max, step, fmt = v => v) {
+  const v = S.p.settings[k];
+  return `<div class="prop"><label>${label}</label><input type="range" min="${min}" max="${max}" step="${step}" value="${v}" data-set="${k}"><span class="v" data-v="${k}">${fmt(v)}</span></div>`;
+}
+const chk = (k, label) => `<div class="prop chk"><label>${label}</label><div><input type="checkbox" data-set="${k}" ${S.p.settings[k] ? 'checked' : ''}></div></div>`;
+function bindSettings(after) {
+  $$('[data-set]').forEach(inp => {
+    inp[inp.type === 'range' ? 'oninput' : 'onchange'] = () => {
+      const k = inp.dataset.set, v = inp.type === 'checkbox' ? inp.checked : (inp.type === 'range' || inp.type === 'number') ? +inp.value : inp.value;
+      S.p.settings[k] = v; const lab = $(`[data-v="${k}"]`); if (lab) lab.textContent = v;
+      saveP({ settings: { [k]: v } }); after && after(k);
+    };
+  });
+}
+
+/* ---------------- edit tab ---------------- */
+function editTab() {
+  const p = S.p;
+  if (!p.sync) return needSync('עריכה');
+  $('#tab').innerHTML = `<div class="edgrid">
+    <div class="panel"><div class="ph"><span class="t">בקר</span></div><div class="pb">
+      <details class="sec" open><summary>שוטים</summary><div class="in" style="padding-top:0">${p.cameras.length ? '' : '<div class="dim" style="font-size:12px;padding:4px 0">אין עדיין מצלמות בפרויקט, אז העריכה כרגע היא שמע בלבד.</div>'}${shotList(p).map((s, i) => `<div class="shotrow" data-shot="${s.id}"><span class="sw" style="background:${s.color}"></span><span class="nm"><b>${esc(s.label)}</b><span>${esc(s.sub)}</span></span><kbd>${i + 1}</kbd></div>`).join('')}</div></details>
+      <details class="sec" open ${p.cameras.length ? '' : 'hidden'}><summary>כלים</summary><div class="in"><div class="toolgrid">
+        <button class="btn sm" id="cBtn">${ICON.cut} חיתוך<kbd>S</kbd></button><button class="btn sm" id="zBtn">${ICON.zoom} תקריב<kbd>Z</kbd></button>
+        <button class="btn sm" id="dBtn">${ICON.join} מחק חיתוך<kbd>Del</kbd></button><button class="btn sm" id="uBtn">${ICON.undo} ביטול<kbd>⌃Z</kbd></button></div>
+        <div class="note" style="margin-top:10px">בזמן ניגון, המקשים <b>1–${shotList(p).length}</b> חותכים חי למצלמה. בעצירה הם מחליפים את המצלמה של השוט הנבחר. כדי להזיז נקודת חיתוך, גוררים את הגבול בין שני קליפים.</div></div></details>
+      <details class="sec"><summary>מיקוד פריים</summary><div class="in">${p.cameras.map(c => `<div style="font-weight:700;font-size:12px;margin:6px 0 2px">${esc(c.name)}</div>
+        <div class="prop"><label>אופקי</label><input type="range" min="0" max="1" step="0.01" value="${c.fx ?? 0.5}" data-focus="${c.id}" data-k="fx"><span class="v">${Math.round((c.fx ?? 0.5) * 100)}%</span></div>
+        <div class="prop"><label>אנכי</label><input type="range" min="0" max="1" step="0.01" value="${c.fy ?? 0.4}" data-focus="${c.id}" data-k="fy"><span class="v">${Math.round((c.fy ?? 0.4) * 100)}%</span></div>`).join('')}</div></details>
+      <details class="sec" ${S.openClean ? 'open' : ''} id="cleanSec"><summary>ניקוי סאונד</summary><div class="in">
+        ${chk('clean_on', 'ניקוי פעיל')}
+        ${prop('clean_nr', 'הפחתת רעש (hiss)', 0, 30, 1, v => v + 'dB')}
+        ${chk('clean_gate', 'השתקה כשלא מדבר')}
+        ${prop('clean_floor', 'עומק ההשתקה', -40, 0, 1, v => v + 'dB')}
+        ${prop('clean_hpf', 'High-pass', 0, 200, 10, v => v ? v + 'Hz' : 'כבוי')}
+        <div class="note" style="margin:6px 0 8px">כל מיקרופון מנוקה בנפרד. הרעש מופחת, והמיקרופון יורד בכל פעם שהדובר שלו לא מדבר. ההשתקה צריכה ערוץ נפרד לכל דובר כדי לעבוד הכי טוב. השוואה: במצב <b>שמע</b> בוחרים "מיקס מקורי".</div>
+        <button class="btn sm pri" id="cleanBtn">${ICON.wand} החל ועבד מחדש</button></div></details>
+      <details class="sec"><summary>עריכה אוטומטית</summary><div class="in">
+        ${prop('intro_split', 'שוט משותף בפתיחה', 0, 30, 1, v => v + 's')}${prop('min_shot', 'אורך שוט מינימלי', 0.5, 6, 0.1, v => v + 's')}
+        ${prop('switch_delay', 'השהיית החלפה', 0.1, 2, 0.05, v => v + 's')}${prop('punch_every', 'תקריב כל', 4, 30, 1, v => v + 's')}
+        ${prop('zoom', 'עוצמת תקריב', 1.05, 1.6, 0.01, v => v + '×')}${chk('punch_in', 'תקריבים')}${chk('overlap_split', 'חפיפה ← שוט משותף')}
+        <div class="row" style="margin-top:8px"><button class="btn sm" id="reBtn">${ICON.wand} בנה מחדש</button>${p.activity?.mode === 'cluster' && p.speakers.length >= 2 ? `<button class="btn sm" id="swapBtn" title="אם הדוברים זוהו הפוך">${ICON.swap} החלף דוברים</button>` : ''}</div></div></details>
+      <details class="sec"><summary>קיצורי מקלדת</summary><div class="in"><div class="keys">
+        <kbd>Space</kbd><span>ניגון / עצירה</span><kbd>J K L</kbd><span>אחורה · עצירה · קדימה</span><kbd>← →</kbd><span>פריים (Shift: 5 שנ׳)</span>
+        <kbd>I / O</kbd><span>נקודות In / Out לייצוא</span><kbd>+ / −</kbd><span>זום בציר הזמן</span><kbd>Alt+גלגלת</kbd><span>זום בציר הזמן</span></div></div></details>
+    </div></div>
+    <div class="gutter"></div>
+    <div class="panel"><div class="ph"><span class="t">צופה</span><span class="dim" id="vinfo"></span><span class="spacer"></span>
+      <div class="segc" id="modeSeg" style="width:150px"><button data-mode="v" ${p.cameras.length ? '' : 'disabled'}>${ICON.cam} וידאו</button><button data-mode="a">${ICON.mic} שמע</button></div>
+      <select id="asrc" style="height:24px;max-width:260px" title="מה שומעים"></select>
+      <div class="segc" id="fmtSeg" style="width:150px">${['9:16', '16:9', '1:1'].map(f => `<button data-fmt="${f}" class="${p.settings.format === f ? 'on' : ''}">${f}</button>`).join('')}</div></div>
+      <div class="viewer"><div class="stage" id="stage"></div><canvas class="awave" id="awave"></canvas>
+        <div class="aw-info" id="awinfo"></div></div>${transportHTML()}</div>
+    <div class="gutter" style="grid-column:1/-1"></div>
+    <div class="tlp"><div class="ph"><span class="t">ציר זמן</span><span class="dim" id="tlinfo"></span><span class="spacer"></span>${ICON.search}<input type="range" id="tlzoom" dir="ltr" min="0" max="100" value="0" style="width:140px"></div><div id="tl" style="flex:1;min-height:0;display:flex;flex-direction:column"></div></div>
+  </div>`;
+  S.player = new Player($('#stage'), p);
+  S.tl = new Timeline($('#tl'), S.player);
+  bindTransport();
+  audioView.init(p);
+  const info = () => { const g = segAt(p.segments, S.player.t); $('#vinfo').textContent = g ? '· ' + shotName(g.shot) + (g.zoom ? ' · תקריב' : '') : ''; };
+  let lastSeg = null;
+  S.player.cbs.push(t => { const g = segAt(p.segments, t); if (g !== lastSeg) { lastSeg = g; info(); refreshShotRows(); } });
+  $('#tlinfo').textContent = `${p.segments.length} שוטים`;
+  $$('.shotrow').forEach(b => b.onclick = () => applyShot(b.dataset.shot));
+  $('#zBtn').onclick = toggleZoom; $('#cBtn').onclick = cutHere; $('#dBtn').onclick = removeCut; $('#uBtn').onclick = undo;
+  $('#tlzoom').oninput = e => S.tl.setZoom(Math.pow(400, e.target.value / 100));
+  $$('[data-fmt]').forEach(b => b.onclick = () => { S.p.settings.format = b.dataset.fmt; saveP({ settings: { format: b.dataset.fmt } }); S.player.destroy(); editTab(); });
+  $('#reBtn').onclick = async () => {
+    if (!p.activity) return runSteps(['speakers', 'edit']);
+    if (!await ask('בנייה מחדש', 'העריכה תיבנה מחדש לפי ההגדרות, והתיקונים הידניים יימחקו (אפשר לבטל עם Ctrl+Z).')) return;
+    pushUndo(); const u = S.undo; S.p = await api(`/api/projects/${p.id}/reedit`, 'POST'); S.player.destroy(); editTab(); S.undo = u;
+  };
+  if ($('#swapBtn')) $('#swapBtn').onclick = async () => { const [a, b] = p.speakers; S.p = await api(`/api/projects/${p.id}/swap_speakers`, 'POST', { a: a.id, b: b.id }); S.player.destroy(); editTab(); toast('הדוברים הוחלפו והעריכה נבנתה מחדש'); };
+  $$('[data-focus]').forEach(r => r.oninput = () => {
+    const c = p.cameras.find(c => c.id === r.dataset.focus); c[r.dataset.k] = +r.value; r.nextElementSibling.textContent = Math.round(r.value * 100) + '%'; S.player.frame(true);
+    saveP({ cameras: [{ id: c.id, fx: c.fx ?? 0.5, fy: c.fy ?? 0.4 }] });
+  });
+  bindSettings(() => S.player.frame(true));
+  $('#cleanSec').ontoggle = e => { S.openClean = e.target.open; };
+  $('#cleanBtn').onclick = async () => {
+    try { await api(`/api/projects/${p.id}/run`, 'POST', { steps: ['mix'] }); S.openClean = true; S.audioSrc = 'mix'; pollJobs(); toast('מעבד את הסאונד…'); } catch (e) { toast(e.message); }
+  };
+}
+
+/* ---------------- audio-only view (edit tab) ---------------- */
+const audioView = {
+  wave: null, span: 14, srcColor: null,
+  sources(p) {
+    const L = [{ k: 'mix', label: p.mix_info?.clean ? 'מיקס נקי (אחרי ניקוי)' : 'מיקס מלא (כל המיקרופונים)' }];
+    if (p.mix_info?.clean) L.push({ k: 'raw', label: 'מיקס מקורי (לפני ניקוי)' });
+    for (const a of p.audio) {
+      const used = a.channel_map.map((sid, ch) => [sid, ch]).filter(([sid]) => sid);
+      for (const [sid, ch] of used) L.push({ k: `${a.id}:${ch}`, label: `${spkName(sid)} בלבד · ערוץ ${ch + 1}`, color: p.speakers.find(x => x.id === sid)?.color, sid });
+      if (!used.length || p.audio.length > 1) L.push({ k: `${a.id}:all`, label: `${a.name} (כל הערוצים)` });
+    }
+    for (const c of p.cameras) if (c.has_audio !== false) L.push({ k: `${c.id}:all`, label: `סאונד מצלמה · ${c.name}` });
+    return L;
+  },
+  async init(p) {
+    this.p = p; this.cv = $('#awave'); this.ctx = this.cv.getContext('2d');
+    const src = this.sources(p);
+    if (!src.find(x => x.k === S.audioSrc)) S.audioSrc = 'mix';
+    $('#asrc').innerHTML = src.map(x => `<option value="${x.k}" ${x.k === S.audioSrc ? 'selected' : ''}>${esc(x.label)}</option>`).join('');
+    $('#asrc').onchange = e => this.select(e.target.value);
+    $$('#modeSeg button').forEach(b => b.onclick = () => this.setMode(b.dataset.mode === 'a'));
+    this.cv.addEventListener('mousedown', e => {
+      const r = this.cv.getBoundingClientRect(), x0 = e.clientX, t0 = S.player.t, pps = r.width / this.span;
+      const move = ev => S.player.seek(t0 - (ev.clientX - x0) / pps);
+      const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); };
+      if (e.detail === 2) S.player.seek(t0 + (e.clientX - r.left - r.width / 2) / pps);
+      addEventListener('mousemove', move); addEventListener('mouseup', up);
+    });
+    this.cv.addEventListener('wheel', e => { e.preventDefault(); if (e.ctrlKey || e.altKey) this.span = Math.max(2, Math.min(120, this.span * (e.deltaY > 0 ? 1.25 : 0.8))); else S.player.seek(S.player.t + e.deltaY / 400 * this.span / 4); }, { passive: false });
+    new ResizeObserver(() => this.resize()).observe($('.viewer'));
+    S.player.cbs.push(t => { if (S.player.audioOnly) this.draw(t); });
+    this.setMode(S.player.audioOnly);
+    await this.select(S.audioSrc, true);
+  },
+  setMode(a) {
+    S.audioMode = a; S.player.setAudioOnly(a);
+    $$('#modeSeg button').forEach(b => b.classList.toggle('on', (b.dataset.mode === 'a') === a));
+    $('#stage').style.display = a ? 'none' : ''; this.cv.style.display = a ? 'block' : 'none'; $('#awinfo').style.display = a ? '' : 'none';
+    $('#fmtSeg').style.display = a ? 'none' : ''; this.resize();
+  },
+  async select(k, first) {
+    S.audioSrc = k; const src = this.sources(this.p).find(x => x.k === k) || { k: 'mix' };
+    this.srcColor = src.sid ? spkColor(src.sid) : (k === 'mix' || k === 'raw' ? null : '#8e9198'); this.srcSid = src.sid || null;
+    $('#awinfo').innerHTML = `<span class="spin"></span> טוען ${esc(src.label || '')}…`;
+    let url = `/files/${this.p.id}/cache/mix.m4a?v=${Date.now()}`, rel = 'cache/mix.m4a';
+    try {
+      if (k === 'raw') { url = `/files/${this.p.id}/cache/mix_raw.m4a?v=${Date.now()}`; rel = 'cache/mix_raw.m4a'; }
+      else if (k !== 'mix') { const [mid, ch] = k.split(':'); const r = await api(`/api/projects/${this.p.id}/preview_audio?mid=${mid}&ch=${ch}&aligned=1`); url = r.url; rel = r.rel; }
+      if (!first || k !== 'mix') S.player.setSource(url);
+      this.wave = await api(`/api/projects/${this.p.id}/waveform?rel=${encodeURIComponent(rel)}`);
+      $('#awinfo').innerHTML = `${ICON.mic}<b>${esc(src.label || 'מיקס')}</b><span class="dim">גרירה: גלילה · Ctrl+גלגלת: זום · לחיצה כפולה: קפיצה</span>`;
+      if (k !== 'mix' && !S.player.audioOnly) toast('שומעים עכשיו: ' + src.label);
+    } catch (e) { $('#awinfo').textContent = 'שגיאה: ' + e.message; }
+    this.draw(S.player.t);
+  },
+  resize() {
+    if (!this.cv || this.cv.style.display === 'none') return;
+    const r = this.cv.parentElement.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+    this.W = r.width; this.H = r.height;
+    this.cv.width = this.W * dpr; this.cv.height = this.H * dpr; this.cv.style.width = this.W + 'px'; this.cv.style.height = this.H + 'px';
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0); this.draw(S.player?.t || 0);
+  },
+  draw(t) {
+    const c = this.ctx, W = this.W, H = this.H; if (!c || !W) return;
+    c.fillStyle = '#0c0d0e'; c.fillRect(0, 0, W, H);
+    const pps = W / this.span, t0 = t - this.span / 2, mid = H * 0.52, amp = H * 0.36;
+    // grid
+    c.font = '10px ' + getComputedStyle(document.body).getPropertyValue('--mono'); c.textBaseline = 'top';
+    const st = [0.5, 1, 2, 5, 10, 30, 60].find(x => x * pps > 70) || 120;
+    for (let g = Math.floor(t0 / st) * st; g < t0 + this.span; g += st) {
+      if (g < 0) continue; const x = (g - t0) * pps;
+      c.fillStyle = '#1d1f23'; c.fillRect(x, 24, 1, H - 48); c.fillStyle = '#5d6068'; c.fillText(tc(g, st < 1), x + 4, 8);
+    }
+    c.fillStyle = '#1d1f23'; c.fillRect(0, mid, W, 1);
+    // waveform
+    const w = this.wave, act = this.p.activity;
+    if (w) {
+      const bw = Math.max(1, Math.floor(pps / w.rate) || 1), step = Math.max(1 / w.rate, bw / pps);
+      for (let x = 0; x < W; x += bw + (bw > 2 ? 1 : 0)) {
+        const tt = t0 + x / pps; if (tt < 0) continue;
+        const i0 = Math.floor(tt * w.rate), i1 = Math.max(i0 + 1, Math.floor((tt + step) * w.rate));
+        let v = 0; for (let i = i0; i < i1 && i < w.peaks.length; i++) v = Math.max(v, w.peaks[i]);
+        if (i0 >= w.peaks.length) break;
+        const h = Math.max(1, v / 255 * amp);
+        let col = this.srcColor || '#4c8dff';
+        if (!this.srcColor && act) { const l = act.labels[Math.floor(tt / act.hop)]; col = l ? spkColor(l) : '#3a5a8c'; }
+        c.fillStyle = col; c.globalAlpha = tt < t ? 0.95 : 0.55; c.fillRect(x, mid - h, bw, h * 2); c.globalAlpha = 1;
+      }
+      // meter
+      const lv = (w.peaks[Math.floor(t * w.rate)] || 0) / 255;
+      c.fillStyle = '#16181b'; c.fillRect(W - 22, 30, 10, H - 60);
+      const mh = (H - 60) * lv; const gr = c.createLinearGradient(0, H - 30, 0, 30); gr.addColorStop(0, '#3fae5a'); gr.addColorStop(0.7, '#d7c23a'); gr.addColorStop(1, '#e5484d');
+      c.fillStyle = gr; c.fillRect(W - 22, H - 30 - mh, 10, mh);
+    }
+    // speaker label under playhead
+    if (act) { const l = act.labels[Math.floor(t / act.hop)]; if (l) { c.font = '600 12px Heebo'; c.fillStyle = spkColor(l); c.textAlign = 'center'; c.fillText(l === 'both' ? 'שניהם מדברים' : spkName(l), W / 2, H - 22); c.textAlign = 'left'; } }
+    // playhead
+    c.fillStyle = '#ff5a36'; c.fillRect(W / 2 - 0.5, 20, 1.5, H - 40);
+  },
+};
+
+/* ---------------- subtitles tab ---------------- */
+function subsTab() {
+  const p = S.p;
+  if (!p.sync) return needSync('כתוביות');
+  const set = p.settings;
+  const models = [['ivrit-ai/whisper-large-v3-turbo-ct2', 'ivrit.ai Turbo (מומלץ)'], ['large-v3-turbo', 'Whisper Turbo'], ['small', 'Small (מהיר)']];
+  $('#tab').innerHTML = `<div class="subgrid">
+    <div class="panel"><div class="ph"><span class="t">כתוביות</span><span class="dim">${p.subtitles.length}</span><span class="spacer"></span>
+      <input type="search" id="find" placeholder="חיפוש" style="height:24px;width:160px"><button class="btn sm" id="addSub">${ICON.plus} בנקודה הנוכחית</button>
+      <a class="btn sm" href="/api/projects/${p.id}/srt">${ICON.dl} SRT</a><button class="btn sm" id="trBtn">${ICON.wand} ${p.subtitles.length ? 'תמלל מחדש' : 'תמלל'}</button></div>
+      <div class="pb" id="sublist">${p.subtitles.length ? '' : `<div class="emptyp"><div>${ICON.cc}עוד אין כתוביות<br><span style="font-size:12px">"תמלל" מריץ את המודל העברי. בפעם הראשונה הוא יורד מהאינטרנט, וזה לוקח כמה דקות.</span></div></div>`}</div></div>
+    <div class="gutter"></div>
+    <div class="sv">
+      <div class="panel" style="flex:1"><div class="ph"><span class="t">צופה</span></div><div class="viewer"><div class="stage" id="stage"></div></div>${transportHTML()}</div>
+      <div class="gutter" style="height:1px"></div>
+      <div class="panel" style="flex:none;max-height:44%"><div class="ph"><span class="t">סגנון</span></div><div class="pb" style="padding:6px 10px 10px">
+        ${prop('sub_size', 'גודל', 40, 160, 1, v => v + 'px')}${prop('sub_pos', 'מיקום אנכי', 0.1, 0.92, 0.01, v => Math.round(v * 100) + '%')}
+        ${prop('sub_outline', 'קו מתאר', 0, 12, 1)}${prop('sub_max_words', 'מילים בכתובית', 1, 8, 1)}
+        ${chk('sub_box', 'רקע שחור')}${chk('sub_enabled', 'הצג כתוביות')}
+        <div class="prop chk"><label>מודל תמלול</label><select data-set="whisper_model" style="height:24px">${models.map(([v, l]) => `<option value="${v}" ${set.whisper_model === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+        <button class="btn sm" id="rechunk" style="margin-top:6px">חלק מחדש לפי מספר המילים</button></div></div>
+    </div></div>`;
+  S.tl = null;
+  S.player = new Player($('#stage'), p);
+  bindTransport(); renderSubList();
+  let lastCur = null;
+  S.player.cbs.push(() => {
+    const cur = S.player.curSub; if (cur === lastCur) return; lastCur = cur;
+    $$('#sublist tr.on').forEach(r => r.classList.remove('on'));
+    if (cur) { const r = $(`#sublist tr[data-i="${p.subtitles.indexOf(cur)}"]`); if (r) { r.classList.add('on'); if (S.player.playing) r.scrollIntoView({ block: 'nearest' }); } }
+  });
+  $('#trBtn').onclick = async () => { if (p.subtitles.length && !await ask('תמלול מחדש', 'כל התיקונים בכתוביות יימחקו.')) return; runSteps(['subs']); };
+  $('#rechunk').onclick = async () => { if (!await ask('חלוקה מחדש', 'תיקוני הטקסט יימחקו.')) return; try { S.p = await api(`/api/projects/${p.id}/resub`, 'POST'); S.player.destroy(); subsTab(); } catch (e) { toast(e.message); } };
+  $('#addSub').onclick = () => {
+    const t = S.player.t, i = p.subtitles.findIndex(s => s.start > t);
+    const sub = { start: +t.toFixed(2), end: +(t + 1.5).toFixed(2), text: 'טקסט חדש', speaker: p.speakers[0]?.id };
+    if (i < 0) p.subtitles.push(sub); else p.subtitles.splice(i, 0, sub);
+    saveSubs(); renderSubList(); S.player.frame(true);
+  };
+  $('#find').oninput = e => { const q = e.target.value.trim(); $$('#sublist tr[data-i]').forEach(r => r.style.display = !q || p.subtitles[+r.dataset.i].text.includes(q) ? '' : 'none'); };
+  bindSettings(() => S.player.frame(true));
+}
+function renderSubList() {
+  const p = S.p; if (!p.subtitles.length) return;
+  $('#sublist').innerHTML = `<table class="tbl subtbl"><thead><tr><th>#</th><th>התחלה</th><th>סוף</th><th>דובר</th><th style="width:100%">טקסט</th><th></th></tr></thead><tbody>
+    ${p.subtitles.map((s, i) => `<tr data-i="${i}"><td class="n">${i + 1}</td><td class="tcx" data-seek="${i}">${tc(s.start)}</td><td class="tcx" data-seekend="${i}">${tc(s.end)}</td>
+      <td><select data-spk="${i}" style="height:24px;font-size:12px;border-inline-start:3px solid ${p.speakers.find(sp => sp.id === s.speaker)?.color || '#fff'}">${p.speakers.map(sp => `<option value="${sp.id}" ${sp.id === s.speaker ? 'selected' : ''}>${esc(sp.name)}</option>`).join('')}</select></td>
+      <td><input type="text" value="${esc(s.text)}" data-txt="${i}"></td>
+      <td class="acts"><button class="btn sm ico ghost" data-merge="${i}" title="איחוד עם הבאה">${ICON.merge}</button><button class="btn sm ico ghost danger" data-rmsub="${i}" title="מחיקה">${ICON.x}</button></td></tr>`).join('')}</tbody></table>`;
+  $$('[data-seek]').forEach(e => e.onclick = () => S.player.seek(p.subtitles[+e.dataset.seek].start + 0.01));
+  $$('[data-seekend]').forEach(e => e.onclick = () => S.player.seek(p.subtitles[+e.dataset.seekend].end - 0.05));
+  $$('[data-txt]').forEach(e => { e.oninput = () => { p.subtitles[+e.dataset.txt].text = e.value; saveSubs(); S.player.frame(true); }; e.onfocus = () => { if (!S.player.playing) S.player.seek(p.subtitles[+e.dataset.txt].start + 0.01); }; });
+  $$('[data-spk]').forEach(e => e.onchange = () => { p.subtitles[+e.dataset.spk].speaker = e.value; saveSubs(); renderSubList(); S.player.frame(true); });
+  $$('[data-rmsub]').forEach(e => e.onclick = () => { p.subtitles.splice(+e.dataset.rmsub, 1); saveSubs(); renderSubList(); S.player.frame(true); });
+  $$('[data-merge]').forEach(e => e.onclick = () => { const i = +e.dataset.merge, a = p.subtitles[i], b = p.subtitles[i + 1]; if (!b) return; a.text += ' ' + b.text; a.end = b.end; p.subtitles.splice(i + 1, 1); saveSubs(); renderSubList(); S.player.frame(true); });
+}
+
+/* ---------------- export tab ---------------- */
+async function exportTab() {
+  const p = S.p, set = p.settings;
+  if (!p.sync) return needSync('ייצוא');
+  const ex = await api(`/api/projects/${p.id}/exports`);
+  const hasRange = S.inT != null || S.outT != null;
+  const st = { format: set.format, short: 1080, range: hasRange ? 'io' : 'all' };
+  $('#tab').innerHTML = `<div class="dgrid">
+    <div class="panel"><div class="ph"><span class="t">הגדרות רינדור</span></div><div class="pb" style="padding:12px">
+      <div class="fld"><label>פורמט</label><div class="fmtsel" id="fmts">${[['9:16', 'שורטס', 14, 24], ['16:9', 'יוטיוב', 26, 15], ['1:1', 'ריבוע', 19, 19]].map(([f, l, w, h]) => `<div class="fmt" data-f="${f}"><div class="ar" style="width:${w}px;height:${h}px"></div><b>${f}</b><small>${l}</small></div>`).join('')}</div></div>
+      <div class="fld"><label>רזולוציה</label><div class="segc" id="qs"><button data-q="1080">1080p</button><button data-q="720">720p</button></div></div>
+      <div class="fld"><label>טווח</label><div class="segc" id="rg"><button data-r="all">כל הפרק · ${tcs(p.sync.duration)}</button><button data-r="io" ${hasRange ? '' : 'disabled title="מסמנים In/Out בעריכה עם I ו-O"'}>In/Out${hasRange ? ' · ' + tcs((S.outT ?? p.sync.duration) - (S.inT ?? 0)) : ''}</button></div></div>
+      <div class="fld"><label>אפשרויות</label>
+        <label class="chkl"><input type="checkbox" id="xsubs" ${p.subtitles.length ? 'checked' : ''}> צריבת כתוביות</label>
+        <label class="chkl"><input type="checkbox" id="xsrt" checked> קובץ SRT נלווה</label>
+        <label class="chkl"><input type="checkbox" id="xintro" ${set.intro_file ? 'checked' : 'disabled'}> פתיח בתחילת הסרטון</label>
+        <label class="chkl"><input type="checkbox" data-set="loudnorm" ${set.loudnorm ? 'checked' : ''}> נרמול עוצמה (‎-14 LUFS)</label></div>
+      <div class="fld"><label>פתיח</label><div class="row dropzone" id="introDrop" data-kind="intro" style="border:1px dashed var(--line2);border-radius:4px;padding:6px 8px;min-height:34px">
+        ${set.intro_file ? `<span class="tag ok" style="max-width:220px;overflow:hidden;text-overflow:ellipsis">${esc(set.intro_file.split('/').pop())}</span><span class="spacer"></span><button class="btn sm ghost danger" id="rmIntro">${ICON.x}</button>` : `<span class="dim">גוררים לכאן סרטון פתיח, או</span><button class="btn sm" id="pickIntro">בחר…</button>`}</div></div>
+      <div class="fld"><label>שם קובץ</label><input type="text" id="xname" value="${esc(p.name)}"></div>
+      <button class="btn pri lg" id="xgo" style="width:100%;margin-top:4px">${ICON.out} הוסף לתור ורנדר</button>
+    </div></div>
+    <div class="gutter"></div>
+    <div class="panel"><div class="ph"><span class="t">קבצים שרונדרו</span><span class="dim">${ex.length}</span><span class="spacer"></span><button class="btn sm" id="openF">${ICON.folder} פתח תיקייה</button></div>
+      <div class="pb">${ex.length ? `<table class="tbl"><thead><tr><th>קובץ</th><th>גודל</th><th>נוצר</th><th></th></tr></thead><tbody>${ex.map(e => `<tr><td dir="auto" style="font-weight:600">${esc(e.name)}</td><td class="mono dim">${(e.size / 1048576).toFixed(1)} MB</td><td class="dim">${new Date(e.time * 1000).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' })}</td>
+        <td style="white-space:nowrap;width:70px"><a class="btn sm ico ghost" href="/files/${p.id}/${e.file}" target="_blank" title="צפייה">${ICON.play}</a><a class="btn sm ico ghost" href="/files/${p.id}/${e.file}" download="${esc(e.name)}" title="הורדה">${ICON.dl}</a></td></tr>`).join('')}</tbody></table>`
+      : `<div class="emptyp"><div>${ICON.out}עוד לא רונדר כלום</div></div>`}</div></div>
+  </div><input type="file" id="fpick" hidden>`;
+  const refresh = () => { $$('#fmts .fmt').forEach(o => o.classList.toggle('on', o.dataset.f === st.format)); $$('#qs button').forEach(o => o.classList.toggle('on', +o.dataset.q === st.short)); $$('#rg button').forEach(o => o.classList.toggle('on', o.dataset.r === st.range)); };
+  refresh();
+  $$('#fmts .fmt').forEach(o => o.onclick = () => { st.format = o.dataset.f; refresh(); });
+  $$('#qs button').forEach(o => o.onclick = () => { st.short = +o.dataset.q; refresh(); });
+  $$('#rg button').forEach(o => o.onclick = () => { st.range = o.dataset.r; refresh(); });
+  bindSettings();
+  $('#xgo').onclick = async () => {
+    const body = { format: st.format, short: st.short, subs: $('#xsubs').checked, srt: $('#xsrt').checked, intro: $('#xintro').checked, name: $('#xname').value };
+    if (st.range === 'io') { body.t0 = S.inT ?? 0; body.t1 = S.outT ?? p.sync.duration; if (body.t1 <= body.t0) return toast('נקודת ה-Out לפני ה-In'); }
+    try { await api(`/api/projects/${p.id}/export`, 'POST', body); toast('הרינדור התחיל'); pollJobs(); } catch (e) { toast(e.message); }
+  };
+  $('#openF').onclick = () => api(`/api/projects/${p.id}/open_folder`, 'POST');
+  if ($('#rmIntro')) $('#rmIntro').onclick = async () => { await api('/api/projects/' + p.id, 'PATCH', { settings: { intro_file: null } }); await loadP(p.id); exportTab(); };
+  if ($('#pickIntro')) $('#pickIntro').onclick = () => { const f = $('#fpick'); f.accept = 'video/*'; f.onchange = () => uploadFiles([...f.files], 'intro', exportTab); f.click(); };
+  bindDrop([$('#introDrop')], files => uploadFiles(files, 'intro', exportTab));
+}
+
+/* ---------------- recording ---------------- */
+const recPage = {
+  timer: null, devs: [],
+  stop() { clearTimeout(this.timer); this.timer = null; },
+  async render() {
+    S.p = null; renderStatus([]);
+    const [d, projects, st] = await Promise.all([api('/api/rec/devices' + (this.refresh ? '?refresh=1' : '')), api('/api/projects'), api('/api/rec/status')]);
+    this.refresh = false;
+    this.devs = d.devices || [];
+    const dev = st.cfg ? this.devs.find(x => x.index === st.cfg.device) : null;
+    $('#view').innerHTML = `<div class="ws"><div class="pagetabs" style="align-items:center;gap:8px;padding:0 10px">
+        <span class="muted" style="font-weight:600">כרטיס קול</span><select id="dev" style="height:26px;width:380px"><option value="">בחר…</option>${[...new Set(this.devs.map(x => x.api))].map(api => `<optgroup label="${esc(api)}${api === 'ASIO' ? ' (מומלץ לכרטיסים מקצועיים)' : ''}">${this.devs.filter(x => x.api === api).map(x => `<option value="${x.index}" ${dev && dev.index === x.index ? 'selected' : ''}>${esc(x.name)} · ${x.channels} ערוצים</option>`).join('')}</optgroup>`).join('')}</select>
+        <button class="btn sm ico" id="devRefresh" title="רענון רשימת הכרטיסים">${I('<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>')}</button>
+        <select id="rate" dir="ltr" style="height:26px">${[44100, 48000, 96000].map(r => `<option value="${r}" ${r === (st.cfg?.rate || 48000) ? 'selected' : ''}>${r / 1000} kHz</option>`).join('')}</select>
+        <span class="dim" style="font-size:12px">ערוץ לכל מיקרופון · <span class="mono">WAV 24-bit</span></span><span class="spacer"></span>
+        <button class="btn sm" id="clipR">איפוס נורות Clip</button></div>
+      <div class="wsbody"><div class="rgrid">
+        <div class="panel"><div class="ph"><span class="t">ערוצים</span><span class="dim" style="font-weight:400">R = להקליט את הערוץ · שם = הדובר שלו</span></div>
+          <div class="pb" style="display:flex"><div class="strips" id="chs" style="flex:1">${st.cfg ? '' : `<div class="emptyp" style="background:var(--bg1);width:100%"><div>${ICON.mic}${d.error ? esc(d.error) : 'בחר כרטיס קול בסרגל העליון'}<br><span style="font-size:12px">${(d.apis || []).includes('ASIO') ? 'בכרטיס מקצועי (UAD, RME, Focusrite) בוחרים אותו מתחת ל-ASIO' : 'בווינדוס עדיף לבחור דרך WASAPI'}</span></div></div>`}</div></div></div>
+        <div class="gutter"></div>
+        <div class="panel"><div class="ph"><span class="t">הקלטה</span></div><div class="pb" style="padding:12px;display:grid;gap:12px;align-content:start">
+          <div class="lcd" id="lcd">00:00:00<small id="lcdst">מוכן</small></div>
+          <div class="row" style="justify-content:center;gap:14px"><button class="rbtn ${st.state === 'recording' ? 'on' : ''}" id="recBtn" title="הקלטה / עצירה"><i></i></button>
+            <button class="btn" id="mark" ${st.state === 'recording' ? '' : 'disabled'} title="סמן רגע (M)">${ICON.flag} סמן<kbd>M</kbd></button></div>
+          <div class="fld" style="margin:0"><label>יעד</label><select id="proj"><option value="">פרויקט חדש</option>${projects.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select>
+            <input type="text" id="pnameNew" placeholder="שם הפרק" value="פרק ${new Date().toLocaleDateString('he-IL')}"></div>
+          <div class="fld" style="margin:0"><label>סימונים</label><div class="mono dim" id="marks" style="font-size:11.5px;min-height:18px">—</div></div>
+          <div class="note">מפעילים את המצלמות, מתחילים להקליט, ו<b>מוחאים כף אחת</b> מול כולם. הסנכרון עובד גם בלי זה, אבל ככה הוא הכי בטוח.</div>
+        </div></div>
+      </div></div></div>`;
+    $('#dev').onchange = () => this.open(); $('#rate').onchange = () => this.open();
+    $('#devRefresh').onclick = async () => { await api('/api/rec/close', 'POST'); this.refresh = true; this.render(); };
+    $('#clipR').onclick = () => api('/api/rec/reset_clips', 'POST');
+    $('#proj').onchange = e => { $('#pnameNew').style.display = e.target.value ? 'none' : ''; };
+    $('#recBtn').onclick = () => this.toggle();
+    $('#mark').onclick = () => api('/api/rec/marker', 'POST', {});
+    if (st.cfg) this.buildStrips(st.cfg);
+    this.loop();
+  },
+  async open() {
+    const di = $('#dev').value; if (di === '') return;
+    const dev = this.devs.find(x => x.index === +di);
+    $('#chs').innerHTML = `<div class="emptyp" style="background:var(--bg1);width:100%"><div><span class="spin" style="margin:0 auto 8px"></span>פותח את ${esc(dev.name)}…</div></div>`;
+    try {
+      const st = await api('/api/rec/open', 'POST', { device: +di, channels: [...Array(Math.min(dev.channels, 64)).keys()], rate: +$('#rate').value });
+      this.buildStrips(st.cfg);
+      if (st.cfg.rate !== +$('#rate').value) { $('#rate').value = st.cfg.rate; toast(`הכרטיס עובד ב-${st.cfg.rate / 1000}kHz, ההקלטה תהיה בקצב הזה`, 4000); }
+    } catch (e) {
+      $('#chs').innerHTML = `<div class="emptyp" style="background:var(--bg1);width:100%"><div style="max-width:460px">${ICON.alert}<b style="color:var(--text)">לא הצלחתי לפתוח את ${esc(dev.name)}</b><br><span class="mono" style="font-size:11px">${esc(e.message)}</span>
+        <div class="note" style="margin-top:10px;text-align:start">• ודא שהכרטיס מחובר ושתוכנת הדרייבר שלו פתוחה (ב-UAD: UAD Console).<br>• סגור תוכנות אחרות שמשתמשות בכרטיס (Cubase, Pro Tools, Reaper…).<br>• נסה את אותו כרטיס דרך סוג דרייבר אחר ברשימה (ASIO / WASAPI).</div></div></div>`;
+    }
+  },
+  buildStrips(cfg) {
+    const saved = JSON.parse(localStorage.getItem('ps_rec_rows_' + cfg.name) || '{}');
+    const scale = ['0', '-6', '-12', '-18', '-30', '-42', '-60'];
+    $('#chs').innerHTML = cfg.channels.map((ch, i) => {
+      const r = saved[ch] || { on: i < 2, name: i < 2 ? ['מנחה', 'אורח'][i] : '' };
+      return `<div class="strip ${r.on ? '' : 'off'}" data-ch="${ch}"><div class="num">CH ${ch + 1}</div><div class="clip"></div>
+        <div class="mtr"><div class="scale">${scale.map(s => `<span style="top:${-s / 60 * 100}%">${s}</span>`).join('')}</div><div class="bar"><i></i></div></div>
+        <button class="arm ${r.on ? 'on' : ''}">R</button><input type="text" placeholder="דובר" value="${esc(r.name)}"></div>`;
+    }).join('');
+    const persist = () => { const o = {}; $$('.strip').forEach(s => { o[s.dataset.ch] = { on: $('.arm', s).classList.contains('on'), name: $('input', s).value }; s.classList.toggle('off', !o[s.dataset.ch].on); }); localStorage.setItem('ps_rec_rows_' + cfg.name, JSON.stringify(o)); };
+    $$('.strip .arm').forEach(b => b.onclick = () => { b.classList.toggle('on'); persist(); });
+    $$('.strip input').forEach(i => i.onchange = persist);
+  },
+  async toggle() {
+    const st = await api('/api/rec/status');
+    if (st.state === 'recording') {
+      if (!await ask('עצירת הקלטה', 'לעצור ולשמור את ההקלטה לפרויקט?', 'עצור ושמור')) return;
+      const r = await api('/api/rec/stop', 'POST'); toast('ההקלטה נשמרה. עכשיו מייבאים את קבצי המצלמות', 4000);
+      location.hash = `#/p/${r.project}/media`; return;
+    }
+    if (st.state !== 'monitor') return toast('קודם בוחרים כרטיס קול');
+    const rows = $$('.strip').filter(s => $('.arm', s).classList.contains('on'));
+    if (!rows.length) return toast('צריך לסמן R על ערוץ אחד לפחות');
+    let pid = $('#proj').value, p;
+    if (!pid) { p = await api('/api/projects', 'POST', { name: $('#pnameNew').value || 'הקלטה' }); p.speakers = []; pid = p.id; }
+    else p = await api('/api/projects/' + pid);
+    const assign = rows.map(r => {
+      const name = $('input', r).value.trim(); if (!name) return null;
+      let sp = p.speakers.find(s => s.name === name);
+      if (!sp) { const ids = p.speakers.map(s => s.id); let n = 1; while (ids.includes('s' + n)) n++; sp = { id: 's' + n, name, color: SUBCOLORS[p.speakers.length % 5] }; p.speakers.push(sp); }
+      return sp.id;
+    });
+    if (!p.speakers.length) p.speakers = [{ id: 's1', name: 'מנחה', color: '#FFFFFF' }];
+    await api('/api/projects/' + pid, 'PATCH', { speakers: p.speakers });
+    try { await api('/api/rec/start', 'POST', { project: pid, record: rows.map(r => +r.dataset.ch), assign }); } catch (e) { return toast(e.message); }
+    $('#mark').disabled = false;
+  },
+  async loop() {
+    clearTimeout(this.timer);
+    try {
+      const st = await api('/api/rec/status');
+      if (st.cfg && $('#chs')) st.cfg.channels.forEach((ch, i) => {
+        const s = $(`.strip[data-ch="${ch}"]`); if (!s) return;
+        const db = st.peaks[i] ?? -100; $('.bar i', s).style.height = Math.max(0, Math.min(100, (db + 60) / 60 * 100)) + '%';
+        $('.clip', s).classList.toggle('on', !!st.clips[i]);
+      });
+      if ($('#lcd')) {
+        const rec = st.state === 'recording';
+        $('#lcd').firstChild.textContent = tc(st.elapsed, false); $('#lcd').classList.toggle('rec', rec);
+        $('#lcdst').textContent = rec ? `● מקליט · ${(st.cfg?.rate || 0) / 1000}kHz` : st.state === 'monitor' ? `מוכן · ${st.cfg?.api || ''} · ${(st.cfg?.rate || 0) / 1000}kHz` : 'לא נבחר כרטיס קול';
+        $('#recBtn').classList.toggle('on', rec); $('#mark').disabled = !rec;
+        $('#marks').textContent = st.markers.length ? st.markers.map(m => tc(m.t, false)).join('  ·  ') : '—';
+      }
+      recPill(st);
+    } catch (e) { }
+    this.timer = setTimeout(() => this.loop(), 80);
+  },
+};
+function recPill(st) { $('#recIndicator').innerHTML = st.state === 'recording' ? `<a href="#/rec" class="recpill"><i></i>REC ${tc(st.elapsed, false)}</a>` : ''; }
+document.addEventListener('keydown', e => { if (location.hash.startsWith('#/rec') && e.code === 'KeyM' && !e.target.matches('input')) api('/api/rec/marker', 'POST', {}); });
+setInterval(async () => { if (location.hash.startsWith('#/rec')) return; try { recPill(await api('/api/rec/status')); } catch (e) { } }, 2000);
+
+checkUpdate().then(() => renderStatus([]));
+route();

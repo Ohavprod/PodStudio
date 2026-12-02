@@ -1,0 +1,316 @@
+"""Audio mixdown and final multicam render with ffmpeg (streamselect + sendcmd + libass)."""
+import shutil
+from pathlib import Path
+from . import media, store, subtitles, edit, denoise
+
+FONTS = Path(__file__).resolve().parent.parent / "fonts"
+
+
+def out_size(fmt, short=1080):
+    if fmt == "16:9":
+        return short * 16 // 9 // 2 * 2, short
+    if fmt == "1:1":
+        return short, short
+    return short, short * 16 // 9 // 2 * 2
+
+
+def _src(p, cid):
+    return (p["sync"] or {}).get("sources", {}).get(cid, {"start": 0.0, "drift": 0.0})
+
+
+# ---------------- audio mix ----------------
+
+def _tracks(p):
+    tracks = [a for a in p["audio"] if not a.get("muted")]
+    if not tracks:
+        ref = next((c for c in p["cameras"] if c["id"] == p["sync"]["reference"]), None)
+        tracks = [ref] if ref else []
+    if not tracks:
+        raise RuntimeError("אין אודיו")
+    return tracks
+
+
+def _align_filters(p, a):
+    st = _src(p, a["id"])
+    f = []
+    g = float(a.get("gain_db") or 0)
+    if g:
+        f.append(f"volume={g}dB")
+    d = st.get("drift") or 0
+    if abs(d) > 1e-5:
+        f.append(f"atempo={1 / (1 + d):.8f}")
+    s0 = st["start"]
+    if s0 > 0:
+        f.append(f"adelay={int(s0 * 1000)}:all=1")
+    elif s0 < 0:
+        f.append(f"atrim=start={-s0:.4f},asetpts=PTS-STARTPTS")
+    return f
+
+
+def _raw_mix(p, out, codec, progress):
+    dur = p["sync"]["duration"]
+    args, chains = [], []
+    tracks = _tracks(p)
+    for k, a in enumerate(tracks):
+        args += ["-i", str(store.media_path(p, a))]
+        f = []
+        used = [i for i, s in enumerate(a.get("channel_map") or []) if s]
+        if used:  # mapped mic channels -> summed to the center
+            expr = "+".join(f"c{i}" for i in used)
+            f.append(f"pan=stereo|c0={expr}|c1={expr}")
+        else:
+            f.append("aformat=channel_layouts=stereo")
+        f.append("aresample=48000")
+        f += _align_filters(p, a)
+        chains.append(f"[{k}:a]{','.join(f)}[a{k}]")
+    mix = "".join(f"[a{k}]" for k in range(len(tracks)))
+    fc = ";".join(chains) + f";{mix}amix=inputs={len(tracks)}:normalize=0:duration=longest," \
+                            f"apad,atrim=0:{dur:.3f}[m]"
+    media.run_ffmpeg(args + ["-filter_complex", fc, "-map", "[m]"] + codec + [str(out)], dur, progress)
+
+
+def _gain_curve(p, sid):
+    """Per-0.1s gain (linear) for a mic: 1 while its speaker talks, floor otherwise."""
+    import numpy as np
+    s = p["settings"]
+    act = p.get("activity")
+    if not s.get("clean_gate") or not act or not act.get("gates"):
+        return None
+    gates = act["gates"]
+    g = gates.get(sid) if sid else None
+    if g is None:
+        g = gates.get("*")
+        if g is None:  # mic without assigned speaker: open whenever anybody talks
+            g = "".join("1" if l else "0" for l in act["labels"])
+    on = np.frombuffer(g.encode(), dtype=np.uint8) == ord("1")
+    # pre-roll 0.2s, hold 0.5s, ignore blips shorter than 0.2s
+    k = on.copy()
+    for sh in (1, 2):
+        k[:-sh] |= on[sh:]
+    for sh in range(1, 6):
+        k[sh:] |= on[:-sh]
+    floor = 10 ** (float(s.get("clean_floor", -18)) / 20)
+    gain = np.where(k, 1.0, floor)
+    gain = np.convolve(gain, np.ones(3) / 3, mode="same")  # ~0.15s fades
+    return gain
+
+
+def _clean_mix(p, out_wav, progress):
+    """Denoise every mic separately, gate it by speaker activity, sum -> stereo WAV (streamed)."""
+    import subprocess
+    import numpy as np
+    import soundfile as sf
+    s = p["settings"]
+    dur = p["sync"]["duration"]
+    SR = 48000
+    total = int(dur * SR)
+    streams = []
+    for a in _tracks(p):
+        used = [(i, sid) for i, sid in enumerate(a.get("channel_map") or []) if sid]
+        nch = a.get("channels", 2)
+        parts = [(f"pan=mono|c0=c{i}", sid) for i, sid in used] if used else [("aformat=channel_layouts=mono", None)]
+        for first, sid in parts:
+            f = [first]
+            if s.get("clean_hpf"):
+                f.append(f"highpass=f={int(s['clean_hpf'])}:poles=2")
+            f.append(f"aresample={SR}")
+            f += _align_filters(p, a)
+            f.append(f"apad,atrim=0:{dur:.3f}")
+            cmd = [media.ffbin(), "-v", "error", "-i", str(store.media_path(p, a)), "-vn", "-af", ",".join(f),
+                   "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"]
+            proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **media.NOWIN)
+            nr = float(s.get("clean_nr") or 0)
+            streams.append({"proc": proc, "gain": _gain_curve(p, sid),
+                            "dn": denoise.Denoiser(nr) if nr > 0 else None, "eof": False})
+    hop = 0.1
+    chunk = SR * 5
+    LOOK = 8192
+    pos = 0
+    with sf.SoundFile(str(out_wav), "w", samplerate=SR, channels=2, subtype="PCM_16") as fo:
+        while pos < total:
+            n = min(chunk, total - pos)
+            acc = np.zeros(n, dtype=np.float32)
+            t = (pos + np.arange(n)) / SR
+            for stv in streams:
+                dn = stv["dn"]
+                if dn is None:
+                    buf = stv["proc"].stdout.read(n * 4)
+                    x = np.frombuffer(buf, dtype=np.float32)
+                    if len(x) < n:
+                        x = np.pad(x, (0, n - len(x)))
+                else:
+                    want = n + (LOOK if pos == 0 else 0)
+                    if not stv["eof"]:
+                        buf = stv["proc"].stdout.read(want * 4)
+                        x_in = np.frombuffer(buf, dtype=np.float32)
+                        last = len(x_in) < want or pos + n >= total
+                        if last:
+                            stv["eof"] = True
+                        dn.feed(x_in, final=last)
+                    x = dn.take(n)
+                gain = stv["gain"]
+                if gain is not None:
+                    gi = np.interp(t, np.arange(len(gain)) * hop, gain).astype(np.float32)
+                    x = x * gi
+                acc += x
+            np.clip(acc, -1, 1, out=acc)
+            fo.write(np.stack([acc, acc], 1))
+            pos += n
+            progress(pos / total)
+    for stv in streams:
+        stv["proc"].stdout.close(); stv["proc"].wait()
+
+
+def build_mix(p, progress=lambda x: None):
+    """Aligned mix of all audio on the master timeline -> cache/mix.wav (+ m4a preview, 16k for whisper).
+    With cleanup on: also cache/mix_raw.m4a (untouched) for A/B listening."""
+    dur = p["sync"]["duration"]
+    cache = store.path(p["id"], "cache")
+    mixwav = cache / "mix.wav"
+    clean = bool(p["settings"].get("clean_on"))
+    if clean:
+        _raw_mix(p, cache / "mix_raw.m4a", ["-c:a", "aac", "-b:a", "128k"], lambda f: progress(f * 0.2))
+        _clean_mix(p, mixwav, lambda f: progress(0.2 + f * 0.6))
+    else:
+        (cache / "mix_raw.m4a").unlink(missing_ok=True)
+        _raw_mix(p, mixwav, ["-c:a", "pcm_s16le"], lambda f: progress(f * 0.8))
+    media.run_ffmpeg(["-i", str(mixwav), "-ac", "1", "-ar", "16000", str(cache / "mix16k.wav")], dur,
+                     lambda f: progress(0.8 + f * 0.1))
+    media.run_ffmpeg(["-i", str(mixwav), "-c:a", "aac", "-b:a", "128k", str(cache / "mix.m4a")], dur,
+                     lambda f: progress(0.9 + f * 0.1))
+    store.update(p["id"], lambda q: q.update(mix_info={"clean": clean, "time": __import__("time").time()}))
+    return mixwav
+
+
+# ---------------- video ----------------
+
+def _fill(tw, th, z=1.0, fx=0.5, fy=0.4):
+    sw, sh = int(tw * z) // 2 * 2, int(th * z) // 2 * 2
+    return (f"scale={sw}:{sh}:force_original_aspect_ratio=increase:force_divisible_by=2,"
+            f"crop={tw}:{th}:(iw-{tw})*{fx}:(ih-{th})*{fy},setsar=1")
+
+
+def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progress=lambda x: None,
+           cancel=None, short=1080):
+    s = p["settings"]
+    dur_total = p["sync"]["duration"]
+    t1 = min(t1 or dur_total, dur_total)
+    D = t1 - t0
+    if D <= 0.1:
+        raise RuntimeError("טווח ריק")
+    W, H = out_size(s["format"], short)
+    fps = int(s.get("fps") or 30)
+    segs = [g for g in p["segments"] if g["end"] > t0 and g["start"] < t1] or \
+           [{"start": t0, "end": t1, "shot": p["cameras"][0]["id"], "zoom": 0}]
+    cams = {c["id"]: c for c in p["cameras"]}
+    spk_order = [sp["id"] for sp in p["speakers"]]
+    spk_cams = edit.speaker_cams(p)
+    split_cams = [spk_cams[x] for x in spk_order if x in spk_cams]
+
+    needed = {}  # (shot, zoom) -> index
+    for g in segs:
+        key = (g["shot"], int(g.get("zoom", 0)))
+        if g["shot"] == "split" and len(split_cams) < 2:
+            key = (split_cams[0] if split_cams else p["cameras"][0]["id"], 0)
+            g["shot"] = key[0]
+        needed.setdefault(key, len(needed))
+    use_cams = sorted({k[0] for k in needed if k[0] != "split"} | (set(split_cams) if ("split", 0) in needed else set()))
+
+    cache = store.path(p["id"], "cache")
+    args, fc = [], []
+    in_idx = {}
+    for cid in use_cams:
+        c = cams[cid]
+        st = _src(p, cid)
+        a, b = st["start"], st.get("drift") or 0
+        tau0 = (t0 - a) / (1 + b)
+        pad = 0.0
+        if tau0 >= 0:
+            args += ["-ss", f"{tau0:.4f}"]
+        else:
+            pad = -tau0 * (1 + b)
+        args += ["-i", str(store.media_path(p, c))]
+        in_idx[cid] = len(in_idx)
+        chain = f"[{in_idx[cid]}:v]setpts=(PTS-STARTPTS)*{1 + b:.9f},fps={fps},format=yuv420p"
+        if pad > 0:
+            chain += f",tpad=start_duration={pad:.4f}:color=black"
+        chain += ",tpad=stop=-1:stop_mode=clone"
+        uses = [k for k in needed if k[0] == cid]
+        n_split = 1 if (("split", 0) in needed and cid in split_cams) else 0
+        outs = [f"c{cid}_{k[1]}" for k in uses] + ([f"c{cid}_sp"] if n_split else [])
+        fc.append(chain + f",split={len(outs)}" + "".join(f"[r_{o}]" for o in outs) if len(outs) > 1
+                  else chain + f"[r_{outs[0]}]")
+        fx, fy = float(c.get("fx", 0.5)), float(c.get("fy", 0.4))
+        for k in uses:
+            z = float(s["zoom"]) if k[1] else 1.0
+            fc.append(f"[r_c{cid}_{k[1]}]{_fill(W, H, z, fx, fy)}[c{cid}_{k[1]}]")
+        if n_split:
+            n = len(split_cams)
+            pw, ph = ((W, H // n // 2 * 2) if s["format"] == "9:16" else (W // n // 2 * 2, H))
+            fc.append(f"[r_c{cid}_sp]{_fill(pw, ph, 1.0, fx, fy)}[sp_{cid}]")
+    if ("split", 0) in needed:
+        n = len(split_cams)
+        stack = "vstack" if s["format"] == "9:16" else "hstack"
+        fc.append("".join(f"[sp_{c}]" for c in split_cams) + f"{stack}=inputs={n},"
+                  f"{_fill(W, H)}[csplit_0]")
+    labels = {k: (f"c{k[0]}_{k[1]}" if k[0] != "split" else "csplit_0") for k in needed}
+    order = sorted(needed, key=lambda k: needed[k])
+    # commands
+    cmds = []
+    first = needed[(segs[0]["shot"], int(segs[0].get("zoom", 0)))]
+    for g in segs:
+        t = max(0.0, g["start"] - t0)
+        cmds.append(f"{t:.3f} streamselect@sel map {needed[(g['shot'], int(g.get('zoom', 0)))]};")
+    import uuid
+    tag = uuid.uuid4().hex[:8]
+    cmdfile = f"cmd_{tag}.txt"
+    (cache / cmdfile).write_text("\n".join(cmds) + "\n", "utf-8")
+    if len(order) == 1:
+        fc.append(f"[{labels[order[0]]}]null[sel]")
+    else:
+        fc.append(f"[{labels[order[0]]}]sendcmd=f={cmdfile}[sc0]")
+        ins = "[sc0]" + "".join(f"[{labels[k]}]" for k in order[1:])
+        fc.append(f"{ins}streamselect@sel=inputs={len(order)}:map={first}[sel]")
+    vlast = "sel"
+    if with_subs and s.get("sub_enabled") and p.get("subtitles"):
+        fdir = cache / "fonts"
+        if not fdir.exists():
+            shutil.copytree(FONTS, fdir)
+        assfile = f"subs_{tag}.ass"
+        (cache / assfile).write_text(subtitles.to_ass(p, W, H, t0, t1), "utf-8")
+        fc.append(f"[sel]subtitles={assfile}:fontsdir=fonts[vs]")
+        vlast = "vs"
+    # audio
+    mix = cache / "mix.wav"
+    ai = len(in_idx)
+    args += ["-ss", f"{t0:.4f}", "-t", f"{D:.4f}", "-i", str(mix)]
+    af = "aresample=48000"
+    if s.get("loudnorm"):
+        af = f"loudnorm=I={s.get('lufs', -14)}:TP=-1.5:LRA=11,aresample=48000"
+    fc.append(f"[{ai}:a]{af},apad,atrim=0:{D:.4f}[aud]")
+    fc.append(f"[{vlast}]trim=0:{D:.4f},setpts=PTS-STARTPTS[vmain]")
+    vout, aout = "vmain", "aud"
+    if with_intro and s.get("intro_file"):
+        ipath = store.path(p["id"], s["intro_file"])
+        if ipath.exists():
+            info = media.probe(ipath)
+            ii = ai + 1
+            args += ["-i", str(ipath)]
+            fc.append(f"[{ii}:v]{_fill(W, H)},fps={fps},format=yuv420p[iv]")
+            if info["audio"]:
+                fc.append(f"[{ii}:a]aformat=channel_layouts=stereo,aresample=48000[ia]")
+            else:
+                args += ["-f", "lavfi", "-t", f"{info['duration']:.3f}", "-i", "anullsrc=r=48000:cl=stereo"]
+                fc.append(f"[{ii + 1}:a]anull[ia]")
+            fc.append("[iv][ia][vmain][aud]concat=n=2:v=1:a=1[vc][ac]")
+            vout, aout = "vc", "ac"
+            D += info["duration"]
+    script = f"graph_{tag}.txt"
+    (cache / script).write_text(";\n".join(fc), "utf-8")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    media.run_ffmpeg(args + ["-filter_complex_script", script, "-map", f"[{vout}]", "-map", f"[{aout}]",
+                             "-t", f"{D:.4f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
+                             "-pix_fmt", "yuv420p", "-r", str(fps), "-c:a", "aac", "-b:a", "192k",
+                             "-movflags", "+faststart", str(out_path)],
+                     D, progress, cwd=str(cache), cancel=cancel)
+    return out_path
