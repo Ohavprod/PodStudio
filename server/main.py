@@ -662,5 +662,15 @@ def rec_close():
 
 
 # ---------------- static ----------------
+@app.middleware("http")
+async def no_cache_ui(request, call_next):
+    """The UI files change with every update - never let the browser keep an old copy."""
+    resp = await call_next(request)
+    path = request.url.path
+    if path == "/" or path.endswith((".html", ".js", ".css")):
+        resp.headers["Cache-Control"] = "no-store, must-revalidate"
+    return resp
+
+
 app.mount("/fonts", StaticFiles(directory=ROOT / "fonts"), name="fonts")
 app.mount("/", StaticFiles(directory=ROOT / "web", html=True), name="web")
