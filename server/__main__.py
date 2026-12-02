@@ -1,8 +1,36 @@
 """Start PodStudio.  python -m server [--no-browser] [--open path/to/file.pod]"""
 import json, os, socket, sys, threading, time, urllib.request, webbrowser
 
-PORT = int(os.environ.get("PODSTUDIO_PORT", 8765))
+BASE_PORT = int(os.environ.get("PODSTUDIO_PORT", 8765))
+PORT = BASE_PORT
 URL = f"http://127.0.0.1:{PORT}"
+
+
+def _is_podstudio(port):
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/version", timeout=1.5) as r:
+            return "version" in json.loads(r.read())
+    except Exception:
+        return False
+
+
+def _free(port):
+    with socket.socket() as s:
+        try:
+            s.bind(("127.0.0.1", port))
+            return True
+        except OSError:
+            return False
+
+
+def _pick_port():
+    """Reuse a PodStudio that is already running, else the first free port from 8765 up."""
+    for port in range(BASE_PORT, BASE_PORT + 15):
+        if _is_podstudio(port):
+            return port, True
+        if _free(port):
+            return port, False
+    raise SystemExit("No free port for PodStudio (8765-8779). Restart the computer and try again.")
 
 
 def _arg(name):
@@ -30,7 +58,9 @@ if __name__ == "__main__":
     # a bare path argument (double-clicked .pod) also works
     if not pod:
         pod = next((a for a in sys.argv[1:] if a.lower().endswith(".pod")), None)
-    if _running():  # already open -> hand the file over and focus the browser
+    PORT, already = _pick_port()
+    URL = f"http://127.0.0.1:{PORT}"
+    if already:  # already open -> hand the file over and focus the browser
         target = URL
         if pod:
             try:
