@@ -924,13 +924,34 @@ async function exportTab() {
         ${set.intro_file ? `<span class="tag ok" style="max-width:220px;overflow:hidden;text-overflow:ellipsis">${esc(set.intro_file.split('/').pop())}</span><span class="spacer"></span><button class="btn sm ghost danger" id="rmIntro">${ICON.x}</button>` : `<span class="dim">גוררים לכאן סרטון פתיח, או</span><button class="btn sm" id="pickIntro">בחר…</button>`}</div></div>
       <div class="fld"><label>שם קובץ</label><input type="text" id="xname" value="${esc(p.name)}"></div>
       <button class="btn pri lg" id="xgo" style="width:100%;margin-top:4px">${ICON.out} הוסף לתור ורנדר</button>
+      <div style="border-top:1px solid var(--line);margin:18px -12px 14px"></div>
+      <div class="fld"><label style="color:var(--text);font-size:12.5px">${ICON.mic.replace('class="icon"', 'class="icon" style="display:inline;width:13px;height:13px;vertical-align:-2px"')} אודיו בלבד (WAV)</label></div>
+      <div class="fld"><label>מה לייצא</label><div class="segc" id="awKind"><button data-v="mix">מיקס</button><button data-v="stems">כל דובר בנפרד</button></div></div>
+      <div class="fld"><label>עיבוד</label><div class="segc" id="awClean"><button data-v="1">אחרי ניקוי</button><button data-v="0">לפני ניקוי (מקורי)</button></div></div>
+      <div class="fld"><label>עומק</label><div class="segc" id="awBits"><button data-v="16">16-bit</button><button data-v="24">24-bit</button><button data-v="32">32-bit float</button></div></div>
+      <div class="dim" style="font-size:11.5px;margin:-4px 0 10px" id="awHint"></div>
+      <button class="btn lg" id="awGo" style="width:100%">${ICON.dl} ייצוא WAV</button>
     </div></div>
     <div class="gutter"></div>
     <div class="panel"><div class="ph"><span class="t">קבצים שרונדרו</span><span class="dim">${ex.length}</span><span class="spacer"></span><button class="btn sm" id="openF">${ICON.folder} פתח תיקייה</button></div>
-      <div class="pb">${ex.length ? `<table class="tbl"><thead><tr><th>קובץ</th><th>גודל</th><th>נוצר</th><th></th></tr></thead><tbody>${ex.map(e => `<tr><td dir="auto" style="font-weight:600">${esc(e.name)}</td><td class="mono dim">${(e.size / 1048576).toFixed(1)} MB</td><td class="dim">${new Date(e.time * 1000).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' })}</td>
+      <div class="pb">${ex.length ? `<table class="tbl"><thead><tr><th>קובץ</th><th>גודל</th><th>נוצר</th><th></th></tr></thead><tbody>${ex.map(e => `<tr><td dir="auto" style="font-weight:600"><span style="display:inline-flex;vertical-align:-3px;margin-inline-end:6px;color:var(--dim)">${e.audio ? ICON.mic : ICON.film}</span>${esc(e.name)}</td><td class="mono dim">${(e.size / 1048576).toFixed(1)} MB</td><td class="dim">${new Date(e.time * 1000).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' })}</td>
         <td style="white-space:nowrap;width:70px"><a class="btn sm ico ghost" href="/files/${p.id}/${e.file}" target="_blank" title="צפייה">${ICON.play}</a><a class="btn sm ico ghost" href="/files/${p.id}/${e.file}" download="${esc(e.name)}" title="הורדה">${ICON.dl}</a></td></tr>`).join('')}</tbody></table>`
       : `<div class="emptyp"><div>${ICON.out}עוד לא רונדר כלום</div></div>`}</div></div>
   </div><input type="file" id="fpick" hidden>`;
+  const aw = { kind: 'mix', clean: '1', bits: '24' };
+  const awRefresh = () => {
+    [['awKind', 'kind'], ['awClean', 'clean'], ['awBits', 'bits']].forEach(([id, k]) => $$(`#${id} button`).forEach(b => b.classList.toggle('on', b.dataset.v === aw[k])));
+    const n = p.speakers.length;
+    $('#awHint').textContent = (aw.kind === 'stems' ? `קובץ WAV מונו לכל דובר (${n}), מסונכרנים זה לזה – אפשר לגרור ישר לתוכנת הסאונד. ` : 'קובץ סטריאו אחד. ')
+      + (aw.clean === '1' ? 'עם הפחתת הרעש וההשתקה לפי ההגדרות בעריכה.' : 'בלי שום עיבוד, כמו שהוקלט.') + ' הטווח לפי הבחירה למעלה.';
+  };
+  ['awKind', 'awClean', 'awBits'].forEach((id, i) => $$(`#${id} button`).forEach(b => b.onclick = () => { aw[['kind', 'clean', 'bits'][i]] = b.dataset.v; awRefresh(); }));
+  awRefresh();
+  $('#awGo').onclick = async () => {
+    const body = { kind: aw.kind, clean: aw.clean === '1', bits: +aw.bits, name: $('#xname').value };
+    if (st.range === 'io') { body.t0 = S.inT ?? 0; body.t1 = S.outT ?? p.sync.duration; if (body.t1 <= body.t0) return toast('נקודת ה-Out לפני ה-In'); }
+    try { await api(`/api/projects/${p.id}/export_audio`, 'POST', body); toast('ייצוא האודיו התחיל'); pollJobs(); } catch (e) { toast(e.message); }
+  };
   const refresh = () => { $$('#fmts .fmt').forEach(o => o.classList.toggle('on', o.dataset.f === st.format)); $$('#qs button').forEach(o => o.classList.toggle('on', +o.dataset.q === st.short)); $$('#rg button').forEach(o => o.classList.toggle('on', o.dataset.r === st.range)); };
   refresh();
   $$('#fmts .fmt').forEach(o => o.onclick = () => { st.format = o.dataset.f; refresh(); });

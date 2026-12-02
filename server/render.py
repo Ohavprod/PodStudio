@@ -95,42 +95,66 @@ def _gain_curve(p, sid):
     return gain
 
 
-def _clean_mix(p, out_wav, progress):
-    """Denoise every mic separately, gate it by speaker activity, sum -> stereo WAV (streamed)."""
+def stem_keys(p):
+    """[(key, label)] of the stems an export can produce: one per speaker, plus unassigned tracks."""
+    out, seen = [], set()
+    names = {sp["id"]: sp["name"] for sp in p["speakers"]}
+    for a in _tracks(p):
+        used = [sid for sid in (a.get("channel_map") or []) if sid]
+        keys = [(sid, names.get(sid, sid)) for sid in used] if used else [(f"trk:{a['id']}", a["name"])]
+        for k, label in keys:
+            if k not in seen:
+                seen.add(k); out.append((k, label))
+    return out
+
+
+def process_audio(p, progress=lambda x: None, clean=True, t0=0.0, t1=None, mix_out=None, stems=None,
+                  subtype="PCM_16", mix_channels=2):
+    """Stream every mic through (optional) cleanup and write a summed mix and/or one file per speaker.
+    clean=True: high-pass + spectral denoise + speaker gate (per settings). clean=False: untouched audio.
+    stems: {stem_key: path} (mono files)."""
     import subprocess
     import numpy as np
     import soundfile as sf
     s = p["settings"]
     dur = p["sync"]["duration"]
+    t1 = min(t1 or dur, dur)
     SR = 48000
-    total = int(dur * SR)
+    total = int((t1 - t0) * SR)
     streams = []
     for a in _tracks(p):
         used = [(i, sid) for i, sid in enumerate(a.get("channel_map") or []) if sid]
-        nch = a.get("channels", 2)
-        parts = [(f"pan=mono|c0=c{i}", sid) for i, sid in used] if used else [("aformat=channel_layouts=mono", None)]
-        for first, sid in parts:
+        parts = [(f"pan=mono|c0=c{i}", sid) for i, sid in used] if used else \
+                [("aformat=channel_layouts=mono", f"trk:{a['id']}")]
+        for first, key in parts:
             f = [first]
-            if s.get("clean_hpf"):
+            if clean and s.get("clean_hpf"):
                 f.append(f"highpass=f={int(s['clean_hpf'])}:poles=2")
             f.append(f"aresample={SR}")
             f += _align_filters(p, a)
-            f.append(f"apad,atrim=0:{dur:.3f}")
+            f.append(f"apad,atrim={t0:.4f}:{t1:.4f},asetpts=PTS-STARTPTS")
             cmd = [media.ffbin(), "-v", "error", "-i", str(store.media_path(p, a)), "-vn", "-af", ",".join(f),
                    "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"]
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **media.NOWIN)
-            nr = float(s.get("clean_nr") or 0)
-            streams.append({"proc": proc, "gain": _gain_curve(p, sid),
+            nr = float(s.get("clean_nr") or 0) if clean else 0
+            gate_sid = None if key.startswith("trk:") else key
+            streams.append({"proc": proc, "key": key, "gain": _gain_curve(p, gate_sid) if clean else None,
                             "dn": denoise.Denoiser(nr) if nr > 0 else None, "eof": False})
     hop = 0.1
     chunk = SR * 5
     LOOK = 8192
     pos = 0
-    with sf.SoundFile(str(out_wav), "w", samplerate=SR, channels=2, subtype="PCM_16") as fo:
+    files = {}
+    try:
+        if mix_out:
+            files["__mix__"] = sf.SoundFile(str(mix_out), "w", samplerate=SR, channels=mix_channels, subtype=subtype)
+        for k, path in (stems or {}).items():
+            files[k] = sf.SoundFile(str(path), "w", samplerate=SR, channels=1, subtype=subtype)
         while pos < total:
             n = min(chunk, total - pos)
             acc = np.zeros(n, dtype=np.float32)
-            t = (pos + np.arange(n)) / SR
+            per = {}
+            t = t0 + (pos + np.arange(n)) / SR
             for stv in streams:
                 dn = stv["dn"]
                 if dn is None:
@@ -153,12 +177,24 @@ def _clean_mix(p, out_wav, progress):
                     gi = np.interp(t, np.arange(len(gain)) * hop, gain).astype(np.float32)
                     x = x * gi
                 acc += x
-            np.clip(acc, -1, 1, out=acc)
-            fo.write(np.stack([acc, acc], 1))
+                if stv["key"] in files:
+                    per[stv["key"]] = per.get(stv["key"], 0) + x
+            if mix_out:
+                np.clip(acc, -1, 1, out=acc)
+                files["__mix__"].write(np.stack([acc] * mix_channels, 1) if mix_channels > 1 else acc)
+            for k, x in per.items():
+                files[k].write(np.clip(x, -1, 1))
             pos += n
             progress(pos / total)
-    for stv in streams:
-        stv["proc"].stdout.close(); stv["proc"].wait()
+    finally:
+        for f in files.values():
+            f.close()
+        for stv in streams:
+            stv["proc"].stdout.close(); stv["proc"].wait()
+
+
+def _clean_mix(p, out_wav, progress):
+    process_audio(p, progress, clean=True, mix_out=out_wav)
 
 
 def build_mix(p, progress=lambda x: None):

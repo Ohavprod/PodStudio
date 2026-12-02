@@ -332,11 +332,55 @@ async def export(pid: str, req: Request):
     return submit(Job(pid, "export", f"ייצוא {fmt} – {name}"), work)
 
 
+@app.post("/api/projects/{pid}/export_audio")
+async def export_audio(pid: str, req: Request):
+    """WAV export: the mix or one file per speaker, cleaned or untouched, whole episode or a range."""
+    b = await req.json()
+    p = store.load(pid)
+    if not p.get("sync"):
+        raise HTTPException(400, "קודם מריצים סנכרון / עריכה אוטומטית")
+    kind = b.get("kind", "mix")          # mix | stems
+    clean = bool(b.get("clean", True))
+    t0 = float(b.get("t0") or 0)
+    t1 = b.get("t1")
+    bits = {16: "PCM_16", 24: "PCM_24", 32: "FLOAT"}.get(int(b.get("bits") or 24), "PCM_24")
+    name = "".join(ch for ch in (b.get("name") or p["name"]) if ch not in '\\/:*?"<>|').strip() or "export"
+    tag = "נקי" if clean else "מקורי"
+    stamp = time.strftime("%H%M%S")
+    exp = store.path(pid, "exports")
+
+    def work(j):
+        q = store.load(pid)
+        if clean and q["settings"].get("clean_gate") and not q.get("activity"):
+            j.step = "זיהוי דוברים"
+            act = speakers.run(q, lambda f: setattr(j, "progress", f * 0.2))
+            store.update(pid, lambda x: x.update(activity=act))
+            q = store.load(pid)
+        j.step = "ייצוא אודיו"
+        prog = lambda f: setattr(j, "progress", 0.2 + f * 0.8)
+        if kind == "stems":
+            folder = exp / f"{name}_דוברים_{tag}_{stamp}"
+            folder.mkdir(parents=True, exist_ok=True)
+            stems = {}
+            for k, label in render.stem_keys(q):
+                safe = "".join(ch for ch in label if ch not in '\\/:*?"<>|') or k
+                stems[k] = folder / f"{safe}.wav"
+            render.process_audio(q, prog, clean=clean, t0=t0, t1=t1, stems=stems, subtype=bits)
+            return {"folder": str(folder), "files": [f"exports/{folder.name}/{v.name}" for v in stems.values()]}
+        out = exp / f"{name}_מיקס_{tag}_{stamp}.wav"
+        render.process_audio(q, prog, clean=clean, t0=t0, t1=t1, mix_out=out, subtype=bits)
+        return {"file": f"exports/{out.name}"}
+    what = "מיקס" if kind == "mix" else "דוברים בנפרד"
+    return submit(Job(pid, "export", f"WAV {what} ({tag}) – {name}"), work)
+
+
 @app.get("/api/projects/{pid}/exports")
 def exports(pid: str):
     d = store.path(pid, "exports")
-    return [{"file": f"exports/{f.name}", "name": f.name, "size": f.stat().st_size, "time": f.stat().st_mtime}
-            for f in sorted(d.glob("*.mp4"), key=lambda f: -f.stat().st_mtime)]
+    files = [f for f in d.rglob("*") if f.suffix.lower() in (".mp4", ".wav") and f.is_file()]
+    return [{"file": "exports/" + f.relative_to(d).as_posix(), "name": f.relative_to(d).as_posix(),
+             "size": f.stat().st_size, "time": f.stat().st_mtime, "audio": f.suffix.lower() == ".wav"}
+            for f in sorted(files, key=lambda f: (-f.stat().st_mtime, f.name))]
 
 
 @app.get("/api/projects/{pid}/srt")
