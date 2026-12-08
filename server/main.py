@@ -7,7 +7,7 @@ from fastapi import FastAPI, HTTPException, Request, UploadFile, File
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import store, media, sync, speakers, edit, subtitles, render, podfile, update
+from . import store, media, sync, speakers, edit, subtitles, render, podfile, update, loudness
 from .recorder import REC
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -334,7 +334,8 @@ async def export(pid: str, req: Request):
 
 @app.post("/api/projects/{pid}/export_audio")
 async def export_audio(pid: str, req: Request):
-    """WAV export: the mix or one file per speaker, cleaned or untouched, whole episode or a range."""
+    """Audio-only export: the mix or one file per speaker, cleaned or untouched, whole episode or a range,
+    as WAV (16/24/32-bit) or MP3 (128-320 kbps), optionally loudness-normalized (mix only)."""
     b = await req.json()
     p = store.load(pid)
     if not p.get("sync"):
@@ -343,11 +344,32 @@ async def export_audio(pid: str, req: Request):
     clean = bool(b.get("clean", True))
     t0 = float(b.get("t0") or 0)
     t1 = b.get("t1")
-    bits = {16: "PCM_16", 24: "PCM_24", 32: "FLOAT"}.get(int(b.get("bits") or 24), "PCM_24")
+    fmt = "mp3" if b.get("format") == "mp3" else "wav"
+    bits = int(b.get("bits") or 24)
+    kbps = int(b.get("kbps") or 192)
+    if kbps not in (128, 192, 256, 320):
+        kbps = 192
+    loud = b.get("loud")                 # None/"" = off, else a loudness.TARGETS id
+    tgt = loudness.TARGETS.get(loud) if (loud and kind == "mix") else None
     name = "".join(ch for ch in (b.get("name") or p["name"]) if ch not in '\\/:*?"<>|').strip() or "export"
     tag = "נקי" if clean else "מקורי"
     stamp = time.strftime("%H%M%S")
     exp = store.path(pid, "exports")
+    ext = "." + fmt
+
+    def finish(src, dst, af=None, dur=None, prog=lambda f: None):
+        """Encode a float temp WAV into the requested format (and gain) and delete it."""
+        args = ["-i", str(src)]
+        if af:
+            args += ["-af", af + ",aresample=48000"]
+        if fmt == "mp3":
+            args += ["-c:a", "libmp3lame", "-b:a", f"{kbps}k", "-ar", "48000"]
+        else:
+            args += ["-c:a", {16: "pcm_s16le", 24: "pcm_s24le", 32: "pcm_f32le"}.get(bits, "pcm_s24le")]
+        try:
+            media.run_ffmpeg(args + [str(dst)], dur, prog)
+        finally:
+            Path(src).unlink(missing_ok=True)
 
     def work(j):
         q = store.load(pid)
@@ -357,29 +379,56 @@ async def export_audio(pid: str, req: Request):
             store.update(pid, lambda x: x.update(activity=act))
             q = store.load(pid)
         j.step = "ייצוא אודיו"
-        prog = lambda f: setattr(j, "progress", 0.2 + f * 0.8)
+        dur = min(float(t1 or q["sync"]["duration"]), q["sync"]["duration"]) - t0
+        direct = fmt == "wav" and not tgt
+        sub = {16: "PCM_16", 24: "PCM_24", 32: "FLOAT"}.get(bits, "PCM_24") if direct else "FLOAT"
+        prog = lambda f: setattr(j, "progress", 0.2 + f * (0.8 if direct else 0.55))
         if kind == "stems":
             folder = exp / f"{name}_דוברים_{tag}_{stamp}"
             folder.mkdir(parents=True, exist_ok=True)
-            stems = {}
+            stems, finals = {}, {}
             for k, label in render.stem_keys(q):
                 safe = "".join(ch for ch in label if ch not in '\\/:*?"<>|') or k
-                stems[k] = folder / f"{safe}.wav"
-            render.process_audio(q, prog, clean=clean, t0=t0, t1=t1, stems=stems, subtype=bits)
-            return {"folder": str(folder), "files": [f"exports/{folder.name}/{v.name}" for v in stems.values()]}
-        out = exp / f"{name}_מיקס_{tag}_{stamp}.wav"
-        render.process_audio(q, prog, clean=clean, t0=t0, t1=t1, mix_out=out, subtype=bits)
+                finals[k] = folder / f"{safe}{ext}"
+                stems[k] = finals[k] if direct else folder / f".tmp_{safe}.wav"
+            render.process_audio(q, prog, clean=clean, t0=t0, t1=t1, stems=stems, subtype=sub)
+            if not direct:
+                j.step = "קידוד"
+                for i, k in enumerate(stems):
+                    finish(stems[k], finals[k], None, dur,
+                           lambda f, i=i: setattr(j, "progress", 0.75 + (i + f) / len(stems) * 0.25))
+            return {"folder": str(folder), "files": [f"exports/{folder.name}/{v.name}" for v in finals.values()]}
+        suffix = f"_{loud}" if tgt else ""
+        out = exp / f"{name}_מיקס_{tag}{suffix}_{stamp}{ext}"
+        if direct:
+            render.process_audio(q, prog, clean=clean, t0=t0, t1=t1, mix_out=out, subtype=sub)
+            return {"file": f"exports/{out.name}"}
+        tmp = store.path(pid, "cache", f"aexp_{stamp}.wav")
+        render.process_audio(q, prog, clean=clean, t0=t0, t1=t1, mix_out=tmp, subtype=sub)
+        af = None
+        if tgt:
+            j.step = "מדידת עוצמה"
+            af = loudness.filter_for(loudness.measure(tmp, lufs=tgt[1], tp=tgt[2]), tgt[1], tgt[2])
+        j.step = "קידוד"
+        finish(tmp, out, af, dur, lambda f: setattr(j, "progress", 0.8 + f * 0.2))
         return {"file": f"exports/{out.name}"}
     what = "מיקס" if kind == "mix" else "דוברים בנפרד"
-    return submit(Job(pid, "export", f"WAV {what} ({tag}) – {name}"), work)
+    extra = f", {loudness.TARGETS[loud][0]}" if tgt else ""
+    return submit(Job(pid, "export", f"{fmt.upper()} {what} ({tag}{extra}) – {name}"), work)
+
+
+@app.get("/api/loudness_targets")
+def loudness_targets():
+    return [{"id": k, "label": v[0], "lufs": v[1], "tp": v[2]} for k, v in loudness.TARGETS.items()]
 
 
 @app.get("/api/projects/{pid}/exports")
 def exports(pid: str):
     d = store.path(pid, "exports")
-    files = [f for f in d.rglob("*") if f.suffix.lower() in (".mp4", ".wav") and f.is_file()]
+    files = [f for f in d.rglob("*") if f.suffix.lower() in (".mp4", ".wav", ".mp3") and f.is_file()
+             and not f.name.startswith(".tmp_")]
     return [{"file": "exports/" + f.relative_to(d).as_posix(), "name": f.relative_to(d).as_posix(),
-             "size": f.stat().st_size, "time": f.stat().st_mtime, "audio": f.suffix.lower() == ".wav"}
+             "size": f.stat().st_size, "time": f.stat().st_mtime, "audio": f.suffix.lower() in (".wav", ".mp3")}
             for f in sorted(files, key=lambda f: (-f.stat().st_mtime, f.name))]
 
 

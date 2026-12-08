@@ -30,6 +30,7 @@ DEFAULT_SETTINGS = {
     "sub_box": False,
     "loudnorm": True,
     "lufs": -14,
+    "loud_target": "streaming",  # loudness.TARGETS id used when loudnorm is on
     "whisper_model": "ivrit-ai/whisper-large-v3-turbo-ct2",
     "intro_file": None,
     "clean_on": True,          # audio cleanup
