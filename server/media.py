@@ -28,6 +28,30 @@ def ffbin(name="ffmpeg"):
 NOWIN = {"creationflags": 0x08000000} if sys.platform == "win32" else {}
 
 
+_FFMAJOR = None
+
+
+def ff_major():
+    """Major version of the installed ffmpeg (99 for git/nightly builds that have no number)."""
+    global _FFMAJOR
+    if _FFMAJOR is None:
+        import re
+        try:
+            out = subprocess.run([ffbin(), "-version"], capture_output=True, text=True, encoding="utf-8",
+                                 errors="replace", timeout=15, **NOWIN).stdout or ""
+            m = re.search(r"ffmpeg version n?(\d+)\.", out)
+            _FFMAJOR = int(m.group(1)) if m else 99
+        except Exception:
+            _FFMAJOR = 99
+    return _FFMAJOR
+
+
+def filter_script_args(path):
+    """Read -filter_complex from a file. ffmpeg 7+ uses '-/filter_complex file';
+    ffmpeg 8 removed the old -filter_complex_script, which older builds still need."""
+    return ["-/filter_complex", str(path)] if ff_major() >= 7 else ["-filter_complex_script", str(path)]
+
+
 def probe(path):
     out = subprocess.run([ffbin("ffprobe"), "-v", "error", "-print_format", "json",
                           "-show_format", "-show_streams", str(path)],
