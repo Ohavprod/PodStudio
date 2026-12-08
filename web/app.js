@@ -73,6 +73,8 @@ const ICON = {
   copy: I('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>'),
   users: I('<circle cx="9" cy="7" r="4"/><path d="M3 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M16 3.1a4 4 0 0 1 0 7.8M21 21v-2a4 4 0 0 0-3-3.9"/>'),
   popout: I('<path d="M12 6H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6M11 13l9-9M15 4h5v5"/>'),
+  star: I('<path d="m12 17.8-6.2 3.2 1.2-6.9-5-4.9 6.9-1L12 2l3.1 6.2 6.9 1-5 4.9 1.2 6.9z" fill="currentColor" stroke="none"/>'),
+  bolt: I('<path d="M13 3v7h6l-8 11v-7H5z"/>'),
   wave: I('<path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 7v10M21 12h0"/>'),
 };
 
@@ -97,7 +99,7 @@ const ask = (title, text, ok = 'המשך', danger = false) => modal({ title, tex
 /* ---------------- state & router ---------------- */
 const S = { p: null, player: null, tl: null, jobsSeen: {}, doneAt: {}, inT: null, outT: null, undo: [], redo: [] };
 window.addEventListener('hashchange', route);
-window.addEventListener('resize', debounce(() => { if (S.p && /\/(edit|subs|gfx)$|^#\/preview\//.test(location.hash)) route(); }, 300));
+window.addEventListener('resize', debounce(() => { if (S.p && /\/(edit|subs|gfx|shorts)$|^#\/preview\//.test(location.hash)) route(); }, 300));
 
 async function route() {
   const h = location.hash.replace(/^#\/?/, '').split('/');
@@ -165,7 +167,7 @@ async function previewPage(pid) {
 }
 
 /* ---------------- tool rail ---------------- */
-const RAIL = [['media', 'מדיה', 'media'], ['edit', 'עריכה', 'film'], ['subs', 'כתוביות', 'cc'], ['gfx', 'גרפיקה', 'type'], ['export', 'ייצוא', 'out']];
+const RAIL = [['media', 'מדיה', 'media'], ['edit', 'עריכה', 'film'], ['subs', 'כתוביות', 'cc'], ['gfx', 'גרפיקה', 'type'], ['shorts', 'שורטס', 'bolt'], ['export', 'ייצוא', 'out']];
 function curTab() { const h = location.hash.replace(/^#\/?/, '').split('/'); return h[0] === 'p' ? (h[2] || 'media') : h[0] === 'rec' ? 'rec' : 'home'; }
 function renderRail(h = location.hash.replace(/^#\/?/, '').split('/')) {
   const pid = h[0] === 'p' ? h[1] : (S.p?.id || S.lastPid);
@@ -214,6 +216,8 @@ function menus() {
       ['wave', 'עיבוד הסאונד מחדש', () => runSteps(['mix']), '', !synced],
       ['cc', 'תמלול מחדש', () => runSteps(['subs']), '', !synced],
       ['swap', 'החלפה בין הדוברים', swapSpeakers, '', !(p?.activity && p.speakers.length >= 2)],
+      '-',
+      ['bolt', 'הצעת קטעים לשורטס', () => go('shorts'), '', !p?.subtitles?.length],
     ]],
     ['view', 'תצוגה', [
       ...RAIL.map(([k, l, ic], i) => [ic, l, () => go(k), `Alt+${i + 1}`, !p]),
@@ -289,7 +293,7 @@ async function showNews() {
 }
 function showKeys() {
   const K = [['Space', 'ניגון / עצירה'], ['J K L', 'אחורה · עצירה · קדימה'], ['← →', 'פריים (Shift: 5 שנ׳)'], ['1–9', 'החלפת מצלמה'], ['S', 'חיתוך'], ['Z', 'תקריב'], ['Del', 'מחיקת חיתוך'],
-    ['I / O', 'נקודות In / Out'], ['[ / ]', 'התחלה / סוף הכתובית בנקודת הניגון'], ['+ / −', 'זום בציר הזמן'], ['Ctrl+Z', 'ביטול'], ['Ctrl+Y', 'ביצוע מחדש'], ['Ctrl+S', 'שמירה'], ['Ctrl+Shift+S', 'שמירה בשם'], ['Ctrl+O', 'פתיחת קובץ'], ['Alt+1–5', 'מעבר בין המסכים']];
+    ['I / O', 'נקודות In / Out'], ['[ / ]', 'התחלה / סוף הכתובית בנקודת הניגון'], ['+ / −', 'זום בציר הזמן'], ['Ctrl+Z', 'ביטול'], ['Ctrl+Y', 'ביצוע מחדש'], ['Ctrl+S', 'שמירה'], ['Ctrl+Shift+S', 'שמירה בשם'], ['Ctrl+O', 'פתיחת קובץ'], ['Alt+1–6', 'מעבר בין המסכים']];
   infoModal('קיצורי מקלדת', `<div class="keys2">${K.map(([k, l]) => `${kb(k)}<span>${l}</span>`).join('')}</div>`);
 }
 
@@ -353,7 +357,7 @@ document.addEventListener('keydown', e => {
   if (mod && k === 'KeyO') { e.preventDefault(); openPod(); return; }
   if (mod && k === 'KeyN') { e.preventDefault(); newProject(); return; }
   if (mod && k === 'KeyE' && S.p?.sync) { e.preventDefault(); go('export'); return; }
-  if (e.altKey && /^Digit[1-5]$/.test(k) && (S.p || S.lastPid)) { e.preventDefault(); go(RAIL[+k.slice(5) - 1][0]); return; }
+  if (e.altKey && /^Digit[1-6]$/.test(k) && (S.p || S.lastPid)) { e.preventDefault(); go(RAIL[+k.slice(5) - 1][0]); return; }
   const typing = e.target.matches('input[type=text],input[type=search],input:not([type]),textarea') && !e.target.dataset.tc;
   if (mod && !typing && (k === 'KeyZ' || k === 'KeyY')) { e.preventDefault(); (k === 'KeyY' || e.shiftKey) ? redo() : undo(); return; }
   if (e.key === '?' && !typing) { showKeys(); }
@@ -405,7 +409,7 @@ async function projectPage(pid, tab) {
   histButtons();
   $('#view').innerHTML = `<div class="ws"><div class="wsbody" id="tab"></div></div>`;
   $('#autoBtn').onclick = () => runSteps(['sync', 'speakers', 'mix', 'edit', 'subs']);
-  ({ media: mediaTab, edit: editTab, subs: subsTab, gfx: gfxTab, export: exportTab })[tab]?.();
+  ({ media: mediaTab, edit: editTab, subs: subsTab, gfx: gfxTab, shorts: shortsTab, export: exportTab })[tab]?.();
   pollJobs();
 }
 
@@ -1083,6 +1087,7 @@ function editTab() {
   </div>`;
   S.player = new Player($('#stage'), p);
   S.tl = new Timeline($('#tl'), S.player);
+  if (S.seekTo != null) { const t = S.seekTo; S.seekTo = null; setTimeout(() => { S.player.seek(t); S.tl.sc.scrollLeft = Math.max(0, t * S.tl.pps - 60); S.tl.draw(); }, 50); }
   bindTransport();
   audioView.init(p);
   const info = () => { const g = segAt(p.segments, S.player.t); $('#vinfo').textContent = g ? '· ' + shotName(g.shot) + (g.zoom ? ' · תקריב' : '') : ''; };
@@ -1434,6 +1439,54 @@ function gfxList() {
   $$('[data-here]', it).forEach(b => b.onclick = () => { pushUndo(); setT(b.dataset.here, S.player.t); });
   $('[data-act=dup]', it).onclick = () => { pushUndo(); const c = { ...g, id: 'g' + Math.random().toString(36).slice(2, 8), start: g.end, end: Math.min(p.sync.duration, g.end + (g.end - g.start)) }; p.graphics.push(c); p.graphics.sort((a, b) => a.start - b.start); S.gfxSel = c.id; saveGfx(); gfxList(); S.player.seek(c.start + 0.3); };
   $('[data-act=del]', it).onclick = () => { pushUndo(); p.graphics.splice(p.graphics.indexOf(g), 1); S.gfxSel = null; saveGfx(); gfxList(); S.player.frame(true); };
+}
+
+/* ---------------- shorts suggestions ---------------- */
+const SHORT_LENS = [['15-30', '15–30 שנ׳', 15, 30], ['30-60', '30–60 שנ׳', 30, 60], ['60-90', 'דקה–דקה וחצי', 60, 90]];
+async function shortsTab() {
+  const p = S.p;
+  if (!p.sync) return needSync('שורטס');
+  S.shortLen = S.shortLen || localStorage.shortLen || '30-60';
+  const L = SHORT_LENS.find(x => x[0] === S.shortLen) || SHORT_LENS[1];
+  $('#tab').innerHTML = `<div class="subgrid" style="grid-template-columns:1fr var(--gap) 400px">
+    <div class="panel"><div class="ph"><span class="t">קטעים מוצעים לשורטס</span><span class="dim" id="shCount"></span><span class="spacer"></span>
+      <div class="segc" id="shLen">${SHORT_LENS.map(([k, l]) => `<button data-v="${k}" class="${k === L[0] ? 'on' : ''}">${l}</button>`).join('')}</div>
+      <button class="btn sm" id="shAll" disabled>${ICON.out} ייצוא של כולם</button></div>
+      <div class="pb" id="shList"><div class="emptyp"><div><span class="spin" style="margin:0 auto 10px;width:20px;height:20px"></span>מחפש את הרגעים הכי חזקים בפרק…</div></div></div></div>
+    <div class="gutter"></div>
+    <div class="panel"><div class="ph"><span class="t">תצוגה 9:16</span><span class="dim" id="shNow"></span></div><div class="viewer"><div class="stage" id="stage"></div></div>${transportHTML()}</div>
+  </div>`;
+  S.tl = null; S.shortRange = null;
+  S.player = new Player($('#stage'), { ...p, settings: { ...p.settings, format: '9:16' } });
+  bindTransport();
+  S.player.cbs.push(t => { const r = S.shortRange; if (r && S.player.playing && t >= r.end) S.player.seek(r.start); });
+  $$('#shLen button').forEach(b => b.onclick = () => { S.shortLen = localStorage.shortLen = b.dataset.v; S.player.destroy(); shortsTab(); });
+  if (!p.subtitles.length) {
+    $('#shList').innerHTML = `<div class="emptyp"><div style="max-width:380px">${ICON.cc}<div style="color:var(--text);font-weight:700;margin-bottom:4px">צריך תמלול כדי למצוא קטעים</div>ההצעות מבוססות על מה שנאמר, על הקצב ועל האנרגיה. מריצים "תמלל" במסך הכתוביות ואז חוזרים לכאן.<div style="margin-top:12px"><a class="btn sm pri" href="#/p/${p.id}/subs">${ICON.cc} למסך הכתוביות</a></div></div></div>`;
+    return;
+  }
+  let list;
+  try { list = await api(`/api/projects/${p.id}/shorts?min_len=${L[2]}&max_len=${L[3]}&n=8`); } catch (e) { $('#shList').innerHTML = `<div class="emptyp"><div>${ICON.alert}${esc(e.message)}</div></div>`; return; }
+  if (S.p?.id !== p.id || !$('#shList')) return;
+  S.shorts = list;
+  $('#shCount').textContent = list.length ? `${list.length} קטעים` : '';
+  if (!list.length) { $('#shList').innerHTML = `<div class="emptyp"><div>${ICON.bolt}לא נמצאו קטעים באורך הזה. נסו אורך אחר.</div></div>`; return; }
+  $('#shAll').disabled = false;
+  $('#shList').innerHTML = `<div class="shcards">${list.map((c, i) => `<div class="shcard" data-i="${i}">
+      <div class="shn">${i + 1}</div>
+      <div class="shb"><div class="sht" dir="auto">״${esc(c.title)}״</div>
+        <div class="shm"><span class="mono" dir="ltr">${tcs(c.start)}–${tcs(c.end)}</span><span class="dim">·</span><span>${Math.round(c.end - c.start)} שנ׳</span><span class="stars" title="כמה חזק הקטע">${[1, 2, 3].map(k => `<i class="${k <= c.stars ? 'on' : ''}">${ICON.star}</i>`).join('')}</span></div>
+        <div class="chips2">${c.reasons.map(r => `<span class="tag">${esc(r)}</span>`).join('')}</div>
+        <div class="shx dim" dir="auto">${esc(c.text)}</div></div>
+      <div class="sha"><button class="btn sm" data-play="${i}">${ICON.play} ניגון</button><button class="btn sm" data-io="${i}" title="מסמן In/Out ועובר לעריכה">${ICON.film} לעריכה</button><button class="btn sm pri" data-x="${i}">${ICON.out} ייצוא 9:16</button></div></div>`).join('')}</div>`;
+  const pick = i => { const c = list[i]; S.shortRange = c; $$('.shcard').forEach(e => e.classList.toggle('on', +e.dataset.i === i)); $('#shNow').textContent = `· קטע ${i + 1}`; return c; };
+  const exp = (c, i) => api(`/api/projects/${p.id}/export`, 'POST', { format: '9:16', short: 1080, subs: true, srt: false, intro: false, t0: c.start, t1: c.end, name: `${p.name} – שורט ${i + 1}` });
+  $$('[data-play]').forEach(b => b.onclick = () => { const c = pick(+b.dataset.play); S.player.seek(c.start); S.player.play(); });
+  $$('.shcard .shb').forEach(b => b.onclick = () => { const c = pick(+b.parentElement.dataset.i); S.player.seek(c.start); });
+  $$('[data-io]').forEach(b => b.onclick = () => { const c = list[+b.dataset.io]; S.inT = c.start; S.outT = c.end; S.seekTo = c.start; go('edit'); });
+  $$('[data-x]').forEach(b => b.onclick = async () => { const i = +b.dataset.x; try { await exp(list[i], i); toast(`שורט ${i + 1} נכנס לתור הייצוא`); pollJobs(); } catch (e) { toast(e.message); } });
+  $('#shAll').onclick = async () => { if (!await ask('ייצוא כל הקטעים', `${list.length} סרטונים בפורמט 9:16 עם כתוביות ייכנסו לתור. הם יופיעו במסך הייצוא.`, 'ייצוא')) return; for (let i = 0; i < list.length; i++) await exp(list[i], i).catch(e => toast(e.message)); toast('כל הקטעים בתור הייצוא'); pollJobs(); };
+  pick(0); S.player.seek(list[0].start);
 }
 
 /* ---------------- export tab ---------------- */
