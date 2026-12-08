@@ -42,3 +42,19 @@ Start-Sleep -Seconds 12
 Shot '7-app'
 $desk = [Environment]::GetFolderPath('Desktop')
 Write-Host "desktop shortcut: $(Test-Path (Join-Path $desk 'PodStudio.lnk'))"
+Write-Host "installed: $(Test-Path "$env:LOCALAPPDATA\Programs\PodStudio\PodStudio.exe")"
+Get-ChildItem "$env:LOCALAPPDATA\PodStudio\logs" -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -Tail 40 }
+Get-Process | Where-Object { $_.Name -match 'PodStudio|msedge|Setup' } | Format-Table Name, Id, MainWindowTitle -AutoSize | Out-String | Write-Host
+# the screenshots, small, in the log (artifacts are not always reachable for review)
+foreach ($f in Get-ChildItem $Out -Filter *.png) {
+  $img = [System.Drawing.Image]::FromFile($f.FullName)
+  $w = [Math]::Min(1280, $img.Width); $h = [int]($img.Height * $w / $img.Width)
+  $bmp = New-Object System.Drawing.Bitmap $img, $w, $h
+  $jpg = Join-Path $Out ($f.BaseName + '.jpg')
+  $enc = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
+  $ps = New-Object System.Drawing.Imaging.EncoderParameters 1
+  $ps.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality), 85L
+  $bmp.Save($jpg, $enc, $ps); $bmp.Dispose(); $img.Dispose()
+  $b64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($jpg))
+  for ($i = 0; $i -lt $b64.Length; $i += 4000) { Write-Host "SHOT:$($f.BaseName):$($b64.Substring($i, [Math]::Min(4000, $b64.Length - $i)))" }
+}

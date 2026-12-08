@@ -61,14 +61,21 @@ def _get(url, tries=4):
 
 
 def _ffmpeg_url():
-    """Newest numbered release (e.g. ffmpeg-n8.0-latest-win64-gpl-8.0.zip) from BtbN's builds."""
+    """Newest numbered release of FFMPEG_MAJOR (e.g. ffmpeg-n8.0-latest-win64-gpl-8.0.zip) from BtbN's builds.
+    Pinned to the major version the app is tested with; raise it deliberately."""
+    want = int(os.environ.get("FFMPEG_MAJOR", "8"))
     import json, re
     rel = json.loads(_get("https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest"))
-    best = None
+    best, any_ = None, None
     for a in rel["assets"]:
         m = re.fullmatch(r"ffmpeg-n(\d+)\.(\d+)-latest-win64-gpl-\d+\.\d+\.zip", a["name"])
-        if m and (best is None or (int(m[1]), int(m[2])) > best[0]):
+        if m and (any_ is None or (int(m[1]), int(m[2])) > any_[0]):
+            any_ = ((int(m[1]), int(m[2])), a["browser_download_url"])
+        if m and int(m[1]) == want and (best is None or (int(m[1]), int(m[2])) > best[0]):
             best = ((int(m[1]), int(m[2])), a["browser_download_url"])
+    if not best:
+        print(f"WARNING: no ffmpeg {want}.x build, using the newest", flush=True)
+        best = any_
     assert best, "no ffmpeg build found"
     return best[1]
 
