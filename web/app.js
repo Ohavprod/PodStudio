@@ -389,6 +389,10 @@ addEventListener('pagehide', () => { try { navigator.sendBeacon('/api/bye'); } c
 
 /* ---------------- updates ---------------- */
 setInterval(() => { if (!$('#updBtn')) checkUpdate(); }, 20 * 60 * 1000);  // look for updates every 20 min
+async function busyNow() {  // an open dialog, a recording or a running job: don't interrupt with the update window
+  if (document.querySelector('.modalbg') || $('#recIndicator')?.children.length) return true;
+  try { return (await api('/api/jobs')).some(j => j.status === 'running' || j.status === 'queued'); } catch (e) { return false; }
+}
 async function checkUpdate(manual) {
   try {
     const v = await api('/api/version'); S.version = v.version;
@@ -397,12 +401,15 @@ async function checkUpdate(manual) {
     if ($('#updBtn')) { if (manual) $('#updBtn').click(); return; }
     $('#recIndicator').insertAdjacentHTML('afterend', `<button class="btn sm on" id="updBtn">${ICON.dl} עדכון ${esc(u.available)} זמין</button>`);
     $('#updBtn').onclick = async () => {
-      if (!await modal({ title: `עדכון לגרסה ${u.available}`, text: (u.notes || '').replace(/^#.*$/gm, '').trim().slice(0, 600) || 'גרסה חדשה זמינה.', ok: 'עדכן עכשיו' })) return;
+      if (!await modal({ title: `עדכון לגרסה ${u.available}`, text: (u.notes || '').replace(/^#.*$/gm, '').replace(/^- /gm, '• ').replace(/\n{2,}/g, '\n').trim().slice(0, 600) || 'גרסה חדשה זמינה.', ok: 'עדכן עכשיו', cancel: 'אחר כך' })) return;
       const bg = document.createElement('div'); bg.className = 'modalbg'; bg.innerHTML = `<div class="modal"><div class="mb row"><span class="spin"></span> מעדכן ומפעיל מחדש…</div></div>`; document.body.appendChild(bg);
       try { await api('/api/update/apply', 'POST'); } catch (e) { bg.remove(); return toast('העדכון נכשל: ' + e.message, 5000); }
       const wait = async () => { try { const v2 = await api('/api/version'); if (v2.version) return location.reload(); } catch (e) { } setTimeout(wait, 1500); };
       setTimeout(wait, 3000);
     };
+    // pop the update window by itself once per new version (not while recording or exporting); the button stays
+    const seen = localStorage.getItem('updSeen');
+    if (!manual && seen !== u.available && !(await busyNow())) { localStorage.setItem('updSeen', u.available); $('#updBtn').click(); }
   } catch (e) { if (manual) toast('אין חיבור לבדיקת עדכונים'); }
 }
 
