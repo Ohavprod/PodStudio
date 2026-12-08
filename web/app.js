@@ -191,6 +191,11 @@ $('#menubar').addEventListener('click', e => {
   const m = menus().find(x => x[0] === b.closest('.mi').dataset.menu); closeMenus();
   m[2][+b.dataset.i][2]();
 });
+function closeFloat() { $$('.menu.float').forEach(m => m.remove()); }
+document.addEventListener('mousedown', e => { if (!e.target.closest('.menu.float')) closeFloat(); });
+function spkEdited() {
+  const b = $('#spkApply'); if (b) { b.hidden = false; return; }
+}
 function closeMenus() { $$('.mi.open').forEach(m => m.classList.remove('open')); }
 document.addEventListener('mousedown', e => { if (e.target.isConnected && !e.target.closest('#menubar')) closeMenus(); });
 function go(tab) { const pid = S.p?.id || S.lastPid; if (pid) location.hash = `#/p/${pid}/${tab}`; }
@@ -320,6 +325,7 @@ async function checkUpdate(manual) {
 async function loadP(pid) { S.p = await api('/api/projects/' + pid); return S.p; }
 const saveP = debounce(async (fields) => { try { await api('/api/projects/' + S.p.id, 'PATCH', fields); } catch (e) { toast('שמירה נכשלה: ' + e.message); } }, 400);
 const saveSegs = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { segments: S.p.segments }), 500);
+const saveAct = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { activity_labels: S.p.activity.labels }), 500);
 const saveHist = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { segments: S.p.segments, subtitles: S.p.subtitles }), 300);
 const saveSubs = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { subtitles: S.p.subtitles }), 600);
 
@@ -695,12 +701,18 @@ class Timeline {
       <div class="tlscroll"><div class="sp" style="height:${TL.H}px"></div><canvas></canvas></div></div>`;
     this.sc = $('.tlscroll', host); this.cv = $('canvas', host); this.spc = $('.sp', host);
     this.cv.style.position = 'absolute'; this.cv.style.top = '0';
-    this.zoom = 1; this.sel = -1; this.H = TL.H;
+    this.zoom = 1; this.sel = -1; this.subSel = -1; this.H = TL.H;
     this.resize();
     this.sc.onscroll = () => { this.cv.style.left = this.sc.scrollLeft + 'px'; this.draw(); };
     new ResizeObserver(() => this.resize()).observe(this.sc);
     this.cv.onmousedown = e => this.down(e);
     this.cv.onmousemove = e => this.hover(e);
+    this.cv.oncontextmenu = e => this.actMenu(e);
+    this.cv.ondblclick = async e => {
+      if (!this.inSubs(e.offsetY)) return; const h = this.subHit(e.offsetX); if (!h) return;
+      const s = this.p.subtitles[h[0]]; const v = await modal({ title: 'עריכת כתובית', text: `${tc(s.start)} – ${tc(s.end)}`, input: s.text, ok: 'שמירה' });
+      if (v == null || v === s.text) return; pushUndo(); s.text = v; saveSubs(); this.player.subKey = ''; this.player.frame(true); this.draw();
+    };
     this.cv.addEventListener('wheel', e => { if (e.ctrlKey || e.metaKey || e.altKey) { e.preventDefault(); this.setZoom(this.zoom * (e.deltaY < 0 ? 1.25 : 0.8), e); } else if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); this.sc.scrollLeft += e.deltaY; } }, { passive: false });
     player.cbs.push(t => { this.follow(t); this.draw(); });
   }
@@ -722,11 +734,84 @@ class Timeline {
   follow(t) { if (!this.player.playing) return; const x = this.tToX(t); if (x > this.W * 0.9 || x < 0) this.sc.scrollLeft = t * this.pps - this.W * 0.1; }
   inShots(y) { return y >= TL.shotY && y <= TL.shotY + TL.shotH; }
   boundaryAt(x) { const s = this.p.segments; for (let i = 1; i < s.length; i++) if (Math.abs(this.tToX(s[i].start) - x) < 5) return i; return -1; }
-  hover(e) { this.cv.style.cursor = this.inShots(e.offsetY) && this.boundaryAt(e.offsetX) > 0 ? 'ew-resize' : 'default'; }
+  inSubs(y) { return y >= TL.subY - 2 && y <= TL.subY + TL.subH + 2; }
+  inAct(y) { return y >= TL.actY - 3 && y <= TL.actY + TL.actH + 3; }
+  subHit(x) {
+    const subs = this.p.subtitles, t = this.xToT(x);
+    for (let i = 0; i < subs.length; i++) {
+      const a = this.tToX(subs[i].start), b = this.tToX(subs[i].end);
+      if (x < a - 6 || x > b + 6) continue;
+      if (b - a > 14 && Math.abs(x - a) <= 6) return [i, 'start'];
+      if (b - a > 14 && Math.abs(x - b) <= 6) return [i, 'end'];
+      if (t >= subs[i].start && t <= subs[i].end) return [i, 'move'];
+    }
+    return null;
+  }
+  runs() {
+    const act = this.p.activity; if (!act) return [];
+    if (this._runsFor === act.labels && this._runs) return this._runs;
+    const L = act.labels, out = []; let st = 0;
+    for (let i = 1; i <= L.length; i++) if (i === L.length || L[i] !== L[st]) { out.push({ a: st, b: i, l: L[st] }); st = i; }
+    this._runsFor = L; return (this._runs = out);
+  }
+  actBoundary(x) { const act = this.p.activity; if (!act) return -1; const r = this.runs(); for (let k = 1; k < r.length; k++) if (Math.abs(this.tToX(r[k].a * act.hop) - x) < 5) return k; return -1; }
+  hover(e) {
+    const x = e.offsetX, y = e.offsetY; let c = 'default';
+    if (this.inShots(y) && this.boundaryAt(x) > 0) c = 'ew-resize';
+    else if (this.inSubs(y)) { const h = this.subHit(x); c = h ? (h[1] === 'move' ? 'grab' : 'ew-resize') : 'default'; }
+    else if (this.inAct(y) && this.actBoundary(x) > 0) c = 'ew-resize';
+    this.cv.style.cursor = c;
+  }
+  dragSub(i, mode, e, loc) {
+    const subs = this.p.subtitles, s = subs[i], o = { ...s }, t0 = loc(e), dur = this.dur;
+    const prevEnd = subs[i - 1] ? subs[i - 1].end : 0, nextStart = subs[i + 1] ? subs[i + 1].start : dur;
+    let moved = false;
+    this.subSel = i; this.sel = -1; refreshShotRows();
+    const r2 = v => Math.round(v * 100) / 100;
+    const move = ev => {
+      const d = loc(ev) - t0; if (!moved && Math.abs(d * this.pps) < 3) return;
+      if (!moved) { pushUndo(); moved = true; this.cv.style.cursor = mode === 'move' ? 'grabbing' : 'ew-resize'; }
+      if (mode === 'start') s.start = r2(Math.max(prevEnd, Math.min(o.end - 0.1, o.start + d)));
+      else if (mode === 'end') s.end = r2(Math.min(nextStart, Math.max(o.start + 0.1, o.end + d)));
+      else { const len = o.end - o.start; const st = Math.max(prevEnd, Math.min(nextStart - len, o.start + d)); s.start = r2(st); s.end = r2(st + len); }
+      this.player.subKey = ''; this.player.seek(mode === 'end' ? s.end - 0.05 : s.start + 0.01);
+    };
+    const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); if (moved) saveSubs(); else this.player.seek(t0); this.draw(); };
+    addEventListener('mousemove', move); addEventListener('mouseup', up);
+  }
+  dragAct(k, e, loc) {
+    const act = this.p.activity, r = this.runs(), hop = act.hop, orig = act.labels.slice();
+    const lo = r[k - 1].a + 1, hi = r[k].b - 1, bi = r[k].a, left = r[k - 1].l, right = r[k].l;
+    let moved = false;
+    const move = ev => {
+      const ni = Math.max(lo, Math.min(hi, Math.round(loc(ev) / hop)));
+      if (!moved) { if (ni === bi) return; pushUndo(); moved = true; }
+      const L = orig.slice();
+      if (ni < bi) L.fill(right, ni, bi); else L.fill(left, bi, ni);
+      act.labels = L; this.player.seek(ni * hop); this.draw();
+    };
+    const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); if (moved) { saveAct(); spkEdited(); } };
+    addEventListener('mousemove', move); addEventListener('mouseup', up);
+  }
+  actMenu(e) {
+    const act = this.p.activity; if (!act || !this.inAct(e.offsetY)) return false;
+    const i = Math.floor(this.xToT(e.offsetX) / act.hop), run = this.runs().find(r => i >= r.a && i < r.b); if (!run) return false;
+    e.preventDefault();
+    const opts = [...this.p.speakers.map(sp => [sp.id, sp.name, sp.color]), ['both', 'שניהם יחד', SPLIT_COLOR], ['', 'אף אחד (שקט)', '#3a4256']];
+    closeFloat();
+    const m = document.createElement('div'); m.className = 'menu float'; m.style.cssText = `display:block;position:fixed;left:${e.clientX}px;top:${e.clientY - 8}px;transform:translateY(-100%)`;
+    m.innerHTML = `<div class="dim" style="font-size:11.5px;padding:4px 10px 6px"><span dir="ltr">${tcs(run.a * act.hop)}–${tcs(run.b * act.hop)}</span> · מי מדבר כאן?</div>` + opts.map(([id, n, c]) => `<button data-l="${id}"><span style="width:12px;height:12px;border-radius:4px;background:${c};flex:none"></span><span>${esc(n)}</span>${id === run.l ? ICON.check : ''}</button>`).join('');
+    document.body.appendChild(m);
+    m.onclick = ev => { const b = ev.target.closest('[data-l]'); if (!b) return; closeFloat(); if (b.dataset.l === run.l) return; pushUndo(); act.labels.fill(b.dataset.l, run.a, run.b); act.labels = act.labels.slice(); saveAct(); this.draw(); spkEdited(); };
+    return true;
+  }
   down(e) {
+    if (e.button !== 0) return;
     const y = e.offsetY, x = e.offsetX, segs = this.p.segments;
-    const b = this.inShots(y) ? this.boundaryAt(x) : -1;
     const loc = ev => { const r = this.cv.getBoundingClientRect(); return this.xToT(ev.clientX - r.left); };
+    if (this.inSubs(y)) { const h = this.subHit(x); if (h) { e.preventDefault(); return this.dragSub(h[0], h[1], e, loc); } }
+    if (this.inAct(y)) { const k = this.actBoundary(x); if (k > 0) { e.preventDefault(); return this.dragAct(k, e, loc); } }
+    const b = this.inShots(y) ? this.boundaryAt(x) : -1;
     if (b > 0) {
       pushUndo();
       const move = ev => { let t = Math.max(segs[b - 1].start + 0.2, Math.min(segs[b].end - 0.2, loc(ev))); segs[b - 1].end = segs[b].start = Math.round(t * 100) / 100; this.player.seek(t); };
@@ -734,7 +819,7 @@ class Timeline {
       addEventListener('mousemove', move); addEventListener('mouseup', up); return;
     }
     const t = this.xToT(x);
-    this.sel = this.inShots(y) ? segIndex(t) : -1; refreshShotRows();
+    this.sel = this.inShots(y) ? segIndex(t) : -1; this.subSel = -1; refreshShotRows();
     this.player.seek(t);
     const move = ev => this.player.seek(loc(ev));
     const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); };
@@ -779,14 +864,17 @@ class Timeline {
     if (act) {
       const hop = act.hop, a = Math.max(0, Math.floor(t0 / hop)), b = Math.min(act.labels.length, Math.ceil(t1 / hop));
       const stepI = Math.max(1, Math.floor(1 / (pps * hop)));
-      for (let i = a; i < b; i += stepI) { const l = act.labels[i]; if (!l) continue; c.fillStyle = spkColor(l); c.fillRect(this.tToX(i * hop), TL.actY + 3, Math.max(1, hop * pps * stepI + 0.5), TL.actH - 6); }
+      if (stepI > 1) { for (let i = a; i < b; i += stepI) { const l = act.labels[i]; if (!l) continue; c.fillStyle = spkColor(l); c.fillRect(this.tToX(i * hop), TL.actY + 3, Math.max(1, hop * pps * stepI + 0.5), TL.actH - 6); } }
+      else for (const r of this.runs()) { if (!r.l || r.b < a || r.a > b) continue; const x0 = this.tToX(r.a * hop), w = Math.max(1, (r.b - r.a) * hop * pps - 1); c.fillStyle = spkColor(r.l); rr(c, x0, TL.actY + 2, w, TL.actH - 4, 4); c.fill(); }
     }
     // subs
     c.font = '500 11px Heebo';
     for (const s of p.subtitles) {
       if (s.end < t0 || s.start > t1) continue;
       const x = this.tToX(s.start), w = Math.max(1, (s.end - s.start) * pps - 1);
-      c.fillStyle = '#2a3347'; rr(c, x, TL.subY, w, TL.subH, 7); c.fill();
+      const si = p.subtitles.indexOf(s);
+      c.fillStyle = si === this.subSel ? '#34405a' : '#2a3347'; rr(c, x, TL.subY, w, TL.subH, 7); c.fill();
+      if (si === this.subSel) { c.strokeStyle = COL.acc; c.lineWidth = 2; rr(c, x + 1, TL.subY + 1, w - 2, TL.subH - 2, 6); c.stroke(); }
       c.save(); rr(c, x, TL.subY, w, TL.subH, 7); c.clip(); c.fillStyle = p.speakers.find(sp => sp.id === s.speaker)?.color || '#ccc'; c.fillRect(x + w - 3, TL.subY, 3, TL.subH); c.restore();
       if (w > 26) { c.save(); c.beginPath(); c.rect(x + 3, TL.subY, w - 5, TL.subH); c.clip(); c.fillStyle = '#d3d8e4'; c.textAlign = 'right'; c.direction = 'rtl'; c.fillText(s.text, x + w - 8, TL.subY + TL.subH / 2); c.restore(); c.direction = 'ltr'; }
     }
@@ -799,11 +887,14 @@ class Timeline {
 function rr(c, x, y, w, h, r) { r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
 
 /* ---------------- edit operations ---------------- */
-function snap() { return JSON.stringify({ segments: S.p.segments, subtitles: S.p.subtitles }); }
+function rle(a) { const o = []; for (const x of a) { const l = o[o.length - 1]; if (l && l[0] === x) l[1]++; else o.push([x, 1]); } return o; }
+function unrle(o) { const a = []; for (const [x, n] of o) for (let i = 0; i < n; i++) a.push(x); return a; }
+function snap() { return JSON.stringify({ segments: S.p.segments, subtitles: S.p.subtitles, act: S.p.activity ? rle(S.p.activity.labels) : null }); }
 function pushUndo() { if (!S.p) return; S.undo.push(snap()); if (S.undo.length > 150) S.undo.shift(); S.redo = []; histButtons(); }
 function histButtons() { const u = $('#bUndo'), r = $('#bRedo'); if (u) u.disabled = !S.undo.length; if (r) r.disabled = !S.redo.length; }
 function restore(json) {
   const o = JSON.parse(json); S.p.segments = o.segments; S.p.subtitles = o.subtitles;
+  if (o.act && S.p.activity) { const l = unrle(o.act); if (l.join() !== S.p.activity.labels.join()) { S.p.activity.labels = l; saveAct(); } }
   saveHist(); histButtons();
   if (S.tl && S.player) { S.tl.sel = -1; S.player.frame(true); S.tl.draw(); refreshShotRows(); }
   else if (S.player) { S.player.frame(true); if (typeof renderSubList === 'function' && $('#sublist')) renderSubList(); }
@@ -912,7 +1003,7 @@ function editTab() {
       <div class="viewer"><div class="stage" id="stage"></div><canvas class="awave" id="awave"></canvas>
         <div class="aw-info" id="awinfo"></div></div>${transportHTML()}</div>
     <div class="gutter" style="grid-column:1/-1"></div>
-    <div class="tlp"><div class="ph"><span class="t">ציר זמן</span><span class="dim" id="tlinfo"></span><span class="spacer"></span>${ICON.search}<input type="range" id="tlzoom" dir="ltr" min="0" max="100" value="0" style="width:140px"></div><div id="tl" style="flex:1;min-height:0;display:flex;flex-direction:column"></div></div>
+    <div class="tlp"><div class="ph"><span class="t">ציר זמן</span><span class="dim" id="tlinfo"></span><span class="spacer"></span><button class="btn sm" id="spkApply" hidden title="בונה מחדש את חיתוכי המצלמות לפי הדוברים שתיקנת">${ICON.wand} עדכן מצלמות לפי הדוברים</button><span class="dim tlhelp" title="גוררים כתובית כדי להזיז אותה, ואת הקצוות שלה כדי למתוח. גוררים גבול בין דוברים כדי להזיז אותו. קליק ימני על דובר מחליף אותו. דאבל־קליק על כתובית עורך את הטקסט.">${ICON.info}</span>${ICON.search}<input type="range" id="tlzoom" dir="ltr" min="0" max="100" value="0" style="width:140px"></div><div id="tl" style="flex:1;min-height:0;display:flex;flex-direction:column"></div></div>
   </div>`;
   S.player = new Player($('#stage'), p);
   S.tl = new Timeline($('#tl'), S.player);
@@ -922,6 +1013,11 @@ function editTab() {
   let lastSeg = null;
   S.player.cbs.push(t => { const g = segAt(p.segments, t); if (g !== lastSeg) { lastSeg = g; info(); refreshShotRows(); } });
   $('#tlinfo').textContent = `${p.segments.length} שוטים`;
+  $('#spkApply').onclick = async () => {
+    if (!await ask('עדכון המצלמות', 'החיתוכים יחושבו מחדש לפי הדוברים בציר הזמן. תיקונים ידניים בחיתוכים יוחלפו (אפשר לבטל עם Ctrl+Z).')) return;
+    pushUndo(); const u = S.undo; await saveAct.flush?.(); await api('/api/projects/' + p.id, 'PATCH', { activity_labels: S.p.activity.labels });
+    S.p = await api(`/api/projects/${p.id}/reedit`, 'POST'); S.player.destroy(); editTab(); S.undo = u; histButtons(); toast('המצלמות עודכנו');
+  };
   $$('.shotrow').forEach(b => b.onclick = () => applyShot(b.dataset.shot));
   $('#zBtn').onclick = toggleZoom; $('#cBtn').onclick = cutHere; $('#dBtn').onclick = removeCut; $('#uBtn').onclick = undo; $('#rBtn').onclick = redo;
   $('#tlzoom').oninput = e => S.tl.setZoom(Math.pow(400, e.target.value / 100));

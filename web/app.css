@@ -324,3 +324,5 @@ kbd{font-family:var(--mono);font-size:10.5px;background:var(--bg0);border:1px so
 .stage .sub.a-fade{animation:subfade .14s ease-out}
 @keyframes subpop{from{transform:translateY(-50%) scale(.88)}to{transform:translateY(-50%) scale(1)}}
 @keyframes subfade{from{opacity:0}}
+.menu.float{inset:auto;min-width:220px;z-index:120}
+.tlhelp{display:flex;cursor:help}

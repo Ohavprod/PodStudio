@@ -84,6 +84,10 @@ async def patch(pid: str, req: Request):
                 p[k] = b[k]
         if "settings" in b:
             p["settings"].update(b["settings"])
+        if "activity_labels" in b and p.get("activity"):
+            labels = b["activity_labels"]
+            if isinstance(labels, list) and len(labels) == len(p["activity"]["labels"]):
+                p["activity"]["labels"] = [str(x or "") for x in labels]
         for key, fields in (("cameras", CAM_FIELDS), ("audio", AUD_FIELDS)):
             for upd in b.get(key, []):
                 for it in p[key]:
