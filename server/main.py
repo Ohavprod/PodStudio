@@ -114,6 +114,8 @@ def _add_media(pid, kind, rel_or_abs, name):
         store.update(pid, lambda p: p["settings"].update(logo_file=rel_or_abs, logo_on=True))
         return {"logo": rel_or_abs}
     if kind == "intro":
+        if not info["video"]:
+            raise HTTPException(400, "בקובץ הפתיח אין וידאו. צריך קובץ סרטון (mp4, mov)")
         def fn(p):
             p["settings"]["intro_file"] = rel_or_abs
         store.update(pid, fn)
@@ -185,6 +187,9 @@ async def upload(pid: str, kind: str, file: UploadFile = File(...)):
     except HTTPException:
         dst.unlink(missing_ok=True)
         raise
+    except Exception as e:  # e.g. ffprobe can't read the file -> show the reason instead of a bare 500
+        dst.unlink(missing_ok=True)
+        raise HTTPException(400, f"לא הצלחתי לקרוא את הקובץ {file.filename}: {e}")
 
 
 @app.post("/api/projects/{pid}/link")

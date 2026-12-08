@@ -540,8 +540,8 @@ async function uploadFiles(files, kind, after) {
       const x = new XMLHttpRequest();
       x.open('POST', `/api/projects/${S.p.id}/upload?kind=${kind}`);
       x.upload.onprogress = e => { st.innerHTML = `<div class="job"><span class="spin"></span><b style="color:var(--text)">מייבא</b><span>${esc(f.name)}</span><div class="pbar"><i style="width:${e.loaded / e.total * 100}%"></i></div><span class="mono">${Math.round(e.loaded / e.total * 100)}%</span></div>`; };
-      x.onload = () => { if (x.status >= 300) { try { toast(JSON.parse(x.responseText).detail); } catch (e) { toast('הייבוא נכשל'); } } res(); };
-      x.onerror = () => { toast('הייבוא נכשל'); res(); };
+      x.onload = () => { if (x.status >= 300) { let m; try { m = JSON.parse(x.responseText).detail; } catch (e) { } toast(m || `הייבוא נכשל (${x.status}) ${(x.responseText || '').slice(0, 160)}`, 8000); } res(); };
+      x.onerror = () => { toast('הייבוא נכשל: אין חיבור לתוכנה. בודקים שהחלון השחור של PodStudio פתוח', 8000); res(); };
       const fd = new FormData(); fd.append('file', f); x.send(fd);
     });
     st.innerHTML = prevHTML;
