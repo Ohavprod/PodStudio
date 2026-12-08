@@ -57,6 +57,18 @@ const ICON = {
   imp: I('<path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/>'),
   grid: I('<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M9 21V9"/>'),
   rec: I('<circle cx="12" cy="12" r="6" fill="currentColor" stroke="none"/>'),
+  redo: I('<path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/>'),
+  home: I('<path d="M5 12 12 5l7 7"/><path d="M7 10v9h4v-5h2v5h4v-9"/>'),
+  save: I('<path d="M6 4h10l4 4v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2"/><path d="M12 14m-2 0a2 2 0 1 0 4 0a2 2 0 1 0-4 0M14 4v4H8V4"/>'),
+  saveas: I('<path d="M12 20H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h10l4 4v3"/><path d="M14 4v4H8V4M18.4 14.6a1.9 1.9 0 0 1 2.7 2.7L17.5 21H15v-2.5z"/>'),
+  open: I('<path d="M5 19 7.5 12H21l-2.5 7z"/><path d="M5 19a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v4"/>'),
+  info: I('<circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/>'),
+  keys: I('<rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>'),
+  refresh: I('<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>'),
+  full: I('<path d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4"/>'),
+  news: I('<path d="M16 6h3a1 1 0 0 1 1 1v11a2 2 0 0 1-4 0V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v12a3 3 0 0 0 3 3h11M8 8h4M8 12h4M8 16h4"/>'),
+  exit: I('<path d="M14 8V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2v-2M9 12h12l-3-3m0 6 3-3"/>'),
+  wave: I('<path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 7v10M21 12h0"/>'),
 };
 
 /* ---------------- modal ---------------- */
@@ -78,21 +90,145 @@ function modal({ title, text = '', input = null, ok = 'אישור', cancel = 'ב
 const ask = (title, text, ok = 'המשך', danger = false) => modal({ title, text, ok, danger });
 
 /* ---------------- state & router ---------------- */
-const S = { p: null, player: null, tl: null, jobsSeen: {}, doneAt: {}, inT: null, outT: null, undo: [] };
+const S = { p: null, player: null, tl: null, jobsSeen: {}, doneAt: {}, inT: null, outT: null, undo: [], redo: [] };
 window.addEventListener('hashchange', route);
 window.addEventListener('resize', debounce(() => { if (S.p && /\/(edit|subs)$/.test(location.hash)) route(); }, 300));
 
 async function route() {
   const h = location.hash.replace(/^#\/?/, '').split('/');
-  $$('#topnav a').forEach(a => a.classList.toggle('on', a.dataset.nav === (h[0] === 'rec' ? 'rec' : 'home')));
+  renderRail(h);
   if (S.player) { S.player.destroy(); S.player = null; }
   if (S.mini) { S.mini.pause(); S.mini = null; }
   S.tl = null;
   if (h[0] !== 'rec') recPage.stop();
   if (h[0] === 'p' && h[1]) return projectPage(h[1], h[2] || 'media');
-  $('#crumb').innerHTML = '';
+  $('#crumb').innerHTML = ''; $('#bartools').innerHTML = '';
   if (h[0] === 'rec') return recPage.render();
   return homePage();
+}
+
+/* ---------------- tool rail ---------------- */
+const RAIL = [['media', 'מדיה', 'media'], ['edit', 'עריכה', 'film'], ['subs', 'כתוביות', 'cc'], ['export', 'ייצוא', 'out']];
+function curTab() { const h = location.hash.replace(/^#\/?/, '').split('/'); return h[0] === 'p' ? (h[2] || 'media') : h[0] === 'rec' ? 'rec' : 'home'; }
+function renderRail(h = location.hash.replace(/^#\/?/, '').split('/')) {
+  const pid = h[0] === 'p' ? h[1] : (S.p?.id || S.lastPid);
+  const cur = curTab();
+  const it = (href, key, label, ic, dis) => `<a ${dis ? '' : `href="${href}"`} class="${cur === key ? 'on' : ''} ${dis ? 'dis' : ''}" title="${label}"><span class="ri">${ICON[ic]}</span>${label}</a>`;
+  $('#rail').innerHTML = it('#/', 'home', 'פרויקטים', 'home') + '<hr>'
+    + RAIL.map(([k, l, ic]) => it(`#/p/${pid}/${k}`, k, l, ic, !pid)).join('')
+    + '<div class="rs"></div>' + it('#/rec', 'rec', 'הקלטה', 'mic');
+}
+
+/* ---------------- menu bar ---------------- */
+const isMac = /Mac/.test(navigator.platform);
+const kb = k => `<kbd dir="ltr">${isMac ? k.replace('Ctrl+', '⌘').replace('Shift+', '⇧') : k}</kbd>`;
+function menus() {
+  const p = S.p, tab = curTab(), inEdit = !!S.tl, synced = !!p?.sync;
+  return [
+    ['file', 'קובץ', [
+      ['plus', 'פרויקט חדש…', newProject, 'Ctrl+N'],
+      ['open', 'פתיחת פרויקט…', () => openPod(), 'Ctrl+O'],
+      '-',
+      ['save', 'שמירה', saveNow, 'Ctrl+S', !p],
+      ['saveas', 'שמירה בשם…', () => saveAs(), 'Ctrl+Shift+S', !p],
+      '-',
+      ['out', 'ייצוא…', () => go('export'), 'Ctrl+E', !synced],
+      ['folder', 'פתיחת תיקיית הייצוא', () => api(`/api/projects/${p.id}/open_folder`, 'POST'), '', !p],
+      '-',
+      ['exit', 'סגירת הפרויקט', () => { location.hash = '#/'; }, '', !p],
+    ]],
+    ['edit', 'עריכה', [
+      ['undo', 'ביטול', undo, 'Ctrl+Z', !S.undo.length],
+      ['redo', 'ביצוע מחדש', redo, 'Ctrl+Y', !S.redo.length],
+      '-',
+      ['cut', 'חיתוך בנקודה', () => cutHere(), 'S', !inEdit],
+      ['join', 'מחיקת חיתוך', () => removeCut(), 'Del', !inEdit],
+      ['zoom', 'תקריב לשוט', () => toggleZoom(), 'Z', !inEdit],
+      '-',
+      ['flag', 'סימון In', () => { if (S.player) { S.inT = S.player.t; S.tl?.draw(); } }, 'I', !S.player],
+      ['flag', 'סימון Out', () => { if (S.player) { S.outT = S.player.t; S.tl?.draw(); } }, 'O', !S.player],
+      ['x', 'ניקוי In/Out', () => { S.inT = S.outT = null; S.tl?.draw(); }, '', S.inT == null && S.outT == null],
+    ]],
+    ['actions', 'פעולות', [
+      ['wand', 'עריכה אוטומטית מלאה', () => runSteps(['sync', 'speakers', 'mix', 'edit', 'subs']), '', !p],
+      '-',
+      ['refresh', 'סנכרון מחדש', () => runSteps(['sync', 'speakers', 'mix', 'edit']), '', !p],
+      ['film', 'בניית המולטיקאם מחדש', () => runSteps(['speakers', 'edit']), '', !synced],
+      ['wave', 'עיבוד הסאונד מחדש', () => runSteps(['mix']), '', !synced],
+      ['cc', 'תמלול מחדש', () => runSteps(['subs']), '', !synced],
+      ['swap', 'החלפה בין הדוברים', swapSpeakers, '', !(p?.activity && p.speakers.length >= 2)],
+    ]],
+    ['view', 'תצוגה', [
+      ...RAIL.map(([k, l, ic], i) => [ic, l, () => go(k), `Alt+${i + 1}`, !p]),
+      '-',
+      ['mic', 'הקלטה', () => { location.hash = '#/rec'; }, ''],
+      ['full', 'מסך מלא', () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(), 'F11'],
+    ]],
+    ['help', 'עזרה', [
+      ['keys', 'קיצורי מקלדת', showKeys, '?'],
+      ['news', 'מה חדש', showNews, ''],
+      ['refresh', 'בדיקת עדכונים', () => checkUpdate(true), ''],
+      '-',
+      ['info', 'אודות PodStudio', showAbout, ''],
+    ]],
+  ];
+}
+function renderMenus() {
+  $('#menubar').innerHTML = menus().map(([id, label, items]) => `<div class="mi" data-menu="${id}"><button>${label}</button><div class="menu">${items.map((x, i) => x === '-' ? '<hr>'
+    : `<button data-i="${i}" ${x[4] ? 'disabled' : ''}>${ICON[x[0]] || ''}<span>${esc(x[1])}</span>${x[3] ? kb(x[3]) : ''}</button>`).join('')}</div></div>`).join('');
+}
+renderMenus();
+$('#menubar').addEventListener('mousedown', e => {
+  const top = e.target.closest('.mi>button'); const mi = e.target.closest('.mi');
+  if (top) { e.preventDefault(); const was = mi.classList.contains('open'); closeMenus(); if (!was) { renderMenus(); $(`.mi[data-menu=${mi.dataset.menu}]`).classList.add('open'); } return; }
+});
+$('#menubar').addEventListener('mouseover', e => {
+  const mi = e.target.closest('.mi'); const open = $('.mi.open');
+  if (mi && open && mi !== open) { open.classList.remove('open'); mi.classList.add('open'); }
+});
+$('#menubar').addEventListener('click', e => {
+  const b = e.target.closest('.menu button'); if (!b || b.disabled) return;
+  const m = menus().find(x => x[0] === b.closest('.mi').dataset.menu); closeMenus();
+  m[2][+b.dataset.i][2]();
+});
+function closeMenus() { $$('.mi.open').forEach(m => m.classList.remove('open')); }
+document.addEventListener('mousedown', e => { if (e.target.isConnected && !e.target.closest('#menubar')) closeMenus(); });
+function go(tab) { const pid = S.p?.id || S.lastPid; if (pid) location.hash = `#/p/${pid}/${tab}`; }
+async function newProject() { const name = await modal({ title: 'פרויקט חדש', text: 'שם הפרק', input: 'פרק חדש', ok: 'צור' }); if (!name) return; const p = await api('/api/projects', 'POST', { name }); location.hash = `#/p/${p.id}/media`; }
+async function saveNow() {
+  if (!S.p) return;
+  const r = await api(`/api/projects/${S.p.id}/save`, 'POST');
+  if (r.need_save_as) saveAs(); else toast('נשמר');
+}
+async function swapSpeakers() {
+  const p = S.p; const [a, b] = p.speakers; pushUndo();
+  S.p = await api(`/api/projects/${p.id}/swap_speakers`, 'POST', { a: a.id, b: b.id }); toast('הדוברים הוחלפו והעריכה נבנתה מחדש'); rerender();
+}
+function rerender() { if (S.player) { S.player.destroy(); S.player = null; } if (S.p) projectPage(S.p.id, curTab()); }
+function infoModal(title, html, wide) {
+  const bg = document.createElement('div'); bg.className = 'modalbg';
+  bg.innerHTML = `<div class="modal" style="${wide ? 'width:520px' : ''}"><div class="mh">${esc(title)}</div><div class="mb">${html}</div><div class="mf"><button class="btn pri" data-o>סגירה</button></div></div>`;
+  document.body.appendChild(bg);
+  const close = () => bg.remove();
+  $('[data-o]', bg).onclick = close; bg.onmousedown = e => { if (e.target === bg) close(); }; bg.onkeydown = e => { if (e.key === 'Escape' || e.key === 'Enter') close(); };
+  $('[data-o]', bg).focus();
+}
+async function showAbout() {
+  const v = S.version || (await api('/api/version').catch(() => ({}))).version || '';
+  infoModal('אודות', `<div class="about"><img src="logo.svg" alt=""><h2>PodStudio</h2><div class="v" dir="ltr">${esc(v)}</div>
+    <p>סטודיו לפודקאסט: הקלטה, סנכרון, מולטיקאם לפי הדובר, כתוביות בעברית וייצוא לכל הרשתות.</p>
+    <p class="dim">תמלול: ivrit.ai · גופן: Heebo · עיבוד: FFmpeg</p></div>`);
+}
+async function showNews() {
+  let t = '';
+  try { t = await (await fetch('/api/changelog')).text(); } catch (e) { }
+  const html = esc(t).replace(/^# .*$/m, '').replace(/^## (.*)$/gm, '<b style="color:var(--text);display:block;margin-top:10px">$1</b>').replace(/^- (.*)$/gm, '<div>• $1</div>').replace(/\n+/g, '');
+  infoModal('מה חדש', `<div style="max-height:52vh;overflow:auto">${html || 'אין מידע'}</div>`, true);
+}
+function showKeys() {
+  const K = [['Space', 'ניגון / עצירה'], ['J K L', 'אחורה · עצירה · קדימה'], ['← →', 'פריים (Shift: 5 שנ׳)'], ['1–9', 'החלפת מצלמה'], ['S', 'חיתוך'], ['Z', 'תקריב'], ['Del', 'מחיקת חיתוך'],
+    ['I / O', 'נקודות In / Out'], ['+ / −', 'זום בציר הזמן'], ['Ctrl+Z', 'ביטול'], ['Ctrl+Y', 'ביצוע מחדש'], ['Ctrl+S', 'שמירה'], ['Ctrl+Shift+S', 'שמירה בשם'], ['Ctrl+O', 'פתיחת קובץ'], ['Alt+1–4', 'מעבר בין המסכים']];
+  infoModal('קיצורי מקלדת', `<div class="keys2">${K.map(([k, l]) => `${kb(k)}<span>${l}</span>`).join('')}</div>`);
 }
 
 /* ---------------- home ---------------- */
@@ -104,7 +240,7 @@ async function homePage(q = '') {
       <a href="#/rec">${ICON.mic} הקלטה חדשה</a></div>
     <div class="panel"><div class="ph"><span class="t">פרויקטים</span><span class="spacer"></span>
       <input type="search" id="q" placeholder="חיפוש" value="${esc(q)}" style="height:24px;width:200px">
-      <button class="btn sm" id="openPod">${ICON.folder} פתח קובץ <span dir="ltr">.pod</span></button><button class="btn sm pri" id="newP">${ICON.plus} פרויקט חדש</button></div>
+      <button class="btn sm" id="openPod">${ICON.open} פתיחת קובץ <span dir="ltr">.pod</span></button><button class="btn sm pri" id="newP">${ICON.plus} פרויקט חדש</button></div>
       <div class="pb"><div class="tiles">
         <div class="tile new" id="newTile"><div class="th">${ICON.plus}</div><div class="nm">פרויקט חדש</div><div class="mt">פרק חדש מאפס</div></div>
         ${list.filter(p => !q || p.name.includes(q)).map(p => `<div class="tile" data-id="${p.id}">
@@ -114,7 +250,7 @@ async function homePage(q = '') {
           ${p.pod_path ? `<div class="mt" dir="ltr" style="text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(p.pod_path)}">${esc(p.pod_path.split(/[\\/]/).pop())}</div>` : ''}
           <button class="btn sm ico danger del" data-del="${p.id}" title="מחיקה">${ICON.trash}</button></div>`).join('')}
       </div></div></div></div>`;
-  const create = async () => { const name = await modal({ title: 'פרויקט חדש', text: 'שם הפרק', input: 'פרק חדש', ok: 'צור' }); if (!name) return; const p = await api('/api/projects', 'POST', { name }); location.hash = `#/p/${p.id}/media`; };
+  const create = newProject;
   $('#newP').onclick = create; $('#newTile').onclick = create; $('#openPod').onclick = () => openPod();
   $('#q').oninput = debounce(e => homePage(e.target.value).then(() => { const i = $('#q'); i.focus(); i.setSelectionRange(99, 99); }), 250);
   $$('.tile[data-id]').forEach(c => c.onclick = e => { if (!e.target.closest('[data-del]')) location.hash = `#/p/${c.dataset.id}/media`; });
@@ -147,23 +283,29 @@ async function saveAs(path) {
   if (S.player) { S.player.destroy(); S.player = null; }
   projectPage(S.p.id, tab);
 }
-document.addEventListener('keydown', async e => {
-  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS' && S.p) {
-    e.preventDefault();
-    const r = await api(`/api/projects/${S.p.id}/save`, 'POST');
-    if (r.need_save_as) saveAs(); else toast('נשמר');
-  }
-  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyO') { e.preventDefault(); openPod(); }
+document.addEventListener('keydown', e => {
+  const mod = e.ctrlKey || e.metaKey, k = e.code;
+  if (e.key === 'Escape') closeMenus();
+  if ($('.modalbg')) return;
+  if (mod && k === 'KeyS') { e.preventDefault(); if (e.shiftKey) { if (S.p) saveAs(); } else saveNow(); return; }
+  if (mod && k === 'KeyO') { e.preventDefault(); openPod(); return; }
+  if (mod && k === 'KeyN') { e.preventDefault(); newProject(); return; }
+  if (mod && k === 'KeyE' && S.p?.sync) { e.preventDefault(); go('export'); return; }
+  if (e.altKey && /^Digit[1-4]$/.test(k) && (S.p || S.lastPid)) { e.preventDefault(); go(RAIL[+k.slice(5) - 1][0]); return; }
+  const typing = e.target.matches('input[type=text],input[type=search],input:not([type]),textarea');
+  if (mod && !typing && (k === 'KeyZ' || k === 'KeyY')) { e.preventDefault(); (k === 'KeyY' || e.shiftKey) ? redo() : undo(); return; }
+  if (e.key === '?' && !typing) { showKeys(); }
 });
 
 /* ---------------- updates ---------------- */
 setInterval(() => { if (!$('#updBtn')) checkUpdate(); }, 20 * 60 * 1000);  // look for updates every 20 min
-async function checkUpdate() {
+async function checkUpdate(manual) {
   try {
     const v = await api('/api/version'); S.version = v.version;
     const u = await api('/api/update/check');
-    if (!u.update) return;
-    $('#recIndicator').insertAdjacentHTML('beforebegin', `<button class="btn sm on" id="updBtn">${ICON.dl} עדכון ${esc(u.available)} זמין</button>`);
+    if (!u.update) { if (manual) toast(`PodStudio ${v.version} – הגרסה העדכנית`); return; }
+    if ($('#updBtn')) { if (manual) $('#updBtn').click(); return; }
+    $('#recIndicator').insertAdjacentHTML('afterend', `<button class="btn sm on" id="updBtn">${ICON.dl} עדכון ${esc(u.available)} זמין</button>`);
     $('#updBtn').onclick = async () => {
       if (!await modal({ title: `עדכון לגרסה ${u.available}`, text: (u.notes || '').replace(/^#.*$/gm, '').trim().slice(0, 600) || 'גרסה חדשה זמינה.', ok: 'עדכן עכשיו' })) return;
       const bg = document.createElement('div'); bg.className = 'modalbg'; bg.innerHTML = `<div class="modal"><div class="mb row"><span class="spin"></span> מעדכן ומפעיל מחדש…</div></div>`; document.body.appendChild(bg);
@@ -171,31 +313,31 @@ async function checkUpdate() {
       const wait = async () => { try { const v2 = await api('/api/version'); if (v2.version) return location.reload(); } catch (e) { } setTimeout(wait, 1500); };
       setTimeout(wait, 3000);
     };
-  } catch (e) { }
+  } catch (e) { if (manual) toast('אין חיבור לבדיקת עדכונים'); }
 }
 
 /* ---------------- project shell ---------------- */
-const TABS = [['media', 'מדיה', 'media'], ['edit', 'עריכה', 'film'], ['subs', 'כתוביות', 'cc'], ['export', 'ייצוא', 'out']];
 async function loadP(pid) { S.p = await api('/api/projects/' + pid); return S.p; }
 const saveP = debounce(async (fields) => { try { await api('/api/projects/' + S.p.id, 'PATCH', fields); } catch (e) { toast('שמירה נכשלה: ' + e.message); } }, 400);
 const saveSegs = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { segments: S.p.segments }), 500);
+const saveHist = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { segments: S.p.segments, subtitles: S.p.subtitles }), 300);
 const saveSubs = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { subtitles: S.p.subtitles }), 600);
 
 async function projectPage(pid, tab) {
   if (tab === 'files') tab = 'media';
-  if (!S.p || S.p.id !== pid) { S.inT = S.outT = null; S.undo = []; }
-  const p = await loadP(pid);
+  if (!S.p || S.p.id !== pid) { S.inT = S.outT = null; S.undo = []; S.redo = []; }
+  const p = await loadP(pid); S.lastPid = pid;
+  renderRail();
   $('#crumb').innerHTML = `<a href="#/" class="muted">פרויקטים</a><span class="dim">/</span><input id="pname" value="${esc(p.name)}">
-    ${p.pod_path ? `<span class="tag ok" title="${esc(p.pod_path)} · נשמר אוטומטית בכל שינוי">${ICON.check.replace('class="icon"', 'class="icon" style="width:11px;height:11px"')}<span dir="ltr">${esc(p.pod_path.split(/[\\/]/).pop())}</span></span>
-      <button class="btn sm ghost" id="saveAs" title="שמירה בשם אחר">שמור בשם…</button>`
-      : `<button class="btn sm" id="saveAs" title="שמירת הפרויקט כקובץ במחשב (Ctrl+S)">${ICON.dl} שמור כקובץ <span dir="ltr">.pod</span></button>`}`;
-  $('#saveAs').onclick = () => saveAs();
+    ${p.pod_path ? `<span class="tag ok" title="${esc(p.pod_path)} · נשמר אוטומטית בכל שינוי">${ICON.check.replace('class="icon"', 'class="icon" style="width:11px;height:11px"')}<span dir="ltr">${esc(p.pod_path.split(/[\\/]/).pop())}</span></span>`
+      : `<span class="tag warn" title="קובץ > שמירה בשם">לא נשמר כקובץ</span>`}`;
   $('#pname').onchange = e => { S.p.name = e.target.value; saveP({ name: e.target.value }); };
-  const done = { media: p.cameras.length > 0 && !!p.sync, edit: p.segments.length > 0, subs: p.subtitles.length > 0 };
-  $('#view').innerHTML = `<div class="ws">
-    <div class="pagetabs">${TABS.map(([k, l, ic]) => `<a href="#/p/${pid}/${k}" class="${k === tab ? 'on' : ''}">${ICON[ic]}${l}${done[k] ? '<span class="ck"></span>' : ''}</a>`).join('')}
-      <div class="tools"><button class="btn sm pri" id="autoBtn" title="סנכרון, זיהוי דוברים, מולטיקאם וכתוביות">${ICON.wand} עריכה אוטומטית</button></div></div>
-    <div class="wsbody" id="tab"></div></div>`;
+  $('#bartools').innerHTML = `<button class="btn sm ico ghost" id="bUndo" title="ביטול (Ctrl+Z)">${ICON.undo}</button><button class="btn sm ico ghost" id="bRedo" title="ביצוע מחדש (Ctrl+Y)">${ICON.redo}</button>
+    <button class="btn sm" id="bSave" title="שמירה (Ctrl+S)">${ICON.save} שמירה</button>
+    <button class="btn sm pri" id="autoBtn" title="סנכרון, זיהוי דוברים, מולטיקאם וכתוביות">${ICON.wand} עריכה אוטומטית</button>`;
+  $('#bUndo').onclick = undo; $('#bRedo').onclick = redo; $('#bSave').onclick = saveNow;
+  histButtons();
+  $('#view').innerHTML = `<div class="ws"><div class="wsbody" id="tab"></div></div>`;
   $('#autoBtn').onclick = () => runSteps(['sync', 'speakers', 'mix', 'edit', 'subs']);
   ({ media: mediaTab, edit: editTab, subs: subsTab, export: exportTab })[tab]?.();
   pollJobs();
@@ -269,12 +411,12 @@ function syncTag(id) {
 function mediaTab() {
   const p = S.p;
   const spkOpts = (sel, wide) => `<option value="">—</option>` + p.speakers.map(s => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(s.name)}</option>`).join('') + (wide ? `<option value="wide" ${sel === 'wide' ? 'selected' : ''}>שוט רחב</option>` : '');
-  $('#tab').innerHTML = `<div style="flex:1;display:grid;grid-template-rows:auto 1px 1fr 1px auto;min-height:0">
+  $('#tab').innerHTML = `<div style="flex:1;display:grid;grid-template-rows:auto var(--gap) 1fr var(--gap) auto;min-height:0">
     <div class="panel"><div class="ph"><span class="t">משתתפים</span><span class="dim" style="font-weight:400">הצבע הוא צבע הכתוביות של כל דובר</span></div>
       <div style="padding:8px 10px"><div class="chips" id="spks">${p.speakers.map((s, i) => `<div class="chip"><input type="color" value="${s.color}" data-i="${i}" data-k="color"><input type="text" value="${esc(s.name)}" data-i="${i}" data-k="name">${p.speakers.length > 1 ? `<button class="btn sm ico ghost" data-rm="${i}" title="הסר">${ICON.x}</button>` : ''}</div>`).join('')}
         <button class="btn sm ghost" id="addSpk">${ICON.plus} דובר</button></div></div></div>
     <div class="gutter"></div>
-    <div style="display:grid;grid-template-columns:1fr 1px 1fr;min-height:0">
+    <div style="display:grid;grid-template-columns:1fr var(--gap) 1fr;min-height:0">
       <div class="panel dropzone" data-kind="camera"><div class="ph"><span class="t">וידאו</span><span class="dim">${p.cameras.length}</span><span class="spacer"></span><button class="btn sm" data-imp="camera">${ICON.imp} ייבוא</button></div>
         <div class="pb">${p.cameras.length ? `<table class="tbl"><thead><tr><th></th><th>שם</th><th>משך</th><th>פורמט</th><th>במצלמה</th><th>סנכרון</th><th></th></tr></thead><tbody>
           ${p.cameras.map((c, i) => `<tr><td style="width:60px"><div class="thumb" style="${c.thumb ? `background-image:url('/files/${p.id}/${c.thumb}');` : ''}box-shadow:inset 0 -2px 0 ${PAL[i % PAL.length]}">${c.thumb ? '' : '<span class="spin"></span>'}</div></td>
@@ -498,15 +640,16 @@ function bindTransport() {
 }
 
 /* ---------------- timeline ---------------- */
-const TL = { ruler: 24, shotY: 30, shotH: 58, actY: 94, actH: 18, subY: 118, subH: 34, H: 158 };
+const TL = { ruler: 26, shotY: 34, shotH: 58, actY: 100, actH: 20, subY: 128, subH: 34, H: 170 };
+const cssv = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 class Timeline {
   constructor(host, player) {
     this.player = player; this.p = S.p; this.dur = this.p.sync?.duration || 1;
     host.innerHTML = `<div class="tl"><div class="tlh">
         <div style="top:0;height:${TL.ruler}px"></div>
-        <div style="top:${TL.shotY - 3}px;height:${TL.shotH + 6}px">וידאו <em>V1</em></div>
-        <div style="top:${TL.actY - 3}px;height:${TL.actH + 6}px">דוברים <em>A</em></div>
-        <div style="top:${TL.subY - 3}px;height:${TL.subH + 6}px">כתוביות <em>ST</em></div></div>
+        <div style="top:${TL.shotY - 3}px;height:${TL.shotH + 6}px">${ICON.film}וידאו <em>V1</em></div>
+        <div style="top:${TL.actY - 3}px;height:${TL.actH + 6}px">${ICON.mic}דוברים <em>A</em></div>
+        <div style="top:${TL.subY - 3}px;height:${TL.subH + 6}px">${ICON.cc}כתוביות <em>ST</em></div></div>
       <div class="tlscroll"><div class="sp" style="height:${TL.H}px"></div><canvas></canvas></div></div>`;
     this.sc = $('.tlscroll', host); this.cv = $('canvas', host); this.spc = $('.sp', host);
     this.cv.style.position = 'absolute'; this.cv.style.top = '0';
@@ -560,22 +703,21 @@ class Timeline {
     const pps = this.pps, t0 = this.xToT(0), t1 = this.xToT(W);
     c.clearRect(0, 0, W, this.H);
     // track lanes
-    c.fillStyle = '#1b1c1f'; c.fillRect(0, TL.shotY - 3, W, TL.shotH + 6); c.fillRect(0, TL.subY - 3, W, TL.subH + 6);
-    c.fillStyle = '#18191c'; c.fillRect(0, TL.actY - 3, W, TL.actH + 6);
-    c.fillStyle = '#0d0e10'; [TL.shotY + TL.shotH + 3, TL.actY + TL.actH + 3, TL.subY + TL.subH + 3].forEach(y => c.fillRect(0, y, W, 1));
+    const COL = this.col || (this.col = { lane: cssv('--bg2'), line: cssv('--line'), acc: cssv('--acc'), ph: cssv('--ph'), dim: cssv('--dim'), mute: cssv('--mute') });
+    c.fillStyle = COL.lane; [[TL.shotY - 3, TL.shotH + 6], [TL.actY - 3, TL.actH + 6], [TL.subY - 3, TL.subH + 6]].forEach(([y, h]) => { rr(c, 2, y, W - 4, h, 8); c.fill(); });
     // ruler
-    c.fillStyle = '#222327'; c.fillRect(0, 0, W, TL.ruler); c.fillStyle = '#0d0e10'; c.fillRect(0, TL.ruler - 1, W, 1);
+    c.fillStyle = COL.line; c.fillRect(0, TL.ruler - 1, W, 1);
     const steps = [1 / 30 * 5, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900]; const st = steps.find(s => s * pps > 80) || 1800;
     c.font = '10px ' + getComputedStyle(document.body).getPropertyValue('--mono'); c.textBaseline = 'middle'; c.textAlign = 'left';
     for (let t = Math.floor(t0 / st) * st; t < t1; t += st) {
-      const x = Math.round(this.tToX(t)) + 0.5; c.fillStyle = '#5d6068'; c.fillRect(x, 12, 1, 12);
+      const x = Math.round(this.tToX(t)) + 0.5; c.fillStyle = COL.dim; c.fillRect(x, 13, 1, 12);
       for (let k = 1; k < 5; k++) { const xm = Math.round(this.tToX(t + st * k / 5)); c.fillRect(xm, 19, 1, 5); }
-      c.fillStyle = '#8e9198'; c.fillText(tc(t, st < 1), x + 4, 8);
+      c.fillStyle = COL.mute; c.fillText(tc(t, st < 1), x + 4, 9);
     }
     // in/out
     if (S.inT != null || S.outT != null) {
       const a = this.tToX(S.inT ?? 0), b = this.tToX(S.outT ?? this.dur);
-      c.fillStyle = '#4c8dff14'; c.fillRect(a, TL.ruler, b - a, this.H); c.fillStyle = '#4c8dff'; c.fillRect(a, 0, b - a, 3);
+      c.fillStyle = COL.acc + '18'; c.fillRect(a, TL.ruler, b - a, this.H); c.fillStyle = COL.acc; rr(c, a, 0, b - a, 4, 2); c.fill();
     }
     // clips
     const segs = p.segments;
@@ -584,39 +726,48 @@ class Timeline {
       if (g.end < t0 || g.start > t1) return;
       const x = Math.round(this.tToX(g.start)) + 1, w = Math.max(1, Math.round((g.end - g.start) * pps) - 1), y = TL.shotY, h = TL.shotH;
       const col = shotColor(g.shot);
-      c.fillStyle = col; c.globalAlpha = 0.88; rr(c, x, y, w, h, 3); c.fill(); c.globalAlpha = 1;
-      c.fillStyle = '#00000038'; c.fillRect(x, y, w, 16);
+      c.fillStyle = col; c.globalAlpha = 0.9; rr(c, x, y, w, h, 8); c.fill(); c.globalAlpha = 1;
+      c.save(); rr(c, x, y, w, h, 8); c.clip(); c.fillStyle = '#00000030'; c.fillRect(x, y, w, 18); c.restore();
       if (g.zoom) { c.save(); rr(c, x, y + 16, w, h - 16, 0); c.clip(); c.strokeStyle = '#ffffff22'; c.lineWidth = 1; for (let k = x - h; k < x + w; k += 7) { c.beginPath(); c.moveTo(k, y + h); c.lineTo(k + h, y + 16); c.stroke(); } c.restore(); }
-      if (i === this.sel) { c.strokeStyle = '#fff'; c.lineWidth = 1.5; rr(c, x + 0.75, y + 0.75, w - 1.5, h - 1.5, 3); c.stroke(); }
-      else { c.strokeStyle = '#00000066'; c.lineWidth = 1; rr(c, x + 0.5, y + 0.5, w - 1, h - 1, 3); c.stroke(); }
-      if (w > 34) { c.save(); c.beginPath(); c.rect(x + 4, y, w - 8, h); c.clip(); c.fillStyle = '#fff'; c.textAlign = 'left'; c.direction = 'rtl'; c.fillText(shotName(g.shot) + (g.zoom ? ' · תקריב' : ''), x + 6, y + 8.5); c.restore(); c.direction = 'ltr'; }
+      if (i === this.sel) { c.strokeStyle = COL.acc; c.lineWidth = 2.5; rr(c, x + 1.25, y + 1.25, w - 2.5, h - 2.5, 7); c.stroke(); }
+      if (w > 34) { c.save(); c.beginPath(); c.rect(x + 4, y, w - 8, h); c.clip(); c.fillStyle = '#fff'; c.textAlign = 'left'; c.direction = 'rtl'; c.fillText(shotName(g.shot) + (g.zoom ? ' · תקריב' : ''), x + 8, y + 9.5); c.restore(); c.direction = 'ltr'; }
     });
     // activity
     const act = p.activity;
     if (act) {
       const hop = act.hop, a = Math.max(0, Math.floor(t0 / hop)), b = Math.min(act.labels.length, Math.ceil(t1 / hop));
       const stepI = Math.max(1, Math.floor(1 / (pps * hop)));
-      for (let i = a; i < b; i += stepI) { const l = act.labels[i]; if (!l) continue; c.fillStyle = spkColor(l); c.fillRect(this.tToX(i * hop), TL.actY + 2, Math.max(1, hop * pps * stepI + 0.5), TL.actH - 4); }
+      for (let i = a; i < b; i += stepI) { const l = act.labels[i]; if (!l) continue; c.fillStyle = spkColor(l); c.fillRect(this.tToX(i * hop), TL.actY + 3, Math.max(1, hop * pps * stepI + 0.5), TL.actH - 6); }
     }
     // subs
     c.font = '500 11px Heebo';
     for (const s of p.subtitles) {
       if (s.end < t0 || s.start > t1) continue;
       const x = this.tToX(s.start), w = Math.max(1, (s.end - s.start) * pps - 1);
-      c.fillStyle = '#2b2d33'; rr(c, x, TL.subY, w, TL.subH, 2); c.fill();
-      c.fillStyle = p.speakers.find(sp => sp.id === s.speaker)?.color || '#ccc'; c.fillRect(x, TL.subY, 2, TL.subH);
-      if (w > 26) { c.save(); c.beginPath(); c.rect(x + 3, TL.subY, w - 5, TL.subH); c.clip(); c.fillStyle = '#c4c8d2'; c.textAlign = 'right'; c.direction = 'rtl'; c.fillText(s.text, x + w - 4, TL.subY + TL.subH / 2); c.restore(); c.direction = 'ltr'; }
+      c.fillStyle = '#2a3347'; rr(c, x, TL.subY, w, TL.subH, 7); c.fill();
+      c.save(); rr(c, x, TL.subY, w, TL.subH, 7); c.clip(); c.fillStyle = p.speakers.find(sp => sp.id === s.speaker)?.color || '#ccc'; c.fillRect(x + w - 3, TL.subY, 3, TL.subH); c.restore();
+      if (w > 26) { c.save(); c.beginPath(); c.rect(x + 3, TL.subY, w - 5, TL.subH); c.clip(); c.fillStyle = '#d3d8e4'; c.textAlign = 'right'; c.direction = 'rtl'; c.fillText(s.text, x + w - 8, TL.subY + TL.subH / 2); c.restore(); c.direction = 'ltr'; }
     }
     // playhead
     const px = Math.round(this.tToX(this.player.t)) + 0.5;
-    c.fillStyle = '#ff5a36'; c.fillRect(px - 0.5, 0, 1.5, this.H);
-    c.beginPath(); c.moveTo(px - 6, 0); c.lineTo(px + 6, 0); c.lineTo(px + 6, 8); c.lineTo(px, 14); c.lineTo(px - 6, 8); c.closePath(); c.fill();
+    c.fillStyle = '#fff'; c.fillRect(px - 0.5, 4, 1.5, this.H);
+    rr(c, px - 5, 2, 11, 13, 4); c.fill();
   }
 }
 function rr(c, x, y, w, h, r) { r = Math.min(r, w / 2, h / 2); c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
 
 /* ---------------- edit operations ---------------- */
-function pushUndo() { S.undo.push(JSON.stringify(S.p.segments)); if (S.undo.length > 100) S.undo.shift(); }
+function snap() { return JSON.stringify({ segments: S.p.segments, subtitles: S.p.subtitles }); }
+function pushUndo() { if (!S.p) return; S.undo.push(snap()); if (S.undo.length > 150) S.undo.shift(); S.redo = []; histButtons(); }
+function histButtons() { const u = $('#bUndo'), r = $('#bRedo'); if (u) u.disabled = !S.undo.length; if (r) r.disabled = !S.redo.length; }
+function restore(json) {
+  const o = JSON.parse(json); S.p.segments = o.segments; S.p.subtitles = o.subtitles;
+  saveHist(); histButtons();
+  if (S.tl && S.player) { S.tl.sel = -1; S.player.frame(true); S.tl.draw(); refreshShotRows(); }
+  else if (S.player) { S.player.frame(true); if (typeof renderSubList === 'function' && $('#sublist')) renderSubList(); }
+}
+function undo() { if (!S.p) return; const s = S.undo.pop(); if (!s) return toast('אין מה לבטל'); S.redo.push(snap()); restore(s); }
+function redo() { if (!S.p) return; const s = S.redo.pop(); if (!s) return toast('אין מה לבצע מחדש'); S.undo.push(snap()); restore(s); }
 function mergeSegs() { const out = []; for (const g of S.p.segments) { const l = out[out.length - 1]; if (l && l.shot === g.shot && (l.zoom || 0) === (g.zoom || 0)) l.end = g.end; else out.push(g); } S.p.segments = out; }
 function applyShot(shot) {
   const P = S.player, segs = S.p.segments; if (!segs.length) return;
@@ -630,7 +781,6 @@ function applyShot(shot) {
 function cutHere() { const t = S.player.t, segs = S.p.segments, i = segIndex(t), g = segs[i]; if (t - g.start < 0.2 || g.end - t < 0.2) return; pushUndo(); segs.splice(i + 1, 0, { ...g, start: Math.round(t * 100) / 100 }); g.end = Math.round(t * 100) / 100; S.tl.sel = i + 1; afterEdit(false); }
 function toggleZoom() { const i = S.tl.sel >= 0 ? S.tl.sel : segIndex(S.player.t); const g = S.p.segments[i]; if (!g || g.shot === 'split') return; pushUndo(); g.zoom = g.zoom ? 0 : 1; afterEdit(false); }
 function removeCut() { const segs = S.p.segments; const i = S.tl.sel >= 0 ? S.tl.sel : segIndex(S.player.t); if (i <= 0) return; pushUndo(); segs[i - 1].end = segs[i].end; segs.splice(i, 1); S.tl.sel = i - 1; afterEdit(); }
-function undo() { const s = S.undo.pop(); if (!s) return toast('אין מה לבטל'); S.p.segments = JSON.parse(s); afterEdit(false); }
 function afterEdit(merge = true) { if (merge) mergeSegs(); S.player.frame(true); S.tl.draw(); refreshShotRows(); saveSegs(); }
 function refreshShotRows() { const g = S.tl && S.tl.sel >= 0 ? S.p.segments[S.tl.sel] : segAt(S.p.segments, S.player?.t || 0); $$('.shotrow').forEach(b => b.classList.toggle('on', !!g && b.dataset.shot === g.shot)); }
 
@@ -639,7 +789,7 @@ document.addEventListener('keydown', e => {
   const P = S.player; if (!P) return;
   const k = e.code;
   if (k === 'Space') { e.preventDefault(); P.toggle(); return; }
-  if ((e.ctrlKey || e.metaKey) && k === 'KeyZ') { e.preventDefault(); if (S.tl) undo(); return; }
+  if (e.ctrlKey || e.metaKey) return;
   if (k === 'ArrowLeft' || k === 'ArrowRight') { e.preventDefault(); P.seek(P.t + (e.shiftKey ? 5 : 1 / 30) * (k === 'ArrowRight' ? 1 : -1)); return; }
   if (k === 'Home') return P.seek(0); if (k === 'End') return P.seek(P.dur);
   if (k === 'KeyJ') return P.seek(P.t - 2); if (k === 'KeyL') return P.seek(P.t + 2); if (k === 'KeyK') return P.pause();
@@ -685,7 +835,7 @@ function editTab() {
       <details class="sec" open><summary>שוטים</summary><div class="in" style="padding-top:0">${p.cameras.length ? '' : '<div class="dim" style="font-size:12px;padding:4px 0">אין עדיין מצלמות בפרויקט, אז העריכה כרגע היא שמע בלבד.</div>'}${shotList(p).map((s, i) => `<div class="shotrow" data-shot="${s.id}"><span class="sw" style="background:${s.color}"></span><span class="nm"><b>${esc(s.label)}</b><span>${esc(s.sub)}</span></span><kbd>${i + 1}</kbd></div>`).join('')}</div></details>
       <details class="sec" open ${p.cameras.length ? '' : 'hidden'}><summary>כלים</summary><div class="in"><div class="toolgrid">
         <button class="btn sm" id="cBtn">${ICON.cut} חיתוך<kbd>S</kbd></button><button class="btn sm" id="zBtn">${ICON.zoom} תקריב<kbd>Z</kbd></button>
-        <button class="btn sm" id="dBtn">${ICON.join} מחק חיתוך<kbd>Del</kbd></button><button class="btn sm" id="uBtn">${ICON.undo} ביטול<kbd>⌃Z</kbd></button></div>
+        <button class="btn sm" id="dBtn">${ICON.join} מחק חיתוך<kbd>Del</kbd></button><button class="btn sm" id="uBtn">${ICON.undo} ביטול<kbd>⌃Z</kbd></button><button class="btn sm" id="rBtn">${ICON.redo} ביצוע מחדש<kbd>⌃Y</kbd></button></div>
         <div class="note" style="margin-top:10px">בזמן ניגון, המקשים <b>1–${shotList(p).length}</b> חותכים חי למצלמה. בעצירה הם מחליפים את המצלמה של השוט הנבחר. כדי להזיז נקודת חיתוך, גוררים את הגבול בין שני קליפים.</div></div></details>
       <details class="sec"><summary>מיקוד פריים</summary><div class="in">${p.cameras.map(c => `<div style="font-weight:700;font-size:12px;margin:6px 0 2px">${esc(c.name)}</div>
         <div class="prop"><label>אופקי</label><input type="range" min="0" max="1" step="0.01" value="${c.fx ?? 0.5}" data-focus="${c.id}" data-k="fx"><span class="v">${Math.round((c.fx ?? 0.5) * 100)}%</span></div>
@@ -708,7 +858,7 @@ function editTab() {
         <kbd>I / O</kbd><span>נקודות In / Out לייצוא</span><kbd>+ / −</kbd><span>זום בציר הזמן</span><kbd>Alt+גלגלת</kbd><span>זום בציר הזמן</span></div></div></details>
     </div></div>
     <div class="gutter"></div>
-    <div class="panel"><div class="ph"><span class="t">צופה</span><span class="dim" id="vinfo"></span><span class="spacer"></span>
+    <div class="panel"><div class="ph"><span class="t">תצוגה</span><span class="dim" id="vinfo"></span><span class="spacer"></span>
       <div class="segc" id="modeSeg" style="width:150px"><button data-mode="v" ${p.cameras.length ? '' : 'disabled'}>${ICON.cam} וידאו</button><button data-mode="a">${ICON.mic} שמע</button></div>
       <select id="asrc" style="height:24px;max-width:260px" title="מה שומעים"></select>
       <div class="segc" id="fmtSeg" style="width:150px">${['9:16', '16:9', '1:1'].map(f => `<button data-fmt="${f}" class="${p.settings.format === f ? 'on' : ''}">${f}</button>`).join('')}</div></div>
@@ -726,15 +876,15 @@ function editTab() {
   S.player.cbs.push(t => { const g = segAt(p.segments, t); if (g !== lastSeg) { lastSeg = g; info(); refreshShotRows(); } });
   $('#tlinfo').textContent = `${p.segments.length} שוטים`;
   $$('.shotrow').forEach(b => b.onclick = () => applyShot(b.dataset.shot));
-  $('#zBtn').onclick = toggleZoom; $('#cBtn').onclick = cutHere; $('#dBtn').onclick = removeCut; $('#uBtn').onclick = undo;
+  $('#zBtn').onclick = toggleZoom; $('#cBtn').onclick = cutHere; $('#dBtn').onclick = removeCut; $('#uBtn').onclick = undo; $('#rBtn').onclick = redo;
   $('#tlzoom').oninput = e => S.tl.setZoom(Math.pow(400, e.target.value / 100));
   $$('[data-fmt]').forEach(b => b.onclick = () => { S.p.settings.format = b.dataset.fmt; saveP({ settings: { format: b.dataset.fmt } }); S.player.destroy(); editTab(); });
   $('#reBtn').onclick = async () => {
     if (!p.activity) return runSteps(['speakers', 'edit']);
     if (!await ask('בנייה מחדש', 'העריכה תיבנה מחדש לפי ההגדרות, והתיקונים הידניים יימחקו (אפשר לבטל עם Ctrl+Z).')) return;
-    pushUndo(); const u = S.undo; S.p = await api(`/api/projects/${p.id}/reedit`, 'POST'); S.player.destroy(); editTab(); S.undo = u;
+    pushUndo(); const u = S.undo; S.p = await api(`/api/projects/${p.id}/reedit`, 'POST'); S.player.destroy(); editTab(); S.undo = u; histButtons();
   };
-  if ($('#swapBtn')) $('#swapBtn').onclick = async () => { const [a, b] = p.speakers; S.p = await api(`/api/projects/${p.id}/swap_speakers`, 'POST', { a: a.id, b: b.id }); S.player.destroy(); editTab(); toast('הדוברים הוחלפו והעריכה נבנתה מחדש'); };
+  if ($('#swapBtn')) $('#swapBtn').onclick = swapSpeakers;
   $$('[data-focus]').forEach(r => r.oninput = () => {
     const c = p.cameras.find(c => c.id === r.dataset.focus); c[r.dataset.k] = +r.value; r.nextElementSibling.textContent = Math.round(r.value * 100) + '%'; S.player.frame(true);
     saveP({ cameras: [{ id: c.id, fx: c.fx ?? 0.5, fy: c.fy ?? 0.4 }] });
@@ -860,8 +1010,8 @@ function subsTab() {
       <div class="pb" id="sublist">${p.subtitles.length ? '' : `<div class="emptyp"><div>${ICON.cc}עוד אין כתוביות<br><span style="font-size:12px">"תמלל" מריץ את המודל העברי. בפעם הראשונה הוא יורד מהאינטרנט, וזה לוקח כמה דקות.</span></div></div>`}</div></div>
     <div class="gutter"></div>
     <div class="sv">
-      <div class="panel" style="flex:1"><div class="ph"><span class="t">צופה</span></div><div class="viewer"><div class="stage" id="stage"></div></div>${transportHTML()}</div>
-      <div class="gutter" style="height:1px"></div>
+      <div class="panel" style="flex:1"><div class="ph"><span class="t">תצוגה</span></div><div class="viewer"><div class="stage" id="stage"></div></div>${transportHTML()}</div>
+      <div class="gutter"></div>
       <div class="panel" style="flex:none;max-height:44%"><div class="ph"><span class="t">סגנון</span></div><div class="pb" style="padding:6px 10px 10px">
         ${prop('sub_size', 'גודל', 40, 160, 1, v => v + 'px')}${prop('sub_pos', 'מיקום אנכי', 0.1, 0.92, 0.01, v => Math.round(v * 100) + '%')}
         ${prop('sub_outline', 'קו מתאר', 0, 12, 1)}${prop('sub_max_words', 'מילים בכתובית', 1, 8, 1)}
@@ -879,8 +1029,9 @@ function subsTab() {
     if (cur) { const r = $(`#sublist tr[data-i="${p.subtitles.indexOf(cur)}"]`); if (r) { r.classList.add('on'); if (S.player.playing) r.scrollIntoView({ block: 'nearest' }); } }
   });
   $('#trBtn').onclick = async () => { if (p.subtitles.length && !await ask('תמלול מחדש', 'כל התיקונים בכתוביות יימחקו.')) return; runSteps(['subs']); };
-  $('#rechunk').onclick = async () => { if (!await ask('חלוקה מחדש', 'תיקוני הטקסט יימחקו.')) return; try { S.p = await api(`/api/projects/${p.id}/resub`, 'POST'); S.player.destroy(); subsTab(); } catch (e) { toast(e.message); } };
+  $('#rechunk').onclick = async () => { if (!await ask('חלוקה מחדש', 'תיקוני הטקסט יימחקו.')) return; try { pushUndo(); S.p = await api(`/api/projects/${p.id}/resub`, 'POST'); S.player.destroy(); subsTab(); } catch (e) { toast(e.message); } };
   $('#addSub').onclick = () => {
+    pushUndo();
     const t = S.player.t, i = p.subtitles.findIndex(s => s.start > t);
     const sub = { start: +t.toFixed(2), end: +(t + 1.5).toFixed(2), text: 'טקסט חדש', speaker: p.speakers[0]?.id };
     if (i < 0) p.subtitles.push(sub); else p.subtitles.splice(i, 0, sub);
@@ -898,10 +1049,10 @@ function renderSubList() {
       <td class="acts"><button class="btn sm ico ghost" data-merge="${i}" title="איחוד עם הבאה">${ICON.merge}</button><button class="btn sm ico ghost danger" data-rmsub="${i}" title="מחיקה">${ICON.x}</button></td></tr>`).join('')}</tbody></table>`;
   $$('[data-seek]').forEach(e => e.onclick = () => S.player.seek(p.subtitles[+e.dataset.seek].start + 0.01));
   $$('[data-seekend]').forEach(e => e.onclick = () => S.player.seek(p.subtitles[+e.dataset.seekend].end - 0.05));
-  $$('[data-txt]').forEach(e => { e.oninput = () => { p.subtitles[+e.dataset.txt].text = e.value; saveSubs(); S.player.frame(true); }; e.onfocus = () => { if (!S.player.playing) S.player.seek(p.subtitles[+e.dataset.txt].start + 0.01); }; });
-  $$('[data-spk]').forEach(e => e.onchange = () => { p.subtitles[+e.dataset.spk].speaker = e.value; saveSubs(); renderSubList(); S.player.frame(true); });
-  $$('[data-rmsub]').forEach(e => e.onclick = () => { p.subtitles.splice(+e.dataset.rmsub, 1); saveSubs(); renderSubList(); S.player.frame(true); });
-  $$('[data-merge]').forEach(e => e.onclick = () => { const i = +e.dataset.merge, a = p.subtitles[i], b = p.subtitles[i + 1]; if (!b) return; a.text += ' ' + b.text; a.end = b.end; p.subtitles.splice(i + 1, 1); saveSubs(); renderSubList(); S.player.frame(true); });
+  $$('[data-txt]').forEach(e => { e.addEventListener('focus', () => { e._h = false; }); e.oninput = () => { if (!e._h) { pushUndo(); e._h = true; } p.subtitles[+e.dataset.txt].text = e.value; saveSubs(); S.player.frame(true); }; e.onfocus = () => { if (!S.player.playing) S.player.seek(p.subtitles[+e.dataset.txt].start + 0.01); }; });
+  $$('[data-spk]').forEach(e => e.onchange = () => { pushUndo(); p.subtitles[+e.dataset.spk].speaker = e.value; saveSubs(); renderSubList(); S.player.frame(true); });
+  $$('[data-rmsub]').forEach(e => e.onclick = () => { pushUndo(); p.subtitles.splice(+e.dataset.rmsub, 1); saveSubs(); renderSubList(); S.player.frame(true); });
+  $$('[data-merge]').forEach(e => e.onclick = () => { const i = +e.dataset.merge, a = p.subtitles[i], b = p.subtitles[i + 1]; if (!b) return; pushUndo(); a.text += ' ' + b.text; a.end = b.end; p.subtitles.splice(i + 1, 1); saveSubs(); renderSubList(); S.player.frame(true); });
 }
 
 /* ---------------- export tab ---------------- */

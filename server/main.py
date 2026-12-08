@@ -531,6 +531,12 @@ def update_apply():
     return {"version": ver, "restarting": True}
 
 
+@app.get("/api/changelog")
+def changelog():
+    f = ROOT / "CHANGELOG.md"
+    return PlainTextResponse(f.read_text("utf-8") if f.exists() else "")
+
+
 @app.get("/api/version")
 def version():
     return {"version": update.local_version()}
