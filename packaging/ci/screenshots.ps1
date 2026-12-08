@@ -14,31 +14,39 @@ function Shot($name) {
   $g.Dispose(); $bmp.Dispose()
   Write-Host "shot $name"
 }
-function Next($name) {
-  Start-Sleep -Seconds 3
-  $null = $ws.AppActivate($script:p.Id)
+function Wizard {  # the wizard window belongs to Setup's helper process (*.tmp), not to the setup exe
+  for ($i = 0; $i -lt 120; $i++) {
+    $w = Get-Process | Where-Object { $_.Name -like 'PodStudio-Setup*.tmp' -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1
+    if ($w) { return $w }
+    Start-Sleep 1
+  }
+  throw "installer window did not appear"
+}
+function Page($name, [switch]$Enter) {
+  $w = Wizard
+  $null = $ws.AppActivate($w.Id)
+  Start-Sleep -Seconds 2
   Shot $name
-  $ws.SendKeys('{ENTER}')
+  if ($Enter) { $null = $ws.AppActivate($w.Id); Start-Sleep -Milliseconds 300; $ws.SendKeys('{ENTER}'); Start-Sleep -Seconds 2 }
 }
 
-$script:p = Start-Process $Setup -PassThru
-Start-Sleep -Seconds 6
-Next '1-welcome'
-Next '2-folder'
-Next '3-tasks'
-Next '4-ready'
-Start-Sleep -Seconds 2; Shot '5-installing'
-for ($i = 0; $i -lt 90; $i++) { if (Test-Path "$env:LOCALAPPDATA\Programs\PodStudio\unins000.exe") { break }; Start-Sleep 2 }
-Start-Sleep -Seconds 6
-$null = $ws.AppActivate($script:p.Id)
-Shot '6-finish'
-$ws.SendKeys('{ENTER}')   # finish, with "open PodStudio" ticked
+$app = "$env:LOCALAPPDATA\Programs\PodStudio"
+Start-Process $Setup | Out-Null
+Page '1-welcome' -Enter
+Page '2-folder' -Enter
+Page '3-tasks' -Enter
+Page '4-ready' -Enter
+Start-Sleep -Seconds 4; Page '5-installing'
+$desk = [Environment]::GetFolderPath('Desktop')
+for ($i = 0; $i -lt 300; $i++) { if (Test-Path (Join-Path $desk 'PodStudio.lnk')) { break }; Start-Sleep 1 }
+Start-Sleep -Seconds 5
+Page '6-finish' -Enter   # finish, with "open PodStudio" ticked
 for ($i = 0; $i -lt 60; $i++) {
   try { $v = Invoke-RestMethod http://127.0.0.1:8765/api/version -TimeoutSec 2; if ($v.version) { break } } catch {}
   Start-Sleep 2
 }
 Write-Host "app answered: $($v.version)"
-Start-Sleep -Seconds 12
+Start-Sleep -Seconds 15
 Shot '7-app'
 $desk = [Environment]::GetFolderPath('Desktop')
 Write-Host "desktop shortcut: $(Test-Path (Join-Path $desk 'PodStudio.lnk'))"
