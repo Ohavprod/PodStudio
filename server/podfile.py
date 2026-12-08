@@ -38,6 +38,20 @@ def write(p, path=None):
         if lp.is_file() and lp.stat().st_size < 4 << 20:
             import base64
             d["logo_embed"] = {"name": lp.name, "data": base64.b64encode(lp.read_bytes()).decode()}
+    try:  # fonts the user installed: travel inside the .pod too
+        from . import fonts
+        used = {d["settings"].get("sub_font"), d["settings"].get("gfx_font")}
+        emb = []
+        for x in fonts.list_fonts():
+            if not x["builtin"] and x["name"] in used:
+                fp = fonts.USER / x["file"]
+                if fp.stat().st_size < 8 << 20:
+                    import base64
+                    emb.append({"file": x["file"], "data": base64.b64encode(fp.read_bytes()).decode()})
+        if emb:
+            d["fonts_embed"] = emb
+    except Exception:
+        pass
     d.pop("pod_path", None)
     doc = {"format": FORMAT, "version": 1, "app_version": _app_version(), "saved": time.time(), "project": d}
     tmp = path.with_name(path.name + ".tmp")
@@ -81,6 +95,16 @@ def read(path):
     pdir = store.PROJECTS / p["id"]
     for sub in ("media", "cache", "exports", "proxies"):
         (pdir / sub).mkdir(parents=True, exist_ok=True)
+    for fe in p.pop("fonts_embed", None) or []:  # install fonts that came inside the .pod
+        try:
+            import base64, tempfile
+            from . import fonts
+            with tempfile.NamedTemporaryFile(delete=False, suffix=Path(fe["file"]).suffix or ".ttf") as t:
+                t.write(base64.b64decode(fe["data"]))
+            fonts.add_file(t.name, "pod", fe["file"])
+            os.unlink(t.name)
+        except Exception:
+            pass
     emb = p.pop("logo_embed", None)
     logo = p["settings"].get("logo_file")
     if logo and not (pdir / logo).is_file():

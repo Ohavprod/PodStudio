@@ -7,7 +7,7 @@ from fastapi import FastAPI, HTTPException, Request, UploadFile, File
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import store, media, sync, speakers, edit, subtitles, render, podfile, update, loudness, graphics, shorts
+from . import store, media, sync, speakers, edit, subtitles, render, podfile, update, loudness, graphics, shorts, fonts
 from .recorder import REC
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -71,7 +71,7 @@ def get_project(pid: str):
 
 EDITABLE_TOP = ("name", "speakers", "segments", "subtitles", "graphics")
 CAM_FIELDS = ("speaker", "name", "fx", "fy", "manual_offset")
-AUD_FIELDS = ("channel_map", "name", "gain_db", "muted", "manual_offset")
+AUD_FIELDS = ("channel_map", "name", "gain_db", "muted", "manual_offset", "ch_muted")
 
 
 @app.patch("/api/projects/{pid}")
@@ -441,6 +441,55 @@ def shorts_suggest(pid: str, min_len: float = 20, max_len: float = 60, n: int = 
     return shorts.suggest(p, max(5.0, min_len), max(min_len + 5, max_len), max(1, min(12, n)))
 
 
+# ---------------- fonts ----------------
+@app.get("/api/fonts")
+def fonts_list():
+    return fonts.list_fonts()
+
+
+@app.get("/api/fonts/catalog")
+def fonts_catalog(refresh: int = 0):
+    return fonts.catalog(bool(refresh))
+
+
+@app.post("/api/fonts/google")
+async def fonts_google(req: Request):
+    b = await req.json()
+    try:
+        return fonts.install_google(str(b["family"]), int(b.get("weight") or 700))
+    except Exception as e:
+        raise HTTPException(400, f"לא הצלחתי להוריד את הגופן: {e}")
+
+
+@app.post("/api/fonts/upload")
+async def fonts_upload(file: UploadFile = File(...)):
+    import tempfile
+    suf = Path(file.filename or "").suffix.lower()
+    if suf not in (".ttf", ".otf"):
+        raise HTTPException(400, "צריך קובץ גופן מסוג TTF או OTF")
+    with tempfile.NamedTemporaryFile(delete=False, suffix=suf) as t:
+        t.write(await file.read())
+    try:
+        return fonts.add_file(t.name, "upload", file.filename)
+    except Exception as e:
+        raise HTTPException(400, f"הקובץ הזה לא נקרא כגופן: {e}")
+    finally:
+        os.unlink(t.name)
+
+
+@app.delete("/api/fonts/{name}")
+def fonts_remove(name: str):
+    return {"ok": fonts.remove(name)}
+
+
+@app.get("/userfonts/{fname}")
+def userfont(fname: str):
+    f = (fonts.USER / fname).resolve()
+    if f.parent != fonts.USER.resolve() or not f.is_file():
+        raise HTTPException(404)
+    return FileResponse(f)
+
+
 @app.get("/api/gfx_templates")
 def gfx_templates():
     return graphics.templates_json()
@@ -617,17 +666,33 @@ def preview_audio(pid: str, mid: str, ch: str = "all", aligned: int = 1):
 
 
 @app.get("/api/projects/{pid}/waveform")
-def waveform(pid: str, rel: str, rate: int = 50):
-    """Peak envelope (0-255, `rate` values per second) of an audio file inside the project."""
-    f = store.path(pid, rel).resolve()
-    if store.path(pid).resolve() not in f.parents or not f.exists():
+def waveform(pid: str, rel: str = "", rate: int = 50, ch: int = -1, mid: str = ""):
+    """Peak envelope (0-255, `rate` values per second) of an audio file of the project (one channel: ch).
+    rel: a file inside the project folder; mid: an imported media item (also files linked from elsewhere)."""
+    if mid:
+        p = store.load(pid)
+        it = next((x for x in p["cameras"] + p["audio"] if x["id"] == mid), None)
+        if not it:
+            raise HTTPException(404)
+        f = Path(store.media_path(p, it)).resolve()
+        cache = store.path(pid, "cache") / f"wave_{mid}_{rate}{'' if ch < 0 else f'_c{ch}'}.json"
+    else:
+        f = store.path(pid, rel).resolve()
+        if store.path(pid).resolve() not in f.parents:
+            raise HTTPException(404)
+        cache = f.with_name(f.name + f".wave{rate}{'' if ch < 0 else f'.c{ch}'}.json")
+    if not f.exists():
         raise HTTPException(404)
-    cache = f.with_name(f.name + f".wave{rate}.json")
     if cache.exists() and cache.stat().st_mtime >= f.stat().st_mtime:
         return json.loads(cache.read_text())
     import numpy as np
     sr = 4000
-    x = np.abs(media.read_audio(f, sr, 1))
+    if ch >= 0:
+        out = subprocess.run([media.ffbin(), "-v", "error", "-i", str(f), "-vn", "-af", f"pan=mono|c0=c{int(ch)}",
+                              "-ar", str(sr), "-f", "f32le", "-"], capture_output=True, **media.NOWIN)
+        x = np.abs(np.frombuffer(out.stdout, dtype=np.float32))
+    else:
+        x = np.abs(media.read_audio(f, sr, 1))
     n = sr // rate
     x = x[: len(x) // n * n].reshape(-1, n).max(1) if len(x) >= n else np.zeros(1)
     peak = float(np.percentile(x, 99.7)) or 1.0

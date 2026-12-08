@@ -28,6 +28,10 @@ function keyCode(e) {
   const d = c.slice(6); if (/^\d$/.test(d)) return 'Digit' + d;
   return ({ Enter: 'Enter', Decimal: 'Period' })[d] || c;
 }
+/* size of all interface text (View menu), kept per computer */
+function FK() { return +(localStorage.fk || 1.15); }
+function setFK(v) { localStorage.fk = v; document.documentElement.style.setProperty('--fk', v); renderMenus(); if (S.tl) S.tl.resize(); }
+document.documentElement.style.setProperty('--fk', FK());
 function debounce(fn, ms) { let id; return (...a) => { clearTimeout(id); id = setTimeout(() => fn(...a), ms); }; }
 
 const I = (d, extra = '') => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" ${extra}>${d}</svg>`;
@@ -236,6 +240,8 @@ function menus() {
       '-',
       ['mic', 'הקלטה', () => { location.hash = '#/rec'; }, ''],
       ['full', 'מסך מלא', () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(), 'F11'],
+      '-',
+      ...[['1', 'טקסט רגיל'], ['1.15', 'טקסט גדול'], ['1.3', 'טקסט גדול מאוד']].map(([v, l]) => [String(FK()) === v ? 'check' : 'type', l, () => setFK(v), v === '1.15' ? 'ברירת מחדל' : '']),
     ]],
     ['help', 'עזרה', [
       ['keys', 'קיצורי מקלדת', showKeys, '?'],
@@ -504,23 +510,23 @@ function mediaTab() {
       <div class="panel dropzone" data-kind="camera"><div class="ph"><span class="t">וידאו</span><span class="dim">${p.cameras.length}</span><span class="spacer"></span><button class="btn sm" data-imp="camera">${ICON.imp} ייבוא</button></div>
         <div class="pb">${p.cameras.length ? `<table class="tbl"><thead><tr><th></th><th>שם</th><th>משך</th><th>פורמט</th><th>במצלמה</th><th>סנכרון</th><th></th></tr></thead><tbody>
           ${p.cameras.map((c, i) => `<tr><td style="width:60px"><div class="thumb" style="${c.thumb ? `background-image:url('/files/${p.id}/${c.thumb}');` : ''}box-shadow:inset 0 -2px 0 ${PAL[i % PAL.length]}">${c.thumb ? '' : '<span class="spin"></span>'}</div></td>
-            <td><b>${esc(c.name)}</b></td><td class="mono dim">${tcs(c.duration)}</td><td class="mono dim" style="font-size:11.5px">${c.width}×${c.height} · ${Math.round(c.fps)}p</td>
+            <td><b>${esc(c.name)}</b></td><td class="mono dim">${tcs(c.duration)}</td><td class="mono dim" style="font-size:calc(11.5px*var(--fk))">${c.width}×${c.height} · ${Math.round(c.fps)}p</td>
             <td><select data-cam="${c.id}">${spkOpts(c.speaker, true)}</select></td><td>${syncTag(c.id)}</td>
             <td style="width:34px"><button class="btn sm ico ghost danger" data-del="${c.id}" title="הסר">${ICON.trash}</button></td></tr>`).join('')}</tbody></table>`
-      : `<div class="emptyp"><div>${ICON.cam}גוררים לכאן את קבצי המצלמות<br><span style="font-size:12px">MP4 · MOV · MTS</span></div></div>`}</div></div>
+      : `<div class="emptyp"><div>${ICON.cam}גוררים לכאן את קבצי המצלמות<br><span style="font-size:calc(12px*var(--fk))">MP4 · MOV · MTS</span></div></div>`}</div></div>
       <div class="gutter"></div>
       <div class="panel dropzone" data-kind="audio"><div class="ph"><span class="t">אודיו</span><span class="dim">${p.audio.length}</span><span class="spacer"></span><button class="btn sm" data-imp="audio">${ICON.imp} ייבוא</button></div>
         <div class="pb">${p.audio.length ? `<table class="tbl"><thead><tr><th></th><th>שם</th><th>משך</th><th>ערוצים ושיוך לדובר</th><th>סנכרון</th><th></th></tr></thead><tbody>
           ${p.audio.map(a => `<tr><td style="width:40px"><button class="btn sm ico" data-listen="${a.id}" title="השמעה">${ICON.play}</button></td><td><b>${esc(a.name)}</b></td><td class="mono dim">${tcs(a.duration)}</td>
             <td><div class="chmap">${a.channel_map.map((m, ch) => `<label><span class="mono">${ch + 1}</span><select data-aud="${a.id}" data-ch="${ch}">${spkOpts(m)}</select></label>`).join('')}</div></td>
             <td>${syncTag(a.id)}</td><td style="width:34px"><button class="btn sm ico ghost danger" data-del="${a.id}">${ICON.trash}</button></td></tr>`).join('')}</tbody></table>`
-      : `<div class="emptyp"><div>${ICON.mic}גוררים לכאן את קבצי המיקרופונים<br><span style="font-size:12px">WAV מכרטיס הקול או מהרקורדר. ערוץ נפרד לכל דובר נותן את הזיהוי הכי מדויק</span></div></div>`}</div><div id="mini"></div></div>
+      : `<div class="emptyp"><div>${ICON.mic}גוררים לכאן את קבצי המיקרופונים<br><span style="font-size:calc(12px*var(--fk))">WAV מכרטיס הקול או מהרקורדר. ערוץ נפרד לכל דובר נותן את הזיהוי הכי מדויק</span></div></div>`}</div><div id="mini"></div></div>
     </div>
     <div class="gutter"></div>
     <div class="panel"><div style="display:flex;align-items:center;gap:8px;padding:6px 10px">${ICON.link}<span class="muted" style="white-space:nowrap">הוספה לפי נתיב</span>
       <input type="text" id="lpath" placeholder="D:\\צילומים\\פרק 3\\cam1.mp4" style="flex:1;direction:ltr;text-align:left;height:26px">
       <select id="lkind" style="height:26px"><option value="camera">וידאו</option><option value="audio">אודיו</option></select><button class="btn sm" id="lbtn">הוסף</button>
-      <span class="dim" style="font-size:11.5px;white-space:nowrap">בלי להעתיק את הקובץ · Shift+קליק ימני ← "העתק כנתיב"</span></div></div>
+      <span class="dim" style="font-size:calc(11.5px*var(--fk));white-space:nowrap">בלי להעתיק את הקובץ · Shift+קליק ימני ← "העתק כנתיב"</span></div></div>
   </div><input type="file" id="fpick" multiple hidden>`;
 
   $$('#spks input').forEach(inp => inp.onchange = () => { p.speakers[+inp.dataset.i][inp.dataset.k] = inp.value; saveP({ speakers: p.speakers }); });
@@ -678,7 +684,8 @@ class Player {
     this.curSub = cur;
     if (key === this.subKey && !isNew) return;
     this.subKey = key;
-    Object.assign(this.sub.style, { display: 'block', top: (set.sub_pos * 100) + '%', ...look.css });
+    const m = 40 * sc;  // same side margins as the export, so lines break in the same place
+    Object.assign(this.sub.style, { display: 'block', top: (set.sub_pos * 100) + '%', left: m + 'px', right: m + 'px', ...look.css });
     this.sub.innerHTML = look.html;
     if (isNew && set.sub_anim && !['none', 'words'].includes(set.sub_anim)) { this.sub.classList.remove('a-pop', 'a-fade', 'a-bounce', 'a-slide'); void this.sub.offsetWidth; this.sub.classList.add('a-' + set.sub_anim); }
   }
@@ -687,7 +694,7 @@ class Player {
     this.el.classList.toggle('voff', !!set.video_off);
     const act = set.gfx_off ? [] : [...(p.graphics || []), ...spkCards(p)].filter(g => t >= g.start && t < g.end);
     const logo = set.logo_on && set.logo_file ? `${set.logo_file}|${set.logo_pos}|${set.logo_size}|${set.logo_opacity}` : '';
-    const key = act.map(g => JSON.stringify(g)).join('|') + logo + set.gfx_accent + (S.gfxSel || '');
+    const key = act.map(g => JSON.stringify(g)).join('|') + logo + set.gfx_accent + set.gfx_bg + set.gfx_fg + set.gfx_font + (S.gfxSel || '');
     if (key !== this.gfxKey) {
       this.gfxKey = key; const sc = Math.min(this.w, this.h) / 1080;
       let h = act.map(g => gfxHTML(g, sc, set.gfx_accent, T, g.id === S.gfxSel)).join('');
@@ -699,6 +706,92 @@ class Player {
   }
   destroy() { cancelAnimationFrame(this.raf); this.audio.pause(); this.audio.src = ''; for (const s of Object.values(this.slots)) { s.v.pause(); s.v.src = ''; } }
 }
+/* ---------------- fonts: bundled Heebo, Google Fonts, the user's own ---------------- */
+async function loadFonts() {
+  try { S.fonts = await api('/api/fonts'); } catch (e) { S.fonts = S.fonts || []; }
+  let st = $('#userfonts'); if (!st) { st = document.createElement('style'); st.id = 'userfonts'; document.head.appendChild(st); }
+  st.textContent = S.fonts.filter(f => !f.builtin).map(f => `@font-face{font-family:'${f.name.replace(/['"<>]/g, '')}';src:url(/userfonts/${encodeURIComponent(f.file)})}`).join('');
+}
+function fontCSS(name) { const w = SUB_FONTS[name]; return w ? { fontFamily: "'Heebo',sans-serif", fontWeight: w } : { fontFamily: `'${String(name).replace(/['"<>]/g, '')}','Heebo',sans-serif`, fontWeight: 400 }; }  // single quotes: also used inside style="" attributes
+function fontK(name) { return (S.fonts || []).find(f => f.name === name)?.k || 1.46875; }
+function fontOpts(cur, deflt) {
+  const F = S.fonts || [], mine = F.filter(f => !f.builtin);
+  if (cur && !F.some(f => f.name === cur) && !SUB_FONTS[cur]) mine.push({ name: cur, missing: 1 });
+  return (deflt ? `<option value="" ${!cur ? 'selected' : ''}>${deflt}</option>` : '')
+    + `<optgroup label="מובנים">${Object.keys(SUB_FONTS).map(f => `<option value="${f}" ${cur === f ? 'selected' : ''}>${f}</option>`).join('')}</optgroup>`
+    + (mine.length ? `<optgroup label="הגופנים שלי">${mine.map(f => `<option value="${esc(f.name)}" ${cur === f.name ? 'selected' : ''}>${esc(f.name)}${f.missing ? ' (חסר במחשב)' : ''}</option>`).join('')}</optgroup>` : '')
+    + `<optgroup label="עוד"><option value="__more">גופנים מ-Google Fonts…</option><option value="__up">העלאת גופן מהמחשב…</option></optgroup>`;
+}
+function bindFontSelect(sel, onPick) {
+  let prev = sel.value;
+  sel.onchange = async () => {
+    const v = sel.value; sel.value = prev;
+    if (v === '__more') { const n = await fontBrowser(); if (n) onPick(n); return; }
+    if (v === '__up') { const n = await uploadFont(); if (n) onPick(n); return; }
+    prev = v; sel.value = v; onPick(v);
+  };
+}
+function uploadFont() {
+  return new Promise(res => {
+    const f = document.createElement('input'); f.type = 'file'; f.accept = '.ttf,.otf';
+    f.onchange = async () => {
+      const file = f.files[0]; if (!file) return res(null);
+      const fd = new FormData(); fd.append('file', file);
+      try { const r = await fetch('/api/fonts/upload', { method: 'POST', body: fd }); const j = await r.json(); if (!r.ok) throw new Error(j.detail); await loadFonts(); toast(`הגופן ${j.name} נוסף`); res(j.name); } catch (e) { toast(e.message, 5000); res(null); }
+    };
+    f.click();
+  });
+}
+/* browse every Google Fonts family, preview it with the user's own text, install one weight */
+async function fontBrowser() {
+  return new Promise(async res => {
+    const bg = document.createElement('div'); bg.className = 'modalbg';
+    bg.innerHTML = `<div class="modal fontsm"><div class="fbh"><b>גופנים מ-Google Fonts</b><span class="dim" id="fbn"></span><span class="spacer"></span><button class="btn sm ico ghost" data-x>${ICON.x}</button></div>
+      <div class="fbt"><input type="search" id="fbq" placeholder="חיפוש גופן"><input type="text" id="fbs" value="ככה זה נראה 123"><label class="chkl"><input type="checkbox" id="fbh" checked> רק עם עברית</label>
+        <button class="btn sm" id="fbup">${ICON.imp} העלאה מהמחשב</button></div>
+      <div class="fbl" id="fbl"><div class="emptyp"><div><span class="spin" style="margin:0 auto 10px"></span>טוען את רשימת הגופנים…</div></div></div></div>`;
+    document.body.appendChild(bg);
+    const close = v => { bg.remove(); res(v); };
+    $('[data-x]', bg).onclick = () => close(null); bg.onmousedown = e => { if (e.target === bg) close(null); };
+    bg.onkeydown = e => { if (e.key === 'Escape') close(null); };
+    $('#fbup', bg).onclick = async () => { const n = await uploadFont(); if (n) close(n); };
+    let cat = [];
+    try { cat = await api('/api/fonts/catalog'); } catch (e) { $('#fbl', bg).innerHTML = `<div class="emptyp"><div>${ICON.alert}${esc(e.message)}</div></div>`; return; }
+    const loaded = new Set();
+    const draw = () => {
+      const q = $('#fbq', bg).value.trim().toLowerCase(), heb = $('#fbh', bg).checked, sample = $('#fbs', bg).value || 'אבג';
+      const list = cat.filter(x => (!heb || x.h) && (!q || x.f.toLowerCase().includes(q)));
+      $('#fbn', bg).textContent = `${list.length} גופנים${cat[0]?.offline ? ' · אין חיבור, רשימה מקוצרת' : ''}`;
+      const show = list.slice(0, 60);
+      // previews straight from Google (only the letters of the sample text)
+      for (const x of show) if (!loaded.has(x.f)) { loaded.add(x.f); const l = document.createElement('link'); l.rel = 'stylesheet'; l.href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(x.f)}&display=swap`; document.head.appendChild(l); }
+      const inst = new Set((S.fonts || []).map(f => f.family));
+      $('#fbl', bg).innerHTML = show.map(x => `<div class="fbr"><div class="fbp" style="font-family:'${x.f.replace(/'/g, '')}',sans-serif" dir="auto">${esc(sample)}</div>
+        <div class="fbm"><b>${esc(x.f)}</b>${inst.has(x.f) ? `<span class="tag ok">${ICON.check} מותקן</span>` : ''}</div>
+        <select data-w>${x.w.map(w => `<option value="${w}" ${w === (x.w.includes(700) ? 700 : x.w[x.w.length - 1]) ? 'selected' : ''}>${({ 100: 'Thin', 200: 'ExtraLight', 300: 'Light', 400: 'Regular', 500: 'Medium', 600: 'SemiBold', 700: 'Bold', 800: 'ExtraBold', 900: 'Black' })[w] || w}</option>`).join('')}</select>
+        <button class="btn sm pri" data-f="${esc(x.f)}">${ICON.dl} הוספה</button></div>`).join('') + (list.length > 60 ? `<div class="dim" style="padding:12px;text-align:center;font-size:calc(12px*var(--fk))">מוצגים 60 הראשונים. מחפשים לפי שם כדי למצוא עוד.</div>` : '') || `<div class="emptyp"><div>לא נמצאו גופנים</div></div>`;
+      $$('[data-f]', bg).forEach(b => b.onclick = async () => {
+        const w = +b.parentElement.querySelector('[data-w]').value; b.disabled = true; b.innerHTML = '<span class="spin"></span> מוריד…';
+        try { const f = await api('/api/fonts/google', 'POST', { family: b.dataset.f, weight: w }); await loadFonts(); toast(`הגופן ${f.name} נוסף`); close(f.name); }
+        catch (e) { toast(e.message, 5000); b.disabled = false; b.innerHTML = `${ICON.dl} הוספה`; }
+      });
+    };
+    ['#fbq', '#fbs'].forEach(k => $(k, bg).oninput = debounce(draw, 200)); $('#fbh', bg).onchange = draw;
+    draw(); $('#fbq', bg).focus();
+  });
+}
+/* a colour control: a few quick swatches + the full colour picker */
+function colorCtl(key, val, sw = ['#FFFFFF', '#FFD84D', '#c6f432', '#7FE3FF', '#FF9EC7', '#FF6B4A', '#000000']) {
+  return `<div class="colctl" data-col="${key}">${sw.map(c => `<button class="sw ${String(val).toLowerCase() === c.toLowerCase() ? 'on' : ''}" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('')}<label class="cpick" title="כל הצבעים">${ICON.photo}<input type="color" value="${/^#[0-9a-f]{6}$/i.test(val) ? val : '#ffffff'}"></label></div>`;
+}
+function bindColors(root, onPick) {
+  $$('.colctl', root).forEach(box => {
+    const k = box.dataset.col, set = c => { $$('.sw', box).forEach(b => b.classList.toggle('on', b.dataset.c.toLowerCase() === c.toLowerCase())); onPick(k, c); };
+    $$('.sw', box).forEach(b => b.onclick = () => set(b.dataset.c));
+    $('input', box).oninput = e => set(e.target.value);
+  });
+}
+
 /* ---------------- subtitle styles ---------------- */
 const SUB_FONTS = { 'Heebo Black': 900, 'Heebo ExtraBold': 800, 'Heebo Bold': 700, 'Heebo Regular': 400 };
 const SUB_PRESETS = [
@@ -717,17 +810,18 @@ function wordTimes(sub) {
 function hlColor(col) { const h = (col || '#ffffff').replace('#', ''); const [r, g, b] = [0, 2, 4].map(i => parseInt(h.substr(i, 2), 16)); return Math.min(r, g, b) > 200 ? '#FFD84D' : '#' + h; }
 function subLook(set, sub, col, sc, t) {
   const o = Math.max(0, (set.sub_outline || 0) * sc), sh = (set.sub_shadow || 0) * sc;
-  const text = set.sub_color === 'white' ? '#fff' : col;
-  const css = { fontSize: (set.sub_size * sc) + 'px', fontFamily: '"Heebo",sans-serif', fontWeight: SUB_FONTS[set.sub_font] || 800, color: text, textShadow: 'none' };
+  const text = set.sub_color === 'white' ? '#fff' : set.sub_color === 'custom' ? (set.sub_fg || '#fff') : col;
+  const css = { fontSize: (set.sub_size * sc) + 'px', ...fontCSS(set.sub_font || 'Heebo ExtraBold'), color: text, textShadow: 'none' };
   if (set.sub_box) {
-    const bg = set.sub_box_mode === 'speaker' ? col : '#000000bf', fg = set.sub_box_mode === 'speaker' ? '#111' : text;
+    const bg = set.sub_box_mode === 'speaker' ? col : set.sub_box_mode === 'custom' ? (set.sub_box_col || '#000') : '#000000bf', fg = set.sub_box_mode === 'speaker' ? '#111' : text;
     return { css, html: `<span style="background:${bg};color:${fg};padding:.04em .32em .1em;border-radius:.18em;box-decoration-break:clone;-webkit-box-decoration-break:clone">${esc(sub.text)}</span>` };
   }
-  const ring = o ? [...Array(12)].map((_, k) => { const a = k / 12 * Math.PI * 2; return `${(Math.cos(a) * o).toFixed(1)}px ${(Math.sin(a) * o).toFixed(1)}px 0 #000`; }) : [];
+  const oc = set.sub_ol_col || '#000';
+  const ring = o ? [...Array(12)].map((_, k) => { const a = k / 12 * Math.PI * 2; return `${(Math.cos(a) * o).toFixed(1)}px ${(Math.sin(a) * o).toFixed(1)}px 0 ${oc}`; }) : [];
   if (sh) ring.push(`0 ${(sh * 0.6).toFixed(1)}px ${(sh * 1.6).toFixed(1)}px #000d`);
   css.textShadow = ring.join(',') || 'none';
   if (set.sub_hl || set.sub_anim === 'words') {
-    const hc = hlColor(col);
+    const hc = set.sub_hl_col || hlColor(col);
     const ws = wordTimes(sub);
     let i = ws.findIndex(w => t < w[2]); if (i < 0) i = ws.length - 1;
     return { css, html: ws.map((w, k) => set.sub_anim === 'words' && k > i ? `<span style="visibility:hidden">${esc(w[0])}</span>` : set.sub_hl && k === i ? `<span style="color:${hc}">${esc(w[0])}</span>` : esc(w[0])).join(' ') };
@@ -784,9 +878,18 @@ function bindTransport() {
 }
 
 /* ---------------- timeline ---------------- */
-const TL = { ruler: 26, shotY: 34, shotH: 58, gfxY: 100, gfxH: 20, actY: 128, actH: 20, subY: 156, subH: 34, audY: 198, audH: 20, audGap: 26, H: 198 };
+const TL = { ruler: 26, shotY: 34, shotH: 58, gfxY: 100, gfxH: 20, actY: 128, actH: 20, subY: 156, subH: 34, audY: 198, audH: 34, audGap: 42, H: 198 };
 /* audio tracks shown on the timeline: the imported audio files (or the camera that carries the reference sound) */
-function audTracks(p) { return p.audio.length ? p.audio : []; }
+/* one row per microphone: each mapped channel of a multichannel file gets its own row */
+function audTracks(p) {
+  const out = [];
+  for (const a of p.audio) {
+    const cm = a.ch_muted || [], mapped = (a.channel_map || []).map((sid, ch) => [sid, ch]).filter(([sid]) => sid);
+    if (mapped.length) for (const [sid, ch] of mapped) out.push({ a, ch, sid, key: a.id + ':' + ch, name: spkName(sid), sub: `CH ${ch + 1}`, muted: !!(a.muted || cm[ch]), color: spkColor(sid) });
+    else out.push({ a, ch: -1, key: a.id, name: a.name, sub: '', muted: !!a.muted, color: '#2f8a7e' });
+  }
+  return out;
+}
 const cssv = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 class Timeline {
   constructor(host, player) {
@@ -822,7 +925,8 @@ class Timeline {
       + row(TL.gfxY, TL.gfxH, ICON.type, 'גרפיקה', 'G', btn('gfx', !set.gfx_off, ICON.eye, ICON.eyeoff, set.gfx_off ? 'הצגת הגרפיקה' : 'הסתרת הגרפיקה') + btn('gfxdel', true, ICON.trash, ICON.trash, 'מחיקת כל הגרפיקה', 1))
       + row(TL.actY, TL.actH, ICON.users, 'דוברים', 'SP', '')
       + row(TL.subY, TL.subH, ICON.cc, 'כתוביות', 'ST', btn('subs', !!set.sub_enabled, ICON.eye, ICON.eyeoff, set.sub_enabled ? 'הסתרת הכתוביות' : 'הצגת הכתוביות') + btn('subdel', true, ICON.trash, ICON.trash, 'מחיקת כל הכתוביות', 1))
-      + audTracks(p).map((a, k) => row(TL.audY + k * TL.audGap, TL.audH, ICON.mic, esc(a.name), 'A' + (k + 1), btn('mute:' + a.id, !a.muted, ICON.vol, ICON.voloff, a.muted ? 'החזרת הסאונד של הערוץ' : 'השתקת הערוץ'))).join('');
+      + audTracks(p).map((r, k) => row(TL.audY + k * TL.audGap, TL.audH, `<i class="tdot" style="background:${r.color}"></i>`, esc(r.name) + (r.sub ? `<small>${r.sub}</small>` : ''), 'A' + (k + 1), btn('mute:' + r.key, !r.muted, ICON.vol, ICON.voloff, r.muted ? 'החזרת הסאונד של המיקרופון' : 'השתקת המיקרופון'))).join('');
+    this.loadWaves();
     $$('[data-tr]', this.hd).forEach(b => b.onclick = () => this.trackAct(b.dataset.tr));
   }
   async trackAct(a) {
@@ -842,10 +946,23 @@ class Timeline {
       pushUndo(); p.subtitles = []; saveSubs(); return redraw();
     }
     if (a.startsWith('mute:')) {
-      const t = p.audio.find(x => x.id === a.slice(5)); if (!t) return;
-      if (!t.muted && p.audio.filter(x => !x.muted).length === 1) return toast('זה הערוץ האחרון שנשמע');
-      t.muted = !t.muted; this.head(); this.draw();
-      try { await api('/api/projects/' + p.id, 'PATCH', { audio: [{ id: t.id, muted: t.muted }] }); await api(`/api/projects/${p.id}/run`, 'POST', { steps: ['mix'] }); pollJobs(); toast(t.muted ? `${t.name} הושתק. מעדכן את הסאונד…` : `${t.name} חזר. מעדכן את הסאונד…`); } catch (e) { toast(e.message); }
+      const rows = audTracks(p), r = rows.find(x => x.key === a.slice(5)); if (!r) return;
+      if (!r.muted && rows.filter(x => !x.muted).length === 1) return toast('זה המיקרופון האחרון שנשמע');
+      const t = r.a, patch = { id: t.id };
+      if (r.ch < 0) { t.muted = patch.muted = !t.muted; }
+      else { const cm = (t.ch_muted || []).slice(); while (cm.length <= r.ch) cm.push(false); cm[r.ch] = !cm[r.ch]; t.ch_muted = patch.ch_muted = cm; if (t.muted) t.muted = patch.muted = false; }
+      this.head(); this.draw();
+      const now = audTracks(p).find(x => x.key === r.key).muted;
+      try { await api('/api/projects/' + p.id, 'PATCH', { audio: [patch] }); await api(`/api/projects/${p.id}/run`, 'POST', { steps: ['mix'] }); pollJobs(); toast(now ? `${r.name} הושתק. מעדכן את הסאונד…` : `${r.name} חזר. מעדכן את הסאונד…`); } catch (e) { toast(e.message); }
+    }
+  }
+  /* waveform of every microphone row (cached on the server per channel) */
+  loadWaves() {
+    this.waves = this.waves || {};
+    for (const r of audTracks(this.p)) {
+      if (this.waves[r.key] !== undefined) continue;
+      this.waves[r.key] = null;
+      api(`/api/projects/${this.p.id}/waveform?mid=${r.a.id}&rate=50&ch=${r.ch}`).then(w => { this.waves[r.key] = w; this.draw(); }).catch(() => { });
     }
   }
   get pps() { return (this.sc.clientWidth / this.dur) * this.zoom; }
@@ -932,7 +1049,7 @@ class Timeline {
     const opts = [...this.p.speakers.map(sp => [sp.id, sp.name, sp.color]), ['both', 'שניהם יחד', SPLIT_COLOR], ['', 'אף אחד (שקט)', '#3a4256']];
     closeFloat();
     const m = document.createElement('div'); m.className = 'menu float'; m.style.cssText = `display:block;position:fixed;left:${e.clientX}px;top:${e.clientY - 8}px;transform:translateY(-100%)`;
-    m.innerHTML = `<div class="dim" style="font-size:11.5px;padding:4px 10px 6px"><span dir="ltr">${tcs(run.a * act.hop)}–${tcs(run.b * act.hop)}</span> · מי מדבר כאן?</div>` + opts.map(([id, n, c]) => `<button data-l="${id}"><span style="width:12px;height:12px;border-radius:4px;background:${c};flex:none"></span><span>${esc(n)}</span>${id === run.l ? ICON.check : ''}</button>`).join('');
+    m.innerHTML = `<div class="dim" style="font-size:calc(11.5px*var(--fk));padding:4px 10px 6px"><span dir="ltr">${tcs(run.a * act.hop)}–${tcs(run.b * act.hop)}</span> · מי מדבר כאן?</div>` + opts.map(([id, n, c]) => `<button data-l="${id}"><span style="width:12px;height:12px;border-radius:4px;background:${c};flex:none"></span><span>${esc(n)}</span>${id === run.l ? ICON.check : ''}</button>`).join('');
     document.body.appendChild(m);
     m.onclick = ev => { const b = ev.target.closest('[data-l]'); if (!b) return; closeFloat(); if (b.dataset.l === run.l) return; pushUndo(); act.labels.fill(b.dataset.l, run.a, run.b); act.labels = act.labels.slice(); saveAct(); this.draw(); spkEdited(); };
     return true;
@@ -988,12 +1105,27 @@ class Timeline {
       if (w > 30) { c.save(); c.beginPath(); c.rect(x + 3, TL.gfxY, w - 6, TL.gfxH); c.clip(); c.fillStyle = g.spk ? '#fff' : '#11160a'; c.textAlign = 'right'; c.direction = 'rtl'; c.fillText((g.text || '').split('\n')[0], x + w - 6, TL.gfxY + TL.gfxH / 2 + 0.5); c.restore(); c.direction = 'ltr'; }
     }
     c.globalAlpha = 1;
-    // audio channels
-    AT.forEach((a, k) => {
-      const st = p.sync?.sources?.[a.id]?.start || 0, y = TL.audY + k * TL.audGap;
+    // microphones: one row each, with its waveform
+    AT.forEach((r, k) => {
+      const a = r.a, st = p.sync?.sources?.[a.id]?.start || 0, dr = p.sync?.sources?.[a.id]?.drift || 0, y = TL.audY + k * TL.audGap, h = TL.audH;
       const x = this.tToX(Math.max(0, st)), w = Math.max(2, (Math.min(this.dur, st + (a.duration || this.dur)) - Math.max(0, st)) * pps - 1);
-      c.fillStyle = a.muted ? '#3a4256' : '#2f8a7e'; c.globalAlpha = a.muted ? 0.6 : 0.85; rr(c, x, y + 1, w, TL.audH - 2, 5); c.fill(); c.globalAlpha = 1;
-      if (a.muted) { c.save(); rr(c, x, y + 1, w, TL.audH - 2, 5); c.clip(); c.strokeStyle = '#ffffff18'; for (let q = x - 20; q < x + w; q += 8) { c.beginPath(); c.moveTo(q, y + TL.audH); c.lineTo(q + TL.audH, y); c.stroke(); } c.restore(); }
+      c.fillStyle = r.muted ? '#2a3040' : '#1f2a3d'; rr(c, x, y, w, h, 6); c.fill();
+      const wv = this.waves?.[r.key];
+      c.save(); rr(c, x, y, w, h, 6); c.clip();
+      if (wv && wv.peaks.length) {
+        const pk = wv.peaks, rate = wv.rate, mid = y + h / 2, x0 = Math.max(x, 0), x1 = Math.min(x + w, W);
+        c.fillStyle = r.muted ? '#5b6270' : r.color; c.globalAlpha = r.muted ? 0.5 : 0.85;
+        for (let px = Math.floor(x0); px < x1; px++) {
+          const ta = (this.xToT(px) - st) / (1 + dr), tb = (this.xToT(px + 1) - st) / (1 + dr);
+          let i0 = Math.floor(ta * rate), i1 = Math.max(i0 + 1, Math.ceil(tb * rate)), m = 0;
+          if (i1 <= 0 || i0 >= pk.length) continue;
+          for (let i = Math.max(0, i0); i < Math.min(pk.length, i1); i++) if (pk[i] > m) m = pk[i];
+          const hh = Math.max(0.5, m / 255 * (h / 2 - 3)); c.fillRect(px, mid - hh, 1, hh * 2);
+        }
+        c.globalAlpha = 1;
+      } else { c.fillStyle = r.muted ? '#3a4256' : r.color; c.globalAlpha = 0.35; c.fillRect(x, y + h / 2 - 1, w, 2); c.globalAlpha = 1; }
+      if (r.muted) { c.strokeStyle = '#ffffff14'; for (let q = x - 40; q < x + w; q += 9) { c.beginPath(); c.moveTo(q, y + h); c.lineTo(q + h, y); c.stroke(); } }
+      c.restore();
     });
     // clips
     c.globalAlpha = p.settings.video_off ? 0.3 : 1;
@@ -1098,7 +1230,7 @@ document.addEventListener('keydown', e => {
 /* ---------------- shared ---------------- */
 function needSync(title) {
   $('#tab').innerHTML = `<div class="panel" style="flex:1"><div class="emptyp"><div style="max-width:420px">${ICON.wand}
-    <div style="color:var(--text);font-weight:700;font-size:15px;margin-bottom:6px">${title}: עוד אין עריכה</div>
+    <div style="color:var(--text);font-weight:700;font-size:calc(15px*var(--fk));margin-bottom:6px">${title}: עוד אין עריכה</div>
     <div style="margin-bottom:14px">אחרי ייבוא המצלמות והמיקרופונים, "עריכה אוטומטית" מסנכרנת את הקבצים, מזהה מי מדבר ובונה את ציר הזמן.</div>
     <div class="row" style="justify-content:center"><button class="btn pri" onclick="runSteps(['sync','speakers','mix','edit','subs'])">${ICON.wand} עריכה אוטומטית</button><button class="btn" onclick="runSteps(['sync','mix'])">סנכרון בלבד</button></div></div></div></div>`;
 }
@@ -1112,7 +1244,7 @@ function bindSettings(after) {
     inp[inp.type === 'range' ? 'oninput' : 'onchange'] = () => {
       const k = inp.dataset.set, v = inp.type === 'checkbox' ? inp.checked : (inp.type === 'range' || inp.type === 'number') ? +inp.value : inp.value;
       S.p.settings[k] = v; const lab = $(`[data-v="${k}"]`); if (lab) lab.textContent = v;
-      saveP({ settings: { [k]: v } }); after && after(k);
+      saveSet({ [k]: v }); after && after(k);
     };
   });
 }
@@ -1123,12 +1255,12 @@ function editTab() {
   if (!p.sync) return needSync('עריכה');
   $('#tab').innerHTML = `<div class="edgrid">
     <div class="panel"><div class="ph"><span class="t">בקר</span></div><div class="pb">
-      <details class="sec" open><summary>שוטים</summary><div class="in" style="padding-top:0">${p.cameras.length ? '' : '<div class="dim" style="font-size:12px;padding:4px 0">אין עדיין מצלמות בפרויקט, אז העריכה כרגע היא שמע בלבד.</div>'}${shotList(p).map((s, i) => `<div class="shotrow" data-shot="${s.id}"><span class="sw" style="background:${s.color}"></span><span class="nm"><b>${esc(s.label)}</b><span>${esc(s.sub)}</span></span><kbd>${i + 1}</kbd></div>`).join('')}</div></details>
+      <details class="sec" open><summary>שוטים</summary><div class="in" style="padding-top:0">${p.cameras.length ? '' : '<div class="dim" style="font-size:calc(12px*var(--fk));padding:4px 0">אין עדיין מצלמות בפרויקט, אז העריכה כרגע היא שמע בלבד.</div>'}${shotList(p).map((s, i) => `<div class="shotrow" data-shot="${s.id}"><span class="sw" style="background:${s.color}"></span><span class="nm"><b>${esc(s.label)}</b><span>${esc(s.sub)}</span></span><kbd>${i + 1}</kbd></div>`).join('')}</div></details>
       <details class="sec" open ${p.cameras.length ? '' : 'hidden'}><summary>כלים</summary><div class="in"><div class="toolgrid">
         <button class="btn sm" id="cBtn">${ICON.cut} חיתוך<kbd>S</kbd></button><button class="btn sm" id="zBtn">${ICON.zoom} תקריב<kbd>Z</kbd></button>
         <button class="btn sm" id="dBtn">${ICON.join} מחק חיתוך<kbd>Del</kbd></button><button class="btn sm" id="uBtn">${ICON.undo} ביטול<kbd>⌃Z</kbd></button><button class="btn sm" id="rBtn">${ICON.redo} ביצוע מחדש<kbd>⌃Y</kbd></button></div>
         <div class="note" style="margin-top:10px">בזמן ניגון, המקשים <b>1–${shotList(p).length}</b> חותכים חי למצלמה. בעצירה הם מחליפים את המצלמה של השוט הנבחר. כדי להזיז נקודת חיתוך, גוררים את הגבול בין שני קליפים.</div></div></details>
-      <details class="sec"><summary>מיקוד פריים</summary><div class="in">${p.cameras.map(c => `<div style="font-weight:700;font-size:12px;margin:6px 0 2px">${esc(c.name)}</div>
+      <details class="sec"><summary>מיקוד פריים</summary><div class="in">${p.cameras.map(c => `<div style="font-weight:700;font-size:calc(12px*var(--fk));margin:6px 0 2px">${esc(c.name)}</div>
         <div class="prop"><label>אופקי</label><input type="range" min="0" max="1" step="0.01" value="${c.fx ?? 0.5}" data-focus="${c.id}" data-k="fx"><span class="v">${Math.round((c.fx ?? 0.5) * 100)}%</span></div>
         <div class="prop"><label>אנכי</label><input type="range" min="0" max="1" step="0.01" value="${c.fy ?? 0.4}" data-focus="${c.id}" data-k="fy"><span class="v">${Math.round((c.fy ?? 0.4) * 100)}%</span></div>`).join('')}</div></details>
       <details class="sec" ${S.openClean ? 'open' : ''} id="cleanSec"><summary>ניקוי סאונד</summary><div class="in">
@@ -1304,7 +1436,7 @@ function subsTab() {
     <div class="panel"><div class="ph"><span class="t">כתוביות</span><span class="dim">${p.subtitles.length}</span><span class="spacer"></span>
       <input type="search" id="find" placeholder="חיפוש" style="height:28px;width:150px"><button class="btn sm" id="shiftBtn" title="הזזת כל הכתוביות קדימה או אחורה">${ICON.swap} הזזת הכל</button><button class="btn sm" id="addSub">${ICON.plus} בנקודה הנוכחית</button>
       <a class="btn sm" href="/api/projects/${p.id}/srt">${ICON.dl} SRT</a><button class="btn sm" id="trBtn">${ICON.wand} ${p.subtitles.length ? 'תמלל מחדש' : 'תמלל'}</button></div>
-      <div class="pb" id="sublist">${p.subtitles.length ? '' : `<div class="emptyp"><div>${ICON.cc}עוד אין כתוביות<br><span style="font-size:12px">"תמלל" מריץ את המודל העברי. בפעם הראשונה הוא יורד מהאינטרנט, וזה לוקח כמה דקות.</span></div></div>`}</div></div>
+      <div class="pb" id="sublist">${p.subtitles.length ? '' : `<div class="emptyp"><div>${ICON.cc}עוד אין כתוביות<br><span style="font-size:calc(12px*var(--fk))">"תמלל" מריץ את המודל העברי. בפעם הראשונה הוא יורד מהאינטרנט, וזה לוקח כמה דקות.</span></div></div>`}</div></div>
     <div class="gutter splitter" id="subSplit" title="גוררים כדי לשנות את הגודל"></div>
     <div class="sv">
       <div class="panel" style="flex:1"><div class="ph"><span class="t">תצוגה</span><span class="spacer"></span><button class="btn sm" id="popBtn" title="פתיחת התצוגה בחלון נפרד, למסך שני">${ICON.popout} בחלון נפרד</button></div><div class="viewer"><div class="stage" id="stage"></div></div>${transportHTML()}</div>
@@ -1314,12 +1446,16 @@ function subsTab() {
         <div class="pcards" id="pcards">${SUB_PRESETS.map(x => presetCard(x, set, p.speakers[1] || p.speakers[0])).join('')}</div>
         <details class="sec" style="border:0;margin:0 -14px"><summary>התאמה אישית</summary><div class="in">
         ${prop('sub_size', 'גודל', 40, 160, 1, v => v + 'px')}${prop('sub_pos', 'מיקום אנכי', 0.1, 0.92, 0.01, v => Math.round(v * 100) + '%')}
-        <div class="prop chk"><label>גופן</label><select data-set="sub_font">${Object.keys(SUB_FONTS).map(f => `<option value="${f}" ${set.sub_font === f ? 'selected' : ''}>${f.replace('Heebo ', 'Heebo · ').replace('Heebo Regular', 'Heebo · Regular')}</option>`).join('')}</select></div>
-        <div class="prop chk"><label>צבע טקסט</label><select data-set="sub_color"><option value="speaker" ${set.sub_color !== 'white' ? 'selected' : ''}>לפי הדובר</option><option value="white" ${set.sub_color === 'white' ? 'selected' : ''}>לבן</option></select></div>
+        <div class="prop chk"><label>גופן</label><select id="subFont">${fontOpts(set.sub_font || 'Heebo ExtraBold')}</select></div>
+        <div class="prop chk"><label>צבע טקסט</label><select data-set="sub_color"><option value="speaker" ${!['white', 'custom'].includes(set.sub_color) ? 'selected' : ''}>לפי הדובר</option><option value="white" ${set.sub_color === 'white' ? 'selected' : ''}>לבן</option><option value="custom" ${set.sub_color === 'custom' ? 'selected' : ''}>צבע שבחרתי</option></select></div>
+        <div class="prop chk"><label></label>${colorCtl('sub_fg', set.sub_color === 'custom' ? set.sub_fg : '')}</div>
         ${prop('sub_outline', 'קו מתאר', 0, 12, 1)}${prop('sub_shadow', 'צל', 0, 12, 1)}
         ${chk('sub_box', 'רקע מאחורי הטקסט')}
-        <div class="prop chk"><label>צבע הרקע</label><select data-set="sub_box_mode"><option value="dark" ${set.sub_box_mode !== 'speaker' ? 'selected' : ''}>כהה</option><option value="speaker" ${set.sub_box_mode === 'speaker' ? 'selected' : ''}>צבע הדובר</option></select></div>
+        <div class="prop chk"><label>צבע הרקע</label><select data-set="sub_box_mode"><option value="dark" ${!['speaker', 'custom'].includes(set.sub_box_mode) ? 'selected' : ''}>כהה</option><option value="speaker" ${set.sub_box_mode === 'speaker' ? 'selected' : ''}>צבע הדובר</option><option value="custom" ${set.sub_box_mode === 'custom' ? 'selected' : ''}>צבע שבחרתי</option></select></div>
+        <div class="prop chk"><label></label>${colorCtl('sub_box_col', set.sub_box_mode === 'custom' ? set.sub_box_col : '', ['#000000', '#16223d', '#FFFFFF', '#FFD84D', '#c6f432', '#FF6B4A', '#3d73c2'])}</div>
+        <div class="prop chk"><label>צבע קו המתאר</label>${colorCtl('sub_ol_col', set.sub_ol_col || '#000000', ['#000000', '#16223d', '#FFFFFF', '#FFD84D', '#c6f432', '#FF6B4A'])}</div>
         ${chk('sub_hl', 'הדגשת המילה שנאמרת')}
+        <div class="prop chk"><label>צבע ההדגשה</label>${colorCtl('sub_hl_col', set.sub_hl_col || '', ['#FFD84D', '#c6f432', '#7FE3FF', '#FF9EC7', '#FF6B4A', '#FFFFFF'])}<button class="btn sm ghost" id="hlAuto" title="לפי צבע הדובר" ${set.sub_hl_col ? '' : 'disabled'}>אוטומטי</button></div>
         ${prop('sub_max_words', 'מילים בכתובית', 1, 8, 1)}
         ${chk('sub_enabled', 'הצג כתוביות')}
         <div class="prop chk"><label>מודל תמלול</label><select data-set="whisper_model" style="height:24px">${models.map(([v, l]) => `<option value="${v}" ${set.whisper_model === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
@@ -1345,6 +1481,16 @@ function subsTab() {
     saveSubs(); renderSubList(); S.player.frame(true);
   };
   $('#popBtn').onclick = popoutPreview;
+  const custom = () => { set.sub_preset = 'custom'; saveSet({ sub_preset: 'custom' }); $$('#pcards .pcard').forEach(c => c.classList.remove('on')); S.player.subKey = ''; S.player.frame(true); };
+  bindFontSelect($('#subFont'), f => { saveSet({ sub_font: f }); custom(); S.player.destroy(); subsTab(); });
+  bindColors($('#tab'), (k, c) => {
+    const o = { [k]: c };
+    if (k === 'sub_fg') { o.sub_color = 'custom'; const sel = $('[data-set="sub_color"]'); if (sel) sel.value = 'custom'; }
+    if (k === 'sub_box_col') { o.sub_box_mode = 'custom'; const sel = $('[data-set="sub_box_mode"]'); if (sel) sel.value = 'custom'; }
+    if (k === 'sub_hl_col') $('#hlAuto').disabled = false;
+    saveSet(o); custom();
+  });
+  $('#hlAuto').onclick = () => { saveSet({ sub_hl_col: '' }); $('#hlAuto').disabled = true; $$('[data-col="sub_hl_col"] .sw').forEach(b => b.classList.remove('on')); custom(); };
   $$('#animSeg [data-anim]').forEach(b => b.onclick = () => {
     saveSet({ sub_anim: b.dataset.anim }); $$('#animSeg button').forEach(x => x.classList.toggle('on', x === b));
     // show the effect right away on the current (or next) line
@@ -1404,7 +1550,7 @@ function renderSubList() {
   $('#sublist').innerHTML = `<table class="tbl subtbl"><thead><tr><th>#</th><th></th><th>התחלה</th><th>סוף</th><th>דובר</th><th style="width:100%">טקסט</th><th></th></tr></thead><tbody>
     ${p.subtitles.map((s, i) => `<tr data-i="${i}"><td class="n">${i + 1}</td><td class="pl"><button class="btn sm ico ${S.linePlay === i ? 'pri' : 'ghost'}" data-play="${i}" title="ניגון השורה">${S.linePlay === i ? ICON.pause : ICON.play}</button></td><td class="tcx"><div class="tci"><button class="btn sm ico ghost" data-here="${i}" data-w="start" title="ההתחלה בנקודת הניגון ( [ )">${ICON.flag}</button><input type="text" dir="ltr" value="${tc(s.start)}" data-tc="${i}" data-w="start" title="זמן התחלה · Enter לאישור · חצים למעלה/למטה ±0.1 שנ׳"></div></td>
       <td class="tcx"><div class="tci"><button class="btn sm ico ghost" data-here="${i}" data-w="end" title="הסוף בנקודת הניגון ( ] )">${ICON.flag}</button><input type="text" dir="ltr" value="${tc(s.end)}" data-tc="${i}" data-w="end" title="זמן סיום · Enter לאישור · חצים למעלה/למטה ±0.1 שנ׳"></div></td>
-      <td><select data-spk="${i}" style="height:24px;font-size:12px;border-inline-start:3px solid ${p.speakers.find(sp => sp.id === s.speaker)?.color || '#fff'}">${p.speakers.map(sp => `<option value="${sp.id}" ${sp.id === s.speaker ? 'selected' : ''}>${esc(sp.name)}</option>`).join('')}</select></td>
+      <td><select data-spk="${i}" style="height:24px;font-size:calc(12px*var(--fk));border-inline-start:3px solid ${p.speakers.find(sp => sp.id === s.speaker)?.color || '#fff'}">${p.speakers.map(sp => `<option value="${sp.id}" ${sp.id === s.speaker ? 'selected' : ''}>${esc(sp.name)}</option>`).join('')}</select></td>
       <td><input type="text" value="${esc(s.text)}" data-txt="${i}"></td>
       <td class="acts"><button class="btn sm ico ghost" data-merge="${i}" title="איחוד עם הבאה">${ICON.merge}</button><button class="btn sm ico ghost danger" data-rmsub="${i}" title="מחיקה">${ICON.x}</button></td></tr>`).join('')}</tbody></table>`;
   const after = (i, w) => { saveSubs(); renderSubList(); S.player.subKey = ''; S.player.seek(w === 'end' ? p.subtitles[i].end - 0.05 : p.subtitles[i].start + 0.01); };
@@ -1425,7 +1571,7 @@ function renderSubList() {
 /* ---------------- graphics (text templates + logo) ---------------- */
 const GFX_COLORS = { navy: '#16223d', dark: '#0b0f17c7', white: '#ffffff', ink: '#11160a' };
 const ANCHORS = [['bs', 'ימין למטה'], ['bc', 'מרכז למטה'], ['be', 'שמאל למטה'], ['ts', 'ימין למעלה'], ['tc', 'מרכז למעלה'], ['te', 'שמאל למעלה'], ['c', 'אמצע המסך']];
-const gcol = (n, acc) => n === 'accent' ? acc : (GFX_COLORS[n] || n);
+const gcol = (n, acc) => { const st = S.p?.settings || {}; return n === 'accent' ? acc : n === 'navy' ? (st.gfx_bg || GFX_COLORS.navy) : n === 'white' ? (st.gfx_fg || '#ffffff') : (GFX_COLORS[n] || n); };
 function gfxHTML(g, sc, acc, T, sel) {
   const t = T[g.template] || T.name, a = g.anchor || t.anchor, k = sc * (g.scale || 1);
   const mx = 64 * sc, my = 90 * sc, texts = { title: g.text || '', sub: g.sub || '' };
@@ -1436,7 +1582,8 @@ function gfxHTML(g, sc, acc, T, sel) {
     `transform:translate(${a.endsWith('s') || a.endsWith('e') ? 0 : '-50%'},${a === 'c' ? '-50%' : 0})`, `align-items:${side}`].join(';');
   const parts = t.parts.filter(pt => texts[pt.role].trim()).map(pt => {
     const r = pt.r === 'pill' ? '999px' : (pt.r || 0) * sc + 'px';
-    return `<div style="font:${({ 'Heebo Black': 900, 'Heebo ExtraBold': 800, 'Heebo Bold': 700 })[pt.font] || 400} ${pt.size * k}px/1.47 Heebo,sans-serif;color:${gcol(pt.fg, acc)};${pt.bg ? `background:${gcol(pt.bg, acc)};` : ''}padding:${(pt.py || 0) * sc}px ${(pt.px || 0) * sc}px;border-radius:${r};white-space:pre;text-align:center;${pt.shadow ? `text-shadow:0 ${pt.shadow * sc}px ${pt.shadow * 2 * sc}px #000b;` : ''}">${esc(texts[pt.role].split('\n').filter(x => x.trim()).join('\n'))}</div>`;
+    const fn = S.p?.settings?.gfx_font || pt.font, fc = fontCSS(fn);
+    return `<div style="font:${fc.fontWeight} ${pt.size * k}px/${fontK(fn)} ${fc.fontFamily};color:${gcol(pt.fg, acc)};${pt.bg ? `background:${gcol(pt.bg, acc)};` : ''}padding:${(pt.py || 0) * sc}px ${(pt.px || 0) * sc}px;border-radius:${r};white-space:pre;text-align:center;${pt.shadow ? `text-shadow:0 ${pt.shadow * sc}px ${pt.shadow * 2 * sc}px #000b;` : ''}">${esc(texts[pt.role].split('\n').filter(x => x.trim()).join('\n'))}</div>`;
   }).join('');
   return parts ? `<div class="gfxi ${sel ? 'sel' : ''}" data-gid="${g.id || ''}" style="${pos}">${parts}</div>` : `<div class="gfxi" data-gid="${g.id || ''}"></div>`;
 }
@@ -1468,7 +1615,10 @@ async function gfxTab() {
       <div class="pb">
         <details class="sec" open><summary>כרטיס שם לכל דובר</summary><div class="in" id="spkbox"></div></details>
         <details class="sec" open><summary>תבניות טקסט</summary><div class="in"><div class="gcards">${Object.entries(T).map(([id, t]) => `<button class="gcard" data-tpl="${id}" title="הוספה בנקודת הניגון"><div class="pv">${gfxHTML({ template: id, text: t.sample[0], sub: t.sample[1] || '', anchor: 'c' }, 0.26, set.gfx_accent, T)}</div><b>${t.label}</b></button>`).join('')}</div>
-          <div class="prop chk" style="margin-top:8px"><label>צבע הגרפיקה</label><div class="row">${['#c6f432', '#d4a84b', '#7FE3FF', '#FF9EC7', '#ffffff'].map(c => `<button class="sw ${set.gfx_accent === c ? 'on' : ''}" data-acc="${c}" style="background:${c}"></button>`).join('')}<input type="color" id="accPick" value="${set.gfx_accent || '#c6f432'}"></div></div></div></details>
+          <div class="prop chk" style="margin-top:8px"><label>צבע הדגשה</label>${colorCtl('gfx_accent', set.gfx_accent || '#c6f432', ['#c6f432', '#d4a84b', '#7FE3FF', '#FF9EC7', '#FF6B4A', '#ffffff'])}</div>
+          <div class="prop chk"><label>צבע הכרטיס</label>${colorCtl('gfx_bg', set.gfx_bg || '#16223d', ['#16223d', '#000000', '#ffffff', '#7b1e2b', '#1f5f4a', '#3d2a6b'])}</div>
+          <div class="prop chk"><label>צבע הטקסט</label>${colorCtl('gfx_fg', set.gfx_fg || '#ffffff', ['#ffffff', '#000000', '#FFD84D', '#c6f432', '#7FE3FF'])}</div>
+          <div class="prop chk"><label>גופן</label><select id="gfxFont">${fontOpts(set.gfx_font || '', 'של התבנית')}</select></div></div></details>
         <details class="sec" open><summary>בפרויקט <span class="dim" id="gfxcount">${p.graphics.length}</span></summary><div class="in" id="gfxlist"></div></details>
         <details class="sec" ${set.logo_file ? 'open' : ''}><summary>לוגו</summary><div class="in">
           <div class="row dropzone" id="logoDrop" data-kind="logo" style="border:1px dashed var(--line2);border-radius:12px;padding:8px 10px;min-height:52px;gap:10px">
@@ -1500,8 +1650,9 @@ async function gfxTab() {
     for (const sp of p.speakers) { const t = firstSpeech(p, sp.id); if (t == null) continue; if (p.graphics.some(g => g.template === 'lower' && g.text === sp.name)) continue; add('lower', Math.max(0, t + 0.3), { text: sp.name, sub: 'תפקיד' }); n++; }
     saveGfx(); gfxList(); S.player.frame(true); toast(n ? `נוספו ${n} כרטיסי שם. כותבים את התפקיד בכל אחד` : 'כבר יש כרטיס שם לכל דובר');
   };
-  const setAcc = c => { set.gfx_accent = c; saveP({ settings: { gfx_accent: c } }); $$('[data-acc]').forEach(b => b.classList.toggle('on', b.dataset.acc === c)); S.player.frame(true); };
-  $$('[data-acc]').forEach(b => b.onclick = () => setAcc(b.dataset.acc)); $('#accPick').oninput = e => setAcc(e.target.value);
+  const gfxRedraw = () => { S.player.gfxKey = ''; S.player.frame(true); $$('.gcard .pv').forEach((pv, i) => { const [id, t] = Object.entries(T)[i]; pv.innerHTML = gfxHTML({ template: id, text: t.sample[0], sub: t.sample[1] || '', anchor: 'c' }, 0.26, set.gfx_accent, T); }); };
+  bindColors($('#tab'), (k, c) => { saveSet({ [k]: c }); gfxRedraw(); });
+  bindFontSelect($('#gfxFont'), f => { saveSet({ gfx_font: f }); gfxReload(); });
   const pick = () => { const f = $('#fpick'); f.accept = 'image/png,image/jpeg,image/webp,image/svg+xml'; f.onchange = () => uploadFiles([...f.files], 'logo', gfxReload); f.click(); };
   $('#pickLogo').onclick = pick; bindDrop([$('#logoDrop')], files => uploadFiles(files, 'logo', gfxReload));
   if ($('#rmLogo')) $('#rmLogo').onclick = async () => { await api('/api/projects/' + p.id, 'PATCH', { settings: { logo_file: null, logo_on: false } }); await loadP(p.id); gfxReload(); };
@@ -1511,7 +1662,7 @@ async function gfxTab() {
 /* speaker name cards: a name + role per speaker, shown automatically whenever that speaker talks */
 function spkBox() {
   const p = S.p, set = p.settings, box = $('#spkbox'), T = S.gfxT; if (!box) return;
-  if (!p.activity) { box.innerHTML = '<div class="dim" style="font-size:12px">צריך קודם זיהוי דוברים (עריכה אוטומטית).</div>'; return; }
+  if (!p.activity) { box.innerHTML = '<div class="dim" style="font-size:calc(12px*var(--fk))">צריך קודם זיהוי דוברים (עריכה אוטומטית).</div>'; return; }
   const tpls = Object.entries(T).filter(([k]) => ['lower', 'name', 'tag', 'handle'].includes(k));
   box.innerHTML = `${chk('spk_on', 'להציג כרטיס של מי שמדבר')}
     <div class="spkrows">${p.speakers.map((sp, i) => `<div class="spkrow"><i style="background:${sp.color}"></i><input type="text" data-sn="${i}" value="${esc(sp.name)}" placeholder="שם"><input type="text" data-sr="${i}" value="${esc(sp.role || '')}" placeholder="תפקיד"></div>`).join('')}</div>
@@ -1520,7 +1671,7 @@ function spkBox() {
     <div class="prop chk"><label>עיצוב</label><select data-set="spk_tpl">${tpls.map(([k, x]) => `<option value="${k}" ${set.spk_tpl === k ? 'selected' : ''}>${x.label}</option>`).join('')}</select></div>
     <div class="prop chk"><label>מיקום</label><select id="spkAnchor">${set.spk_fx != null ? '<option value="" selected>מיקום חופשי (נגרר)</option>' : ''}${ANCHORS.map(([v, l]) => `<option value="${v}" ${set.spk_fx == null && (set.spk_anchor || 'bs') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
     ${prop('spk_scale', 'גודל', 0.6, 1.8, 0.05, v => Math.round(v * 100) + '%')}
-    <div class="dim" style="font-size:11.5px;margin-top:6px">הכרטיס מתחלף לבד לפי הדובר שמדבר. כדי למקם אותו גוררים אותו על המסך.</div>`;
+    <div class="dim" style="font-size:calc(11.5px*var(--fk));margin-top:6px">הכרטיס מתחלף לבד לפי הדובר שמדבר. כדי למקם אותו גוררים אותו על המסך.</div>`;
   const upd = () => { S.player.gfxKey = ''; S.player.frame(true); S.tl?.draw(); };
   $$('[data-sn]', box).forEach(e => e.oninput = () => { p.speakers[+e.dataset.sn].name = e.value; saveSpk(); upd(); });
   $$('[data-sr]', box).forEach(e => e.oninput = () => { p.speakers[+e.dataset.sr].role = e.value; saveSpk(); upd(); });
@@ -1567,10 +1718,10 @@ function subAtT(t) { return S.p.subtitles.find(s => t >= s.start && t < s.end); 
 function gfxList() {
   const p = S.p, T = S.gfxT, box = $('#gfxlist'); if (!box) return;
   if ($('#gfxcount')) $('#gfxcount').textContent = p.graphics.length;
-  if (!p.graphics.length) { box.innerHTML = '<div class="dim" style="font-size:12px">עוד אין גרפיקה. לוחצים על תבנית כדי להוסיף אותה בנקודת הניגון.</div>'; return; }
+  if (!p.graphics.length) { box.innerHTML = '<div class="dim" style="font-size:calc(12px*var(--fk))">עוד אין גרפיקה. לוחצים על תבנית כדי להוסיף אותה בנקודת הניגון.</div>'; return; }
   box.innerHTML = p.graphics.map((g, i) => {
     const t = T[g.template] || T.name, on = g.id === S.gfxSel, two = t.parts.some(x => x.role === 'sub'), multi = g.template === 'title' || g.template === 'quote';
-    return `<div class="gitem ${on ? 'on' : ''}" data-g="${i}"><div class="gh"><span class="tag">${t.label}</span><b dir="auto">${esc((g.text || '').split('\n')[0])}</b><span class="spacer"></span><span class="mono dim" style="font-size:11px">${tcs(g.start)}–${tcs(g.end)}</span></div>
+    return `<div class="gitem ${on ? 'on' : ''}" data-g="${i}"><div class="gh"><span class="tag">${t.label}</span><b dir="auto">${esc((g.text || '').split('\n')[0])}</b><span class="spacer"></span><span class="mono dim" style="font-size:calc(11px*var(--fk))">${tcs(g.start)}–${tcs(g.end)}</span></div>
       ${on ? `<div class="ged">
         ${multi ? `<textarea data-f="text" rows="2">${esc(g.text)}</textarea>` : `<input type="text" data-f="text" value="${esc(g.text)}" placeholder="טקסט">`}
         ${two ? `<input type="text" data-f="sub" value="${esc(g.sub || '')}" placeholder="${g.template === 'title' ? 'שורה קטנה מעל' : 'תפקיד / שורה שנייה'}">` : ''}
@@ -1676,14 +1827,14 @@ async function exportTab() {
       <div class="fld"><label>שם קובץ</label><input type="text" id="xname" value="${esc(p.name)}"></div>
       <button class="btn pri lg" id="xgo" style="width:100%;margin-top:4px">${ICON.out} הוסף לתור ורנדר</button>
       <div style="border-top:1px solid var(--line);margin:18px -12px 14px"></div>
-      <div class="fld"><label style="color:var(--text);font-size:12.5px">${ICON.mic.replace('class="icon"', 'class="icon" style="display:inline;width:13px;height:13px;vertical-align:-2px"')} אודיו בלבד</label></div>
+      <div class="fld"><label style="color:var(--text);font-size:calc(12.5px*var(--fk))">${ICON.mic.replace('class="icon"', 'class="icon" style="display:inline;width:13px;height:13px;vertical-align:-2px"')} אודיו בלבד</label></div>
       <div class="fld"><label>סוג קובץ</label><div class="segc" id="awFmt"><button data-v="wav">WAV</button><button data-v="mp3">MP3</button></div></div>
       <div class="fld"><label>מה לייצא</label><div class="segc" id="awKind"><button data-v="mix">מיקס</button><button data-v="stems">כל דובר בנפרד</button></div></div>
       <div class="fld"><label>עיבוד</label><div class="segc" id="awClean"><button data-v="1">אחרי ניקוי</button><button data-v="0">לפני ניקוי (מקורי)</button></div></div>
       <div class="fld" id="awBitsF"><label>איכות</label><div class="segc" id="awBits"><button data-v="16">16-bit</button><button data-v="24">24-bit</button><button data-v="32">32-bit float</button></div></div>
       <div class="fld" id="awKbpsF"><label>איכות</label><div class="segc" id="awKbps"><button data-v="128">128k</button><button data-v="192">192k</button><button data-v="256">256k</button><button data-v="320">320k</button></div></div>
       <div class="fld" id="awLoudF"><label>עוצמת שמע</label><select id="awLoud">${loudOpts(set.loudnorm ? (set.loud_target || 'streaming') : '')}</select></div>
-      <div class="dim" style="font-size:11.5px;margin:-4px 0 10px" id="awHint"></div>
+      <div class="dim" style="font-size:calc(11.5px*var(--fk));margin:-4px 0 10px" id="awHint"></div>
       <button class="btn lg" id="awGo" style="width:100%">${ICON.dl} <span id="awGoT">ייצוא WAV</span></button>
     </div></div>
     <div class="gutter"></div>
@@ -1741,11 +1892,12 @@ const recPage = {
         <span class="muted" style="font-weight:600">כרטיס קול</span><select id="dev" style="height:26px;width:380px"><option value="">בחר…</option>${[...new Set(this.devs.map(x => x.api))].map(api => `<optgroup label="${esc(api)}${api === 'ASIO' ? ' (מומלץ לכרטיסים מקצועיים)' : ''}">${this.devs.filter(x => x.api === api).map(x => `<option value="${x.index}" ${dev && dev.index === x.index ? 'selected' : ''}>${esc(x.name)} · ${x.channels} ערוצים</option>`).join('')}</optgroup>`).join('')}</select>
         <button class="btn sm ico" id="devRefresh" title="רענון רשימת הכרטיסים">${I('<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>')}</button>
         <select id="rate" dir="ltr" style="height:26px">${[44100, 48000, 96000].map(r => `<option value="${r}" ${r === (st.cfg?.rate || 48000) ? 'selected' : ''}>${r / 1000} kHz</option>`).join('')}</select>
-        <span class="dim" style="font-size:12px">ערוץ לכל מיקרופון · <span class="mono">WAV 24-bit</span></span><span class="spacer"></span>
+        <span class="dim" style="font-size:calc(12px*var(--fk))">ערוץ לכל מיקרופון · <span class="mono">WAV 24-bit</span></span><span class="spacer"></span>
         <button class="btn sm" id="clipR">איפוס נורות Clip</button></div>
       <div class="wsbody"><div class="rgrid">
-        <div class="panel"><div class="ph"><span class="t">ערוצים</span><span class="dim" style="font-weight:400">R = להקליט את הערוץ · שם = הדובר שלו</span></div>
-          <div class="pb" style="display:flex"><div class="strips" id="chs" style="flex:1">${st.cfg ? '' : `<div class="emptyp" style="background:var(--bg1);width:100%"><div>${ICON.mic}${d.error ? esc(d.error) : 'בחר כרטיס קול בסרגל העליון'}<br><span style="font-size:12px">${(d.apis || []).includes('ASIO') ? 'בכרטיס מקצועי (UAD, RME, Focusrite) בוחרים אותו מתחת ל-ASIO' : 'בווינדוס עדיף לבחור דרך WASAPI'}</span></div></div>`}</div></div></div>
+        <div class="panel"><div class="ph"><span class="t">ערוצים</span><span class="dim" style="font-weight:400">R = להקליט את הערוץ · שם = הדובר שלו</span><span class="spacer"></span>
+          <button class="btn sm" id="chOnly" title="מסתיר את כל הערוצים שלא מסומנים להקלטה">${ICON.eyeoff} רק ערוצים בהקלטה</button><button class="btn sm" id="chAll" hidden>${ICON.eye} <span></span></button></div>
+          <div class="pb" style="display:flex"><div class="strips" id="chs" style="flex:1">${st.cfg ? '' : `<div class="emptyp" style="background:var(--bg1);width:100%"><div>${ICON.mic}${d.error ? esc(d.error) : 'בחר כרטיס קול בסרגל העליון'}<br><span style="font-size:calc(12px*var(--fk))">${(d.apis || []).includes('ASIO') ? 'בכרטיס מקצועי (UAD, RME, Focusrite) בוחרים אותו מתחת ל-ASIO' : 'בווינדוס עדיף לבחור דרך WASAPI'}</span></div></div>`}</div></div></div>
         <div class="gutter"></div>
         <div class="panel"><div class="ph"><span class="t">הקלטה</span></div><div class="pb" style="padding:12px;display:grid;gap:12px;align-content:start">
           <div class="lcd" id="lcd">00:00:00<small id="lcdst">מוכן</small></div>
@@ -1753,7 +1905,7 @@ const recPage = {
             <button class="btn" id="mark" ${st.state === 'recording' ? '' : 'disabled'} title="סמן רגע (M)">${ICON.flag} סמן<kbd>M</kbd></button></div>
           <div class="fld" style="margin:0"><label>יעד</label><select id="proj"><option value="">פרויקט חדש</option>${projects.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select>
             <input type="text" id="pnameNew" placeholder="שם הפרק" value="פרק ${new Date().toLocaleDateString('he-IL')}"></div>
-          <div class="fld" style="margin:0"><label>סימונים</label><div class="mono dim" id="marks" style="font-size:11.5px;min-height:18px">—</div></div>
+          <div class="fld" style="margin:0"><label>סימונים</label><div class="mono dim" id="marks" style="font-size:calc(11.5px*var(--fk));min-height:18px">—</div></div>
           <div class="note">מפעילים את המצלמות, מתחילים להקליט, ו<b>מוחאים כף אחת</b> מול כולם. הסנכרון עובד גם בלי זה, אבל ככה הוא הכי בטוח.</div>
         </div></div>
       </div></div></div>`;
@@ -1775,7 +1927,7 @@ const recPage = {
       this.buildStrips(st.cfg);
       if (st.cfg.rate !== +$('#rate').value) { $('#rate').value = st.cfg.rate; toast(`הכרטיס עובד ב-${st.cfg.rate / 1000}kHz, ההקלטה תהיה בקצב הזה`, 4000); }
     } catch (e) {
-      $('#chs').innerHTML = `<div class="emptyp" style="background:var(--bg1);width:100%"><div style="max-width:460px">${ICON.alert}<b style="color:var(--text)">לא הצלחתי לפתוח את ${esc(dev.name)}</b><br><span class="mono" style="font-size:11px">${esc(e.message)}</span>
+      $('#chs').innerHTML = `<div class="emptyp" style="background:var(--bg1);width:100%"><div style="max-width:460px">${ICON.alert}<b style="color:var(--text)">לא הצלחתי לפתוח את ${esc(dev.name)}</b><br><span class="mono" style="font-size:calc(11px*var(--fk))">${esc(e.message)}</span>
         <div class="note" style="margin-top:10px;text-align:start">• ודא שהכרטיס מחובר ושתוכנת הדרייבר שלו פתוחה (ב-UAD: UAD Console).<br>• סגור תוכנות אחרות שמשתמשות בכרטיס (Cubase, Pro Tools, Reaper…).<br>• נסה את אותו כרטיס דרך סוג דרייבר אחר ברשימה (ASIO / WASAPI).</div></div></div>`;
     }
   },
@@ -1783,13 +1935,21 @@ const recPage = {
     const saved = JSON.parse(localStorage.getItem('ps_rec_rows_' + cfg.name) || '{}');
     const scale = ['0', '-6', '-12', '-18', '-30', '-42', '-60'];
     $('#chs').innerHTML = cfg.channels.map((ch, i) => {
-      const r = saved[ch] || { on: i < 2, name: i < 2 ? ['מנחה', 'אורח'][i] : '' };
-      return `<div class="strip ${r.on ? '' : 'off'}" data-ch="${ch}"><div class="num">CH ${ch + 1}</div><div class="clip"></div>
+      const r = saved[ch] || { on: i < 2, name: i < 2 ? ['מנחה', 'אורח'][i] : '', hidden: i >= 8 };
+      return `<div class="strip ${r.on ? '' : 'off'}" data-ch="${ch}" ${r.hidden ? 'hidden' : ''}><button class="hideb" title="הסתרת הערוץ">${ICON.x}</button><div class="num">CH ${ch + 1}</div><div class="clip"></div>
         <div class="mtr"><div class="scale">${scale.map(s => `<span style="top:${-s / 60 * 100}%">${s}</span>`).join('')}</div><div class="bar"><i></i></div></div>
         <button class="arm ${r.on ? 'on' : ''}">R</button><input type="text" placeholder="דובר" value="${esc(r.name)}"></div>`;
     }).join('');
-    const persist = () => { const o = {}; $$('.strip').forEach(s => { o[s.dataset.ch] = { on: $('.arm', s).classList.contains('on'), name: $('input', s).value }; s.classList.toggle('off', !o[s.dataset.ch].on); }); localStorage.setItem('ps_rec_rows_' + cfg.name, JSON.stringify(o)); };
+    const persist = () => {
+      const o = {}; $$('.strip').forEach(s => { o[s.dataset.ch] = { on: $('.arm', s).classList.contains('on'), name: $('input', s).value, hidden: s.hidden }; s.classList.toggle('off', !o[s.dataset.ch].on); });
+      localStorage.setItem('ps_rec_rows_' + cfg.name, JSON.stringify(o));
+      const n = $$('.strip').filter(s => s.hidden).length, all = $('#chAll'); if (all) { all.hidden = !n; $('span', all).textContent = `הצגת הכל (${n} מוסתרים)`; }
+    };
     $$('.strip .arm').forEach(b => b.onclick = () => { b.classList.toggle('on'); persist(); });
+    $$('.strip .hideb').forEach(b => b.onclick = () => { const st = b.closest('.strip'); if ($('.arm', st).classList.contains('on')) return toast('הערוץ מסומן להקלטה. מבטלים את R ואז מסתירים'); st.hidden = true; persist(); });
+    $('#chOnly').onclick = () => { $$('.strip').forEach(s => { s.hidden = !$('.arm', s).classList.contains('on'); }); persist(); };
+    $('#chAll').onclick = () => { $$('.strip').forEach(s => { s.hidden = false; }); persist(); };
+    persist();
     $$('.strip input').forEach(i => i.onchange = persist);
   },
   async toggle() {
@@ -1842,4 +2002,4 @@ document.addEventListener('keydown', e => { if (location.hash.startsWith('#/rec'
 setInterval(async () => { if (location.hash.startsWith('#/rec')) return; try { recPill(await api('/api/rec/status')); } catch (e) { } }, 2000);
 
 checkUpdate().then(() => renderStatus([]));
-route();
+loadFonts().then(route);
