@@ -356,7 +356,7 @@ def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progr
     script = f"graph_{tag}.txt"
     (cache / script).write_text(";\n".join(fc), "utf-8")
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    media.run_ffmpeg(args + ["-filter_complex_script", script, "-map", f"[{vout}]", "-map", f"[{aout}]",
+    media.run_ffmpeg(args + media.filter_script_args(script) + [ "-map", f"[{vout}]", "-map", f"[{aout}]",
                              "-t", f"{D:.4f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
                              "-pix_fmt", "yuv420p", "-r", str(fps), "-c:a", "aac", "-b:a", "192k",
                              "-movflags", "+faststart", str(out_path)],
