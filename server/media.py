@@ -31,9 +31,11 @@ NOWIN = {"creationflags": 0x08000000} if sys.platform == "win32" else {}
 def probe(path):
     out = subprocess.run([ffbin("ffprobe"), "-v", "error", "-print_format", "json",
                           "-show_format", "-show_streams", str(path)],
-                         capture_output=True, text=True, **NOWIN)
-    if out.returncode != 0:
-        raise RuntimeError("הקובץ לא נקרא: " + out.stderr[-300:])
+                         capture_output=True, text=True, encoding="utf-8", errors="replace", **NOWIN)
+    # ffprobe writes UTF-8. Without an explicit encoding, Hebrew Windows decodes with cp1255,
+    # fails on Hebrew file names and leaves stdout as None.
+    if out.returncode != 0 or not out.stdout:
+        raise RuntimeError("הקובץ לא נקרא: " + (out.stderr or "")[-300:])
     j = json.loads(out.stdout)
     info = {"duration": float(j["format"].get("duration") or 0), "video": None, "audio": None}
     for s in j["streams"]:
