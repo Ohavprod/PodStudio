@@ -45,6 +45,16 @@ DEFAULT_SETTINGS = {
     "logo_pos": "te",          # ts | te | bs | be  (s = right side, e = left side)
     "logo_size": 0.14,         # width as a fraction of the video width
     "logo_opacity": 0.9,
+    "gfx_off": False,          # timeline: hide the graphics track
+    "video_off": False,        # timeline: hide the video track (black picture, audio stays)
+    "spk_on": False,           # per-speaker name card that follows who is talking
+    "spk_mode": "always",      # always = stays on and switches with the speaker; turn = a few seconds per turn
+    "spk_dur": 5,
+    "spk_tpl": "lower",
+    "spk_anchor": "bs",
+    "spk_fx": None,            # free position (fraction of width/height of the card's top-left), None = anchor
+    "spk_fy": None,
+    "spk_scale": 1,
     "clean_on": True,          # audio cleanup
     "clean_nr": 10,            # hiss / broadband noise reduction (dB)
     "clean_gate": True,        # lower each mic when its speaker isn't talking

@@ -196,7 +196,29 @@ def to_ass(p, W, H, t0=0.0, t1=None, include_subs=True):
             continue
         style = sub.get("speaker") if sub.get("speaker") in colors else "default"
         pos = r"\pos(%d,%d)" % (W // 2, y)
-        intro = {"pop": r"\fscx88\fscy88\t(0,90,\fscx100\fscy100)", "fade": r"\fad(120,80)"}.get(anim, "")
+        if anim == "slide":
+            pos = r"\move(%d,%d,%d,%d,0,160)" % (W // 2, y + int(46 * scale), W // 2, y)
+        intro = {"pop": r"\fscx88\fscy88\t(0,90,\fscx100\fscy100)", "fade": r"\fad(120,80)",
+                 "bounce": r"\fscx55\fscy55\t(0,130,\fscx112\fscy112)\t(130,220,\fscx100\fscy100)",
+                 "slide": r"\fad(140,0)"}.get(anim, "")
+        if anim == "words" and not box:  # words appear one by one; hidden words keep their place
+            col = colors.get(sub.get("speaker"), "#FFFFFF")
+            hc = _ass_color(hl_color(col)) if hl else None
+            base = _ass_color("#FFFFFF" if white_text else col)
+            words = word_times(sub)
+            for i, (w, a, b) in enumerate(words):
+                if b <= t0:
+                    continue
+                parts = []
+                for j, (x, _, _) in enumerate(words):
+                    if j > i:
+                        parts.append(r"{\alpha&HFF&}" + _esc(x))
+                    else:
+                        parts.append(r"{\alpha&H00&\c%s&}" % (hc if (hl and j == i) else base) + _esc(x))
+                end = sub["end"] if i == len(words) - 1 else b
+                ev.append(f"Dialogue: 0,{_ts_ass(max(a, t0) - t0)},{_ts_ass(end - t0)},{style},,0,0,0,,"
+                          f"{{\\pos({W // 2},{y})}}\u200f{' '.join(parts)}\u200f")
+            continue
         if hl and not box:
             hc = _ass_color(hl_color(colors.get(sub.get("speaker"), "#FFFFFF")))
             base = _ass_color("#FFFFFF" if white_text else colors.get(sub.get("speaker"), "#FFFFFF"))
@@ -206,8 +228,9 @@ def to_ass(p, W, H, t0=0.0, t1=None, include_subs=True):
                     continue
                 parts = [(r"{\c%s&}" % hc if j == i else r"{\c%s&}" % base) + _esc(x) for j, (x, _, _) in enumerate(words)]
                 first = intro if i == 0 else ""
+                p0 = pos if i == 0 else r"\pos(%d,%d)" % (W // 2, y)  # only the first word event animates
                 ev.append(f"Dialogue: 0,{_ts_ass(max(a, t0) - t0)},{_ts_ass(b - t0)},{style},,0,0,0,,"
-                          f"{{{pos}{first}}}\u200f{' '.join(parts)}\u200f")
+                          f"{{{p0}{first}}}\u200f{' '.join(parts)}\u200f")
             continue
         a, b = sub["start"] - t0, sub["end"] - t0
         ev.append(f"Dialogue: 0,{_ts_ass(a)},{_ts_ass(b)},{style},,0,0,0,,{{{pos}{intro}}}\u200f{_esc(sub['text'])}\u200f")
