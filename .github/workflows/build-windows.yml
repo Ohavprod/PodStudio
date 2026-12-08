@@ -15,14 +15,16 @@ concurrency:
 env:
   RELEASES_REPO: Ohavprod/PodStudio-Download
 jobs:
-  build:
-    runs-on: windows-latest
-    timeout-minutes: 60
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      publish: ${{ steps.plan.outputs.publish }}
+      build: ${{ steps.plan.outputs.build }}
     steps:
       - uses: actions/checkout@v4
-      - name: Should this build be published?
+      - name: Should this build run / be published?
         id: plan
-        shell: bash
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
@@ -31,8 +33,18 @@ jobs:
           if [ "${{ github.ref }}" = "refs/heads/main" ] && [ -n "$GH_TOKEN" ]; then
             if ! gh release view "v$V" --repo "$RELEASES_REPO" >/dev/null 2>&1; then PUBLISH=true; fi
           fi
-          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
-          echo "version $V, publish: $PUBLISH"
+          # on main, only spend a Windows build on a version that still needs publishing
+          BUILD=true
+          if [ "${{ github.event_name }}" = "push" ] && [ "$PUBLISH" = "false" ]; then BUILD=false; fi
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"; echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          echo "version $V, build: $BUILD, publish: $PUBLISH"
+  build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -68,15 +80,15 @@ jobs:
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
-          name: PodStudio-Setup-${{ steps.plan.outputs.version }}
+          name: PodStudio-Setup-${{ needs.plan.outputs.version }}
           path: build/PodStudio-Setup-*.exe
       - name: Publish release
-        if: steps.plan.outputs.publish == 'true'
+        if: needs.plan.outputs.publish == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.RELEASES_TOKEN }}
         run: |
-          V="${{ steps.plan.outputs.version }}"
+          V="${{ needs.plan.outputs.version }}"
           cp "build/PodStudio-Setup-$V.exe" build/PodStudio-Setup.exe
           # release notes: this version's section of CHANGELOG.md
           awk -v v="$V" '/^## /{p = index($0, v) > 0} p' CHANGELOG.md > notes.md

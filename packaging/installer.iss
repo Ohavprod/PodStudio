@@ -20,7 +20,7 @@ VersionInfoVersion={#AppVersion}
 VersionInfoProductName=PodStudio
 ; per-user install by default: no admin prompt, and the app can update itself
 PrivilegesRequired=lowest
-PrivilegesRequiredOverridesAllowed=dialog
+DisableWelcomePage=no
 DefaultDirName={autopf}\PodStudio
 DisableProgramGroupPage=yes
 UsePreviousAppDir=yes
