@@ -72,6 +72,7 @@ const ICON = {
   photo: I('<path d="M15 8h.01"/><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m3 16 5-5c.9-.9 2.1-.9 3 0l5 5M14 14l1-1c.9-.9 2.1-.9 3 0l3 3"/>'),
   copy: I('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>'),
   users: I('<circle cx="9" cy="7" r="4"/><path d="M3 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M16 3.1a4 4 0 0 1 0 7.8M21 21v-2a4 4 0 0 0-3-3.9"/>'),
+  popout: I('<path d="M12 6H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6M11 13l9-9M15 4h5v5"/>'),
   wave: I('<path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 7v10M21 12h0"/>'),
 };
 
@@ -96,7 +97,7 @@ const ask = (title, text, ok = 'המשך', danger = false) => modal({ title, tex
 /* ---------------- state & router ---------------- */
 const S = { p: null, player: null, tl: null, jobsSeen: {}, doneAt: {}, inT: null, outT: null, undo: [], redo: [] };
 window.addEventListener('hashchange', route);
-window.addEventListener('resize', debounce(() => { if (S.p && /\/(edit|subs|gfx)$/.test(location.hash)) route(); }, 300));
+window.addEventListener('resize', debounce(() => { if (S.p && /\/(edit|subs|gfx)$|^#\/preview\//.test(location.hash)) route(); }, 300));
 
 async function route() {
   const h = location.hash.replace(/^#\/?/, '').split('/');
@@ -105,10 +106,62 @@ async function route() {
   if (S.mini) { S.mini.pause(); S.mini = null; }
   S.tl = null;
   if (h[0] !== 'rec') recPage.stop();
+  if (h[0] === 'preview' && h[1]) return previewPage(h[1]);
   if (h[0] === 'p' && h[1]) return projectPage(h[1], h[2] || 'media');
   $('#crumb').innerHTML = ''; $('#bartools').innerHTML = '';
   if (h[0] === 'rec') return recPage.render();
   return homePage();
+}
+
+/* ---------------- second-screen preview ---------------- */
+const LINK = {
+  bc: null, pid: null, last: 0, key: '', peers: 0,
+  open(pid) {
+    if (this.pid === pid) return; this.close(); this.pid = pid;
+    this.bc = new BroadcastChannel('podstudio-' + pid);
+    this.bc.onmessage = e => { if (e.data.type === 'hello') { this.peers = 1; this.key = ''; this.sendState(true); } if (e.data.type === 'bye') this.peers = 0; };
+  },
+  close() { if (this.bc) this.bc.close(); this.bc = null; this.pid = null; },
+  data() { const p = S.p; return { subtitles: p.subtitles, segments: p.segments, graphics: p.graphics || [], settings: p.settings, speakers: p.speakers, cameras: p.cameras }; },
+  sendState(force) {
+    if (!this.bc || !this.peers || !S.p) return;
+    const d = this.data(), k = JSON.stringify(d);
+    if (force || k !== this.key) { this.key = k; this.bc.postMessage({ type: 'p', data: d }); }
+  },
+  tick(P) {
+    if (!this.bc || !this.peers) return; const now = performance.now(); this.last = now;
+    this.bc.postMessage({ type: 't', t: P.t, playing: P.playing });
+    if (!this._st || now - this._st > 400) { this._st = now; this.sendState(); }
+  },
+};
+setInterval(() => { if (S.player && !document.body.classList.contains('popout')) LINK.tick(S.player); }, 100);
+function popoutPreview() {
+  if (!S.p) return;
+  const w = window.open(`/#/preview/${S.p.id}`, 'podstudio-preview-' + S.p.id, 'width=560,height=960');
+  if (!w) return toast('הדפדפן חסם את החלון. מאשרים חלונות קופצים לכתובת הזו ומנסים שוב');
+  LINK.peers = 1; toast('התצוגה נפתחה בחלון נפרד. גוררים אותו למסך השני');
+}
+async function previewPage(pid) {
+  document.body.classList.add('popout'); document.title = 'PodStudio – תצוגה';
+  const p = await api('/api/projects/' + pid); S.p = p; await loadGfxT();
+  $('#view').innerHTML = `<div class="viewer pop-viewer"><div class="stage" id="stage"></div><div class="pop-hint" id="popHint"></div></div>`;
+  const P = S.player = new Player($('#stage'), p); P.audio.muted = true;
+  const bc = new BroadcastChannel('podstudio-' + pid);
+  let seen = 0;
+  bc.onmessage = e => {
+    const m = e.data; seen = performance.now();
+    if (m.type === 't') {
+      if (Math.abs(P.t - m.t) > (m.playing ? 0.25 : 0.02)) P.seek(m.t);
+      if (m.playing && !P.playing) P.play(); else if (!m.playing && P.playing) P.pause();
+    } else if (m.type === 'p') {
+      const fmt = P.p.settings.format; Object.assign(P.p, m.data); P.subKey = ''; P.gfxKey = ''; P.lastKey = '';
+      if (m.data.settings.format !== fmt) return previewPage(pid);
+      P.frame(true);
+    }
+  };
+  bc.postMessage({ type: 'hello' });
+  window.addEventListener('beforeunload', () => bc.postMessage({ type: 'bye' }));
+  setInterval(() => { const h = $('#popHint'); if (h) { const off = performance.now() - seen > 3000; h.classList.toggle('off', off); h.textContent = off ? 'מחכה לחלון הראשי של PodStudio…' : ''; } }, 1000);
 }
 
 /* ---------------- tool rail ---------------- */
@@ -335,6 +388,7 @@ const saveGfx = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { graphic
 const saveSubs = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { subtitles: S.p.subtitles }), 600);
 
 async function projectPage(pid, tab) {
+  LINK.open(pid);
   loadGfxT().catch(() => { });
   if (tab === 'files') tab = 'media';
   if (!S.p || S.p.id !== pid) { S.inT = S.outT = null; S.undo = []; S.redo = []; }
@@ -1168,14 +1222,14 @@ function subsTab() {
   if (!p.sync) return needSync('כתוביות');
   const set = p.settings;
   const models = [['ivrit-ai/whisper-large-v3-turbo-ct2', 'ivrit.ai Turbo (מומלץ)'], ['large-v3-turbo', 'Whisper Turbo'], ['small', 'Small (מהיר)']];
-  $('#tab').innerHTML = `<div class="subgrid">
+  $('#tab').innerHTML = `<div class="subgrid" id="subgrid" style="grid-template-columns:1fr var(--gap) ${S.subW || +localStorage.subW || 440}px">
     <div class="panel"><div class="ph"><span class="t">כתוביות</span><span class="dim">${p.subtitles.length}</span><span class="spacer"></span>
       <input type="search" id="find" placeholder="חיפוש" style="height:28px;width:150px"><button class="btn sm" id="shiftBtn" title="הזזת כל הכתוביות קדימה או אחורה">${ICON.swap} הזזת הכל</button><button class="btn sm" id="addSub">${ICON.plus} בנקודה הנוכחית</button>
       <a class="btn sm" href="/api/projects/${p.id}/srt">${ICON.dl} SRT</a><button class="btn sm" id="trBtn">${ICON.wand} ${p.subtitles.length ? 'תמלל מחדש' : 'תמלל'}</button></div>
       <div class="pb" id="sublist">${p.subtitles.length ? '' : `<div class="emptyp"><div>${ICON.cc}עוד אין כתוביות<br><span style="font-size:12px">"תמלל" מריץ את המודל העברי. בפעם הראשונה הוא יורד מהאינטרנט, וזה לוקח כמה דקות.</span></div></div>`}</div></div>
-    <div class="gutter"></div>
+    <div class="gutter splitter" id="subSplit" title="גוררים כדי לשנות את הגודל"></div>
     <div class="sv">
-      <div class="panel" style="flex:1"><div class="ph"><span class="t">תצוגה</span></div><div class="viewer"><div class="stage" id="stage"></div></div>${transportHTML()}</div>
+      <div class="panel" style="flex:1"><div class="ph"><span class="t">תצוגה</span><span class="spacer"></span><button class="btn sm" id="popBtn" title="פתיחת התצוגה בחלון נפרד, למסך שני">${ICON.popout} בחלון נפרד</button></div><div class="viewer"><div class="stage" id="stage"></div></div>${transportHTML()}</div>
       <div class="gutter"></div>
       <div class="panel" style="flex:none;max-height:50%"><div class="ph"><span class="t">סגנון</span></div><div class="pb" style="padding:10px 14px 12px">
         <div class="pcards" id="pcards">${SUB_PRESETS.map(x => presetCard(x, set, p.speakers[1] || p.speakers[0])).join('')}</div>
@@ -1211,6 +1265,8 @@ function subsTab() {
     if (i < 0) p.subtitles.push(sub); else p.subtitles.splice(i, 0, sub);
     saveSubs(); renderSubList(); S.player.frame(true);
   };
+  $('#popBtn').onclick = popoutPreview;
+  splitter($('#subSplit'), $('#subgrid'), w => { S.subW = w; localStorage.subW = w; });
   $$('#pcards [data-preset]').forEach(b => b.onclick = () => {
     const v = SUB_PRESETS.find(x => x[0] === b.dataset.preset)[2];
     Object.assign(set, v, { sub_preset: b.dataset.preset }); saveP({ settings: { ...v, sub_preset: b.dataset.preset } });
@@ -1225,7 +1281,17 @@ function subsTab() {
   $('#find').oninput = e => { const q = e.target.value.trim(); $$('#sublist tr[data-i]').forEach(r => r.style.display = !q || p.subtitles[+r.dataset.i].text.includes(q) ? '' : 'none'); };
   bindSettings(k => { if (k !== 'sub_enabled' && k !== 'sub_max_words' && k !== 'whisper_model') { set.sub_preset = 'custom'; saveP({ settings: { sub_preset: 'custom' } }); $$('#pcards .pcard').forEach(c => c.classList.remove('on')); } S.player.subKey = ''; S.player.frame(true); });
 }
-/* parse "00:01:02:15" (frames @30), "1:02.5", "62.5" -> seconds */
+/* drag the gutter between the list and the side column (RTL: the side column is on the left) */
+function splitter(handle, grid, done) {
+  handle.onmousedown = e => {
+    e.preventDefault(); const r = grid.getBoundingClientRect(); document.body.classList.add('dragging');
+    const move = ev => { const w = Math.max(300, Math.min(r.width - 360, ev.clientX - r.left)); grid.style.gridTemplateColumns = `1fr var(--gap) ${w}px`; };
+    const up = ev => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); document.body.classList.remove('dragging');
+      const w = Math.max(300, Math.min(r.width - 360, ev.clientX - r.left)); done(Math.round(w)); if (S.player) { S.player.destroy(); S.player = null; } subsTab(); };
+    addEventListener('mousemove', move); addEventListener('mouseup', up);
+  };
+}
+/* parse "00:01:02:15\" (frames @30), "1:02.5", "62.5" -> seconds */
 function parseTC(v) {
   v = String(v).trim().replace(',', '.'); if (!v) return NaN;
   const parts = v.split(':');
