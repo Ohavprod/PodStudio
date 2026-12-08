@@ -3,7 +3,8 @@ import shutil
 from pathlib import Path
 from . import media, store, subtitles, edit, denoise, loudness, graphics
 
-FONTS = Path(__file__).resolve().parent.parent / "fonts"
+from .appdirs import ROOT as _ROOT
+FONTS = _ROOT / "fonts"
 
 
 def out_size(fmt, short=1080):

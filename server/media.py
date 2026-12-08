@@ -8,6 +8,11 @@ _FF = None
 def ffbin(name="ffmpeg"):
     global _FF
     if _FF is None:
+        from .appdirs import ROOT, FROZEN
+        bundled = ROOT / "ffmpeg"
+        if FROZEN and (bundled / ("ffmpeg.exe" if sys.platform == "win32" else "ffmpeg")).exists():
+            # the installed app ships its own ffmpeg: always use it, whatever else is on the PATH
+            os.environ["PATH"] = str(bundled) + os.pathsep + os.environ.get("PATH", "")
         if not shutil.which("ffmpeg") and sys.platform == "win32":
             links = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "WinGet", "Links")
             if os.path.exists(os.path.join(links, "ffmpeg.exe")):

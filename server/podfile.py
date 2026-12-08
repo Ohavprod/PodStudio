@@ -4,13 +4,14 @@ so a folder with the .pod + media can be moved or opened on another computer."""
 import json, os, subprocess, sys, time
 from pathlib import Path
 from . import store
+from .appdirs import ROOT, FROZEN
 
 FORMAT = "podstudio-project"
 
 
 def _app_version():
     try:
-        return (Path(__file__).resolve().parent.parent / "VERSION").read_text().strip()
+        return (ROOT / "VERSION").read_text().strip()
     except Exception:
         return "?"
 
@@ -134,6 +135,16 @@ def dialog(save, initial_name="episode.pod", initial_dir=None):
            f"p=filedialog.askopenfilename(filetypes=ft,initialdir={initial_dir!r},title='פתיחת פרויקט')\n")
         + "sys.stdout.buffer.write((p or '').encode('utf-8'))\n")  # Hebrew paths: always UTF-8 on the pipe
     try:
+        if FROZEN:  # installed app: the exe itself shows the dialog and writes the answer to a temp file
+            import tempfile
+            fd, res = tempfile.mkstemp(suffix=".txt"); os.close(fd)
+            try:
+                rc = subprocess.run([sys.executable, "--file-dialog", "save" if save else "open", res,
+                                     initial_name or "", initial_dir or ""], timeout=600).returncode
+                txt = Path(res).read_text("utf-8").strip()
+            finally:
+                Path(res).unlink(missing_ok=True)
+            return {"error": "no-dialog"} if rc != 0 else {"path": txt or None}
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=600,
                              encoding="utf-8", errors="replace")
         if out.returncode != 0:
@@ -141,3 +152,17 @@ def dialog(save, initial_name="episode.pod", initial_dir=None):
         return {"path": out.stdout.strip() or None}
     except Exception:
         return {"error": "no-dialog"}
+
+
+def dialog_main(mode, out_file, initial_name, initial_dir):
+    """Body of the dialog process in the installed app (PodStudio.exe --file-dialog ...)."""
+    import tkinter as tk
+    from tkinter import filedialog
+    r = tk.Tk(); r.withdraw(); r.attributes("-topmost", True)
+    ft = [("PodStudio project", "*.pod")]
+    if mode == "save":
+        p = filedialog.asksaveasfilename(defaultextension=".pod", filetypes=ft, initialfile=initial_name or "episode.pod",
+                                         initialdir=initial_dir or None, title="שמירת פרויקט")
+    else:
+        p = filedialog.askopenfilename(filetypes=ft, initialdir=initial_dir or None, title="פתיחת פרויקט")
+    Path(out_file).write_text(p or "", "utf-8")

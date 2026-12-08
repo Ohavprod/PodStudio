@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from . import store, media, sync, speakers, edit, subtitles, render, podfile, update, loudness, graphics, shorts, fonts
 from .recorder import REC
 
-ROOT = Path(__file__).resolve().parent.parent
+from .appdirs import ROOT, FROZEN
 app = FastAPI(title="PodStudio")
 pool = ThreadPoolExecutor(max_workers=2)
 JOBS = {}
@@ -605,8 +605,34 @@ def update_check():
 def update_apply():
     ver = update.apply()
     import threading
-    threading.Timer(1.0, lambda: os._exit(3)).start()  # PodStudio.bat restarts on exit code 3
+    # source: PodStudio.bat restarts on exit code 3. Installed app: the installer closes and relaunches us.
+    threading.Timer(1.0, lambda: os._exit(0 if FROZEN else 3)).start()
     return {"version": ver, "restarting": True}
+
+
+# ---------------- app window lifetime (installed app) ----------------
+@app.post("/api/ping")
+def ping():
+    if FROZEN:
+        from . import appwindow
+        appwindow.ping()
+    return {"ok": True, "frozen": FROZEN}
+
+
+@app.post("/api/bye")
+async def bye():
+    if FROZEN:
+        from . import appwindow
+        appwindow.bye()
+    return {"ok": True}
+
+
+@app.post("/api/quit")
+def quit_app():
+    if FROZEN:
+        from . import appwindow
+        appwindow.quit_now()
+    return {"ok": FROZEN}
 
 
 @app.get("/api/changelog")

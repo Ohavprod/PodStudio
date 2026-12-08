@@ -16,7 +16,8 @@ from pathlib import Path
 
 from . import store
 
-APP_FONTS = Path(__file__).resolve().parent.parent / "fonts"
+from .appdirs import ROOT as _ROOT
+APP_FONTS = _ROOT / "fonts"
 USER = store.BASE / "fonts"
 REG = USER / "fonts.json"
 CATALOG = USER / "catalog.json"
