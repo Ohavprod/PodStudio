@@ -28,6 +28,12 @@ DEFAULT_SETTINGS = {
     "sub_font": "Heebo ExtraBold",
     "sub_outline": 5,
     "sub_box": False,
+    "sub_box_mode": "dark",    # dark | speaker (box filled with the speaker colour)
+    "sub_shadow": 0,
+    "sub_color": "speaker",    # speaker | white
+    "sub_hl": False,           # highlight the word being spoken
+    "sub_anim": "pop",         # pop | fade | none
+    "sub_preset": "classic",
     "loudnorm": True,
     "lufs": -14,
     "loud_target": "streaming",  # loudness.TARGETS id used when loudnorm is on

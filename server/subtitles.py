@@ -131,20 +131,59 @@ def _ass_color(hexc, alpha=0):
     return f"&H{alpha:02X}{b}{g}{r}".upper()
 
 
+def word_times(sub):
+    """Split a subtitle into words with times spread by length (same rule as the preview)."""
+    words = sub["text"].split()
+    if not words:
+        return []
+    weights = [len(w) + 1 for w in words]
+    tot, acc, out = sum(weights), 0, []
+    dur = max(0.01, sub["end"] - sub["start"])
+    for w, k in zip(words, weights):
+        a = sub["start"] + dur * acc / tot
+        acc += k
+        out.append((w, a, sub["start"] + dur * acc / tot))
+    return out
+
+
+def hl_color(col):
+    """Highlight colour for the active word: the speaker colour, or yellow when that colour is white-ish."""
+    h = (col or "#FFFFFF").lstrip("#")
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    return "#FFD84D" if min(r, g, b) > 200 else "#" + h
+
+
+def _esc(t):
+    return t.replace("\n", " ").replace("{", "(").replace("}", ")")
+
+
 def to_ass(p, W, H, t0=0.0, t1=None):
     s = p["settings"]
     scale = min(W, H) / 1080
     size = int(s["sub_size"] * scale)
-    outline = max(1, int(s["sub_outline"] * scale))
+    box = bool(s.get("sub_box"))
+    box_speaker = box and s.get("sub_box_mode") == "speaker"
+    outline = max(0, int(s["sub_outline"] * scale))
+    shadow = max(0, int(float(s.get("sub_shadow") or 0) * scale))
     y = int(H * s["sub_pos"])
     font = s.get("sub_font") or "Heebo ExtraBold"
-    border_style = 3 if s.get("sub_box") else 1
-    back = "&H99000000" if s.get("sub_box") else "&H64000000"
+    white_text = s.get("sub_color") == "white"
+    anim = s.get("sub_anim") or "pop"
+    hl = bool(s.get("sub_hl"))
     styles = []
     colors = {sp["id"]: sp["color"] for sp in p["speakers"]}
     for sid, col in list(colors.items()) + [("default", "#FFFFFF")]:
-        styles.append(f"Style: {sid},{font},{size},{_ass_color(col)},&H000000FF,&H00000000,{back},"
-                      f"0,0,0,0,100,100,0,0,{border_style},{outline},{max(1, outline // 2)},5,40,40,40,1")
+        if box:
+            # BorderStyle 3: an opaque box drawn in OutlineColour; Outline = box padding
+            text_c = "#111111" if box_speaker else ("#FFFFFF" if white_text else col)
+            box_c = _ass_color(col) if box_speaker else "&H40000000"
+            pad = max(4, int(14 * scale))
+            styles.append(f"Style: {sid},{font},{size},{_ass_color(text_c)},&H000000FF,{box_c},&H80000000,"
+                          f"0,0,0,0,100,100,0,0,3,{pad},0,5,40,40,40,-1")  # -1: libass picks the base direction (RTL) so coloured words stay in order
+        else:
+            text_c = "#FFFFFF" if white_text else col
+            styles.append(f"Style: {sid},{font},{size},{_ass_color(text_c)},&H000000FF,&H00000000,&H90000000,"
+                          f"0,0,0,0,100,100,0,0,1,{outline},{shadow},5,40,40,40,-1")
     head = ("[Script Info]\nScriptType: v4.00+\nWrapStyle: 0\nScaledBorderAndShadow: yes\n"
             f"PlayResX: {W}\nPlayResY: {H}\n\n[V4+ Styles]\n"
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
@@ -155,9 +194,21 @@ def to_ass(p, W, H, t0=0.0, t1=None):
     for sub in p["subtitles"]:
         if sub["end"] <= t0 or (t1 is not None and sub["start"] >= t1):
             continue
-        a, b = sub["start"] - t0, sub["end"] - t0
         style = sub.get("speaker") if sub.get("speaker") in colors else "default"
-        text = sub["text"].replace("\n", " ").replace("{", "(").replace("}", ")")
-        pop = r"{\pos(%d,%d)\fscx88\fscy88\t(0,90,\fscx100\fscy100)}" % (W // 2, y)
-        ev.append(f"Dialogue: 0,{_ts_ass(a)},{_ts_ass(b)},{style},,0,0,0,,{pop}‏{text}‏")
+        pos = r"\pos(%d,%d)" % (W // 2, y)
+        intro = {"pop": r"\fscx88\fscy88\t(0,90,\fscx100\fscy100)", "fade": r"\fad(120,80)"}.get(anim, "")
+        if hl and not box:
+            hc = _ass_color(hl_color(colors.get(sub.get("speaker"), "#FFFFFF")))
+            base = _ass_color("#FFFFFF" if white_text else colors.get(sub.get("speaker"), "#FFFFFF"))
+            words = word_times(sub)
+            for i, (w, a, b) in enumerate(words):
+                if b <= t0:
+                    continue
+                parts = [(r"{\c%s&}" % hc if j == i else r"{\c%s&}" % base) + _esc(x) for j, (x, _, _) in enumerate(words)]
+                first = intro if i == 0 else ""
+                ev.append(f"Dialogue: 0,{_ts_ass(max(a, t0) - t0)},{_ts_ass(b - t0)},{style},,0,0,0,,"
+                          f"{{{pos}{first}}}\u200f{' '.join(parts)}\u200f")
+            continue
+        a, b = sub["start"] - t0, sub["end"] - t0
+        ev.append(f"Dialogue: 0,{_ts_ass(a)},{_ts_ass(b)},{style},,0,0,0,,{{{pos}{intro}}}\u200f{_esc(sub['text'])}\u200f")
     return head + "\n".join(ev) + "\n"

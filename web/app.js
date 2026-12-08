@@ -227,7 +227,7 @@ async function showNews() {
 }
 function showKeys() {
   const K = [['Space', 'ניגון / עצירה'], ['J K L', 'אחורה · עצירה · קדימה'], ['← →', 'פריים (Shift: 5 שנ׳)'], ['1–9', 'החלפת מצלמה'], ['S', 'חיתוך'], ['Z', 'תקריב'], ['Del', 'מחיקת חיתוך'],
-    ['I / O', 'נקודות In / Out'], ['+ / −', 'זום בציר הזמן'], ['Ctrl+Z', 'ביטול'], ['Ctrl+Y', 'ביצוע מחדש'], ['Ctrl+S', 'שמירה'], ['Ctrl+Shift+S', 'שמירה בשם'], ['Ctrl+O', 'פתיחת קובץ'], ['Alt+1–4', 'מעבר בין המסכים']];
+    ['I / O', 'נקודות In / Out'], ['[ / ]', 'התחלה / סוף הכתובית בנקודת הניגון'], ['+ / −', 'זום בציר הזמן'], ['Ctrl+Z', 'ביטול'], ['Ctrl+Y', 'ביצוע מחדש'], ['Ctrl+S', 'שמירה'], ['Ctrl+Shift+S', 'שמירה בשם'], ['Ctrl+O', 'פתיחת קובץ'], ['Alt+1–4', 'מעבר בין המסכים']];
   infoModal('קיצורי מקלדת', `<div class="keys2">${K.map(([k, l]) => `${kb(k)}<span>${l}</span>`).join('')}</div>`);
 }
 
@@ -292,7 +292,7 @@ document.addEventListener('keydown', e => {
   if (mod && k === 'KeyN') { e.preventDefault(); newProject(); return; }
   if (mod && k === 'KeyE' && S.p?.sync) { e.preventDefault(); go('export'); return; }
   if (e.altKey && /^Digit[1-4]$/.test(k) && (S.p || S.lastPid)) { e.preventDefault(); go(RAIL[+k.slice(5) - 1][0]); return; }
-  const typing = e.target.matches('input[type=text],input[type=search],input:not([type]),textarea');
+  const typing = e.target.matches('input[type=text],input[type=search],input:not([type]),textarea') && !e.target.dataset.tc;
   if (mod && !typing && (k === 'KeyZ' || k === 'KeyY')) { e.preventDefault(); (k === 'KeyY' || e.shiftKey) ? redo() : undo(); return; }
   if (e.key === '?' && !typing) { showKeys(); }
 });
@@ -584,18 +584,60 @@ class Player {
       while (lo <= hi) { const m = (lo + hi) >> 1; if (subs[m].end <= t) lo = m + 1; else hi = m - 1; }
       if (subs[lo] && subs[lo].start <= t) cur = subs[lo];
     }
-    if (!cur) { this.sub.style.display = 'none'; this.curSub = null; return; }
-    this.curSub = cur;
+    if (!cur) { this.sub.style.display = 'none'; this.curSub = null; this.subKey = ''; return; }
     const sc = Math.min(this.w, this.h) / 1080, col = this.p.speakers.find(s => s.id === cur.speaker)?.color || '#fff';
-    const o = Math.max(1, set.sub_outline * sc);
-    Object.assign(this.sub.style, {
-      display: 'block', top: (set.sub_pos * 100) + '%', fontSize: (set.sub_size * sc) + 'px', color: col, fontFamily: '"Heebo",sans-serif', fontWeight: 800,
-      textShadow: set.sub_box ? 'none' : [...Array(12)].map((_, k) => { const a = k / 12 * Math.PI * 2; return `${(Math.cos(a) * o).toFixed(1)}px ${(Math.sin(a) * o).toFixed(1)}px 0 #000`; }).join(','),
-    });
-    this.sub.innerHTML = set.sub_box ? `<span style="background:#000a;padding:0 .25em;box-decoration-break:clone;-webkit-box-decoration-break:clone">${esc(cur.text)}</span>` : esc(cur.text);
+    const look = subLook(set, cur, col, sc, t);
+    const key = look.html + JSON.stringify(look.css);
+    const isNew = cur !== this.curSub;
+    this.curSub = cur;
+    if (key === this.subKey && !isNew) return;
+    this.subKey = key;
+    Object.assign(this.sub.style, { display: 'block', top: (set.sub_pos * 100) + '%', ...look.css });
+    this.sub.innerHTML = look.html;
+    if (isNew && set.sub_anim && set.sub_anim !== 'none') { this.sub.classList.remove('a-pop', 'a-fade'); void this.sub.offsetWidth; this.sub.classList.add('a-' + set.sub_anim); }
   }
   destroy() { cancelAnimationFrame(this.raf); this.audio.pause(); this.audio.src = ''; for (const s of Object.values(this.slots)) { s.v.pause(); s.v.src = ''; } }
 }
+/* ---------------- subtitle styles ---------------- */
+const SUB_FONTS = { 'Heebo Black': 900, 'Heebo ExtraBold': 800, 'Heebo Bold': 700, 'Heebo Regular': 400 };
+const SUB_PRESETS = [
+  ['classic', 'קלאסי', { sub_font: 'Heebo ExtraBold', sub_outline: 5, sub_shadow: 0, sub_box: false, sub_box_mode: 'dark', sub_color: 'speaker', sub_hl: false, sub_anim: 'pop', sub_size: 90, sub_pos: 0.70 }],
+  ['shorts', 'שורטס', { sub_font: 'Heebo Black', sub_outline: 8, sub_shadow: 4, sub_box: false, sub_box_mode: 'dark', sub_color: 'white', sub_hl: true, sub_anim: 'pop', sub_size: 108, sub_pos: 0.64 }],
+  ['box', 'קופסה', { sub_font: 'Heebo Bold', sub_outline: 0, sub_shadow: 0, sub_box: true, sub_box_mode: 'dark', sub_color: 'speaker', sub_hl: false, sub_anim: 'fade', sub_size: 78, sub_pos: 0.78 }],
+  ['tag', 'תווית צבע', { sub_font: 'Heebo Black', sub_outline: 0, sub_shadow: 0, sub_box: true, sub_box_mode: 'speaker', sub_color: 'speaker', sub_hl: false, sub_anim: 'pop', sub_size: 86, sub_pos: 0.72 }],
+  ['minimal', 'מינימלי', { sub_font: 'Heebo Bold', sub_outline: 0, sub_shadow: 6, sub_box: false, sub_box_mode: 'dark', sub_color: 'white', sub_hl: false, sub_anim: 'fade', sub_size: 66, sub_pos: 0.86 }],
+];
+function wordTimes(sub) {
+  const words = sub.text.split(/\s+/).filter(Boolean); if (!words.length) return [];
+  const w = words.map(x => x.length + 1), tot = w.reduce((a, b) => a + b, 0), dur = Math.max(0.01, sub.end - sub.start);
+  let acc = 0; return words.map((x, i) => { const a = sub.start + dur * acc / tot; acc += w[i]; return [x, a, sub.start + dur * acc / tot]; });
+}
+function hlColor(col) { const h = (col || '#ffffff').replace('#', ''); const [r, g, b] = [0, 2, 4].map(i => parseInt(h.substr(i, 2), 16)); return Math.min(r, g, b) > 200 ? '#FFD84D' : '#' + h; }
+function subLook(set, sub, col, sc, t) {
+  const o = Math.max(0, (set.sub_outline || 0) * sc), sh = (set.sub_shadow || 0) * sc;
+  const text = set.sub_color === 'white' ? '#fff' : col;
+  const css = { fontSize: (set.sub_size * sc) + 'px', fontFamily: '"Heebo",sans-serif', fontWeight: SUB_FONTS[set.sub_font] || 800, color: text, textShadow: 'none' };
+  if (set.sub_box) {
+    const bg = set.sub_box_mode === 'speaker' ? col : '#000000bf', fg = set.sub_box_mode === 'speaker' ? '#111' : text;
+    return { css, html: `<span style="background:${bg};color:${fg};padding:.04em .32em .1em;border-radius:.18em;box-decoration-break:clone;-webkit-box-decoration-break:clone">${esc(sub.text)}</span>` };
+  }
+  const ring = o ? [...Array(12)].map((_, k) => { const a = k / 12 * Math.PI * 2; return `${(Math.cos(a) * o).toFixed(1)}px ${(Math.sin(a) * o).toFixed(1)}px 0 #000`; }) : [];
+  if (sh) ring.push(`0 ${(sh * 0.6).toFixed(1)}px ${(sh * 1.6).toFixed(1)}px #000d`);
+  css.textShadow = ring.join(',') || 'none';
+  if (set.sub_hl) {
+    const hc = hlColor(col);
+    const ws = wordTimes(sub);
+    const i = Math.max(0, ws.findIndex(w => t < w[2]));
+    return { css, html: ws.map((w, k) => k === i ? `<span style="color:${hc}">${esc(w[0])}</span>` : esc(w[0])).join(' ') };
+  }
+  return { css, html: esc(sub.text) };
+}
+function presetCard([id, label, v], set, sp) {
+  const look = subLook({ ...set, ...v, sub_size: v.sub_size * 0.22, sub_outline: v.sub_outline * 0.4, sub_shadow: v.sub_shadow * 0.4 }, { start: 0, end: 1, text: 'ככה זה נראה' }, sp?.color || '#FFD84D', 1, 0.2);
+  const st = Object.entries(look.css).map(([k, x]) => k.replace(/[A-Z]/g, m => '-' + m.toLowerCase()) + ':' + x).join(';');
+  return `<button class="pcard ${set.sub_preset === id ? 'on' : ''}" data-preset="${id}"><div class="pv"><span style="${st}">${look.html}</span></div><b>${label}</b></button>`;
+}
+
 function segAt(segs, t) {
   let lo = 0, hi = segs.length - 1;
   while (lo <= hi) { const m = (lo + hi) >> 1; if (segs[m].end <= t) lo = m + 1; else if (segs[m].start > t) hi = m - 1; else return segs[m]; }
@@ -793,6 +835,11 @@ document.addEventListener('keydown', e => {
   if (k === 'ArrowLeft' || k === 'ArrowRight') { e.preventDefault(); P.seek(P.t + (e.shiftKey ? 5 : 1 / 30) * (k === 'ArrowRight' ? 1 : -1)); return; }
   if (k === 'Home') return P.seek(0); if (k === 'End') return P.seek(P.dur);
   if (k === 'KeyJ') return P.seek(P.t - 2); if (k === 'KeyL') return P.seek(P.t + 2); if (k === 'KeyK') return P.pause();
+  if ((k === 'BracketLeft' || k === 'BracketRight') && S.p.subtitles.length) {
+    const subs = S.p.subtitles; let i = subs.indexOf(P.curSub);
+    if (i < 0) i = k === 'BracketLeft' ? subs.findIndex(x => x.start > P.t) : subs.findLastIndex(x => x.end <= P.t);
+    if (i < 0) return; pushUndo(); setSubTime(i, k === 'BracketLeft' ? 'start' : 'end', P.t); saveSubs(); if ($('#sublist')) renderSubList(); P.subKey = ''; P.frame(true); S.tl?.draw(); return;
+  }
   if (k === 'KeyI') { S.inT = P.t; S.tl?.draw(); return; }
   if (k === 'KeyO') { S.outT = P.t; S.tl?.draw(); return; }
   if (!S.tl) return;
@@ -1005,19 +1052,28 @@ function subsTab() {
   const models = [['ivrit-ai/whisper-large-v3-turbo-ct2', 'ivrit.ai Turbo (מומלץ)'], ['large-v3-turbo', 'Whisper Turbo'], ['small', 'Small (מהיר)']];
   $('#tab').innerHTML = `<div class="subgrid">
     <div class="panel"><div class="ph"><span class="t">כתוביות</span><span class="dim">${p.subtitles.length}</span><span class="spacer"></span>
-      <input type="search" id="find" placeholder="חיפוש" style="height:24px;width:160px"><button class="btn sm" id="addSub">${ICON.plus} בנקודה הנוכחית</button>
+      <input type="search" id="find" placeholder="חיפוש" style="height:28px;width:150px"><button class="btn sm" id="shiftBtn" title="הזזת כל הכתוביות קדימה או אחורה">${ICON.swap} הזזת הכל</button><button class="btn sm" id="addSub">${ICON.plus} בנקודה הנוכחית</button>
       <a class="btn sm" href="/api/projects/${p.id}/srt">${ICON.dl} SRT</a><button class="btn sm" id="trBtn">${ICON.wand} ${p.subtitles.length ? 'תמלל מחדש' : 'תמלל'}</button></div>
       <div class="pb" id="sublist">${p.subtitles.length ? '' : `<div class="emptyp"><div>${ICON.cc}עוד אין כתוביות<br><span style="font-size:12px">"תמלל" מריץ את המודל העברי. בפעם הראשונה הוא יורד מהאינטרנט, וזה לוקח כמה דקות.</span></div></div>`}</div></div>
     <div class="gutter"></div>
     <div class="sv">
       <div class="panel" style="flex:1"><div class="ph"><span class="t">תצוגה</span></div><div class="viewer"><div class="stage" id="stage"></div></div>${transportHTML()}</div>
       <div class="gutter"></div>
-      <div class="panel" style="flex:none;max-height:44%"><div class="ph"><span class="t">סגנון</span></div><div class="pb" style="padding:6px 10px 10px">
+      <div class="panel" style="flex:none;max-height:50%"><div class="ph"><span class="t">סגנון</span></div><div class="pb" style="padding:10px 14px 12px">
+        <div class="pcards" id="pcards">${SUB_PRESETS.map(x => presetCard(x, set, p.speakers[1] || p.speakers[0])).join('')}</div>
+        <details class="sec" style="border:0;margin:0 -14px"><summary>התאמה אישית</summary><div class="in">
         ${prop('sub_size', 'גודל', 40, 160, 1, v => v + 'px')}${prop('sub_pos', 'מיקום אנכי', 0.1, 0.92, 0.01, v => Math.round(v * 100) + '%')}
-        ${prop('sub_outline', 'קו מתאר', 0, 12, 1)}${prop('sub_max_words', 'מילים בכתובית', 1, 8, 1)}
-        ${chk('sub_box', 'רקע שחור')}${chk('sub_enabled', 'הצג כתוביות')}
+        <div class="prop chk"><label>גופן</label><select data-set="sub_font">${Object.keys(SUB_FONTS).map(f => `<option value="${f}" ${set.sub_font === f ? 'selected' : ''}>${f.replace('Heebo ', 'Heebo · ').replace('Heebo Regular', 'Heebo · Regular')}</option>`).join('')}</select></div>
+        <div class="prop chk"><label>צבע טקסט</label><select data-set="sub_color"><option value="speaker" ${set.sub_color !== 'white' ? 'selected' : ''}>לפי הדובר</option><option value="white" ${set.sub_color === 'white' ? 'selected' : ''}>לבן</option></select></div>
+        ${prop('sub_outline', 'קו מתאר', 0, 12, 1)}${prop('sub_shadow', 'צל', 0, 12, 1)}
+        ${chk('sub_box', 'רקע מאחורי הטקסט')}
+        <div class="prop chk"><label>צבע הרקע</label><select data-set="sub_box_mode"><option value="dark" ${set.sub_box_mode !== 'speaker' ? 'selected' : ''}>כהה</option><option value="speaker" ${set.sub_box_mode === 'speaker' ? 'selected' : ''}>צבע הדובר</option></select></div>
+        ${chk('sub_hl', 'הדגשת המילה שנאמרת')}
+        <div class="prop chk"><label>כניסה</label><select data-set="sub_anim"><option value="pop" ${set.sub_anim === 'pop' ? 'selected' : ''}>קפיצה</option><option value="fade" ${set.sub_anim === 'fade' ? 'selected' : ''}>הופעה הדרגתית</option><option value="none" ${set.sub_anim === 'none' ? 'selected' : ''}>בלי</option></select></div>
+        ${prop('sub_max_words', 'מילים בכתובית', 1, 8, 1)}
+        ${chk('sub_enabled', 'הצג כתוביות')}
         <div class="prop chk"><label>מודל תמלול</label><select data-set="whisper_model" style="height:24px">${models.map(([v, l]) => `<option value="${v}" ${set.whisper_model === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-        <button class="btn sm" id="rechunk" style="margin-top:6px">חלק מחדש לפי מספר המילים</button></div></div>
+        <button class="btn sm" id="rechunk" style="margin-top:6px">חלק מחדש לפי מספר המילים</button></div></details></div></div>
     </div></div>`;
   S.tl = null;
   S.player = new Player($('#stage'), p);
@@ -1037,18 +1093,50 @@ function subsTab() {
     if (i < 0) p.subtitles.push(sub); else p.subtitles.splice(i, 0, sub);
     saveSubs(); renderSubList(); S.player.frame(true);
   };
+  $$('#pcards [data-preset]').forEach(b => b.onclick = () => {
+    const v = SUB_PRESETS.find(x => x[0] === b.dataset.preset)[2];
+    Object.assign(set, v, { sub_preset: b.dataset.preset }); saveP({ settings: { ...v, sub_preset: b.dataset.preset } });
+    S.player.destroy(); subsTab();
+  });
+  $('#shiftBtn').onclick = async () => {
+    const v = await modal({ title: 'הזזת כל הכתוביות', text: 'בכמה שניות להזיז? מספר שלילי מקדים, חיובי מאחר (למשל ‎-0.25)', input: '0.2', ok: 'הזז' });
+    const d = parseFloat(v); if (!v || isNaN(d) || !d) return;
+    pushUndo(); for (const x of p.subtitles) { x.start = Math.max(0, +(x.start + d).toFixed(2)); x.end = Math.max(x.start + 0.1, +(x.end + d).toFixed(2)); }
+    saveSubs(); renderSubList(); S.player.frame(true); toast(`הכתוביות הוזזו ב-${d > 0 ? '+' : ''}${d} שנ׳`);
+  };
   $('#find').oninput = e => { const q = e.target.value.trim(); $$('#sublist tr[data-i]').forEach(r => r.style.display = !q || p.subtitles[+r.dataset.i].text.includes(q) ? '' : 'none'); };
-  bindSettings(() => S.player.frame(true));
+  bindSettings(k => { if (k !== 'sub_enabled' && k !== 'sub_max_words' && k !== 'whisper_model') { set.sub_preset = 'custom'; saveP({ settings: { sub_preset: 'custom' } }); $$('#pcards .pcard').forEach(c => c.classList.remove('on')); } S.player.subKey = ''; S.player.frame(true); });
+}
+/* parse "00:01:02:15" (frames @30), "1:02.5", "62.5" -> seconds */
+function parseTC(v) {
+  v = String(v).trim().replace(',', '.'); if (!v) return NaN;
+  const parts = v.split(':');
+  if (parts.length === 4) return (+parts[0]) * 3600 + (+parts[1]) * 60 + (+parts[2]) + (+parts[3]) / 30;
+  return parts.reduce((acc, x) => acc * 60 + parseFloat(x), 0);
+}
+function setSubTime(i, which, t) {
+  const subs = S.p.subtitles, s = subs[i]; if (!s || isNaN(t)) return false;
+  t = Math.max(0, Math.round(t * 100) / 100);
+  if (which === 'start') { if (t > s.end - 0.1) t = +(s.end - 0.1).toFixed(2); s.start = t; const pv = subs[i - 1]; if (pv && pv.end > t) pv.end = Math.max(+(pv.start + 0.1).toFixed(2), t); if (pv && pv.end > t) s.start = pv.end; }
+  else { if (t < s.start + 0.1) t = +(s.start + 0.1).toFixed(2); s.end = t; const nx = subs[i + 1]; if (nx && nx.start < t) nx.start = Math.min(+(nx.end - 0.1).toFixed(2), t); if (nx && nx.start < t) s.end = nx.start; }
+  return true;
 }
 function renderSubList() {
   const p = S.p; if (!p.subtitles.length) return;
   $('#sublist').innerHTML = `<table class="tbl subtbl"><thead><tr><th>#</th><th>התחלה</th><th>סוף</th><th>דובר</th><th style="width:100%">טקסט</th><th></th></tr></thead><tbody>
-    ${p.subtitles.map((s, i) => `<tr data-i="${i}"><td class="n">${i + 1}</td><td class="tcx" data-seek="${i}">${tc(s.start)}</td><td class="tcx" data-seekend="${i}">${tc(s.end)}</td>
+    ${p.subtitles.map((s, i) => `<tr data-i="${i}"><td class="n">${i + 1}</td><td class="tcx"><div class="tci"><button class="btn sm ico ghost" data-here="${i}" data-w="start" title="ההתחלה בנקודת הניגון ( [ )">${ICON.flag}</button><input type="text" dir="ltr" value="${tc(s.start)}" data-tc="${i}" data-w="start" title="זמן התחלה · Enter לאישור · חצים למעלה/למטה ±0.1 שנ׳"></div></td>
+      <td class="tcx"><div class="tci"><button class="btn sm ico ghost" data-here="${i}" data-w="end" title="הסוף בנקודת הניגון ( ] )">${ICON.flag}</button><input type="text" dir="ltr" value="${tc(s.end)}" data-tc="${i}" data-w="end" title="זמן סיום · Enter לאישור · חצים למעלה/למטה ±0.1 שנ׳"></div></td>
       <td><select data-spk="${i}" style="height:24px;font-size:12px;border-inline-start:3px solid ${p.speakers.find(sp => sp.id === s.speaker)?.color || '#fff'}">${p.speakers.map(sp => `<option value="${sp.id}" ${sp.id === s.speaker ? 'selected' : ''}>${esc(sp.name)}</option>`).join('')}</select></td>
       <td><input type="text" value="${esc(s.text)}" data-txt="${i}"></td>
       <td class="acts"><button class="btn sm ico ghost" data-merge="${i}" title="איחוד עם הבאה">${ICON.merge}</button><button class="btn sm ico ghost danger" data-rmsub="${i}" title="מחיקה">${ICON.x}</button></td></tr>`).join('')}</tbody></table>`;
-  $$('[data-seek]').forEach(e => e.onclick = () => S.player.seek(p.subtitles[+e.dataset.seek].start + 0.01));
-  $$('[data-seekend]').forEach(e => e.onclick = () => S.player.seek(p.subtitles[+e.dataset.seekend].end - 0.05));
+  const after = (i, w) => { saveSubs(); renderSubList(); S.player.subKey = ''; S.player.seek(w === 'end' ? p.subtitles[i].end - 0.05 : p.subtitles[i].start + 0.01); };
+  $$('[data-tc]').forEach(e => {
+    const i = +e.dataset.tc, w = e.dataset.w;
+    e.onfocus = () => { S.player.seek(w === 'end' ? p.subtitles[i].end - 0.05 : p.subtitles[i].start + 0.01); e.select(); };
+    e.onchange = () => { const t = parseTC(e.value); if (isNaN(t)) { e.value = tc(p.subtitles[i][w]); return toast('זמן לא תקין. דוגמה: 00:00:12:15 או 12.5'); } pushUndo(); setSubTime(i, w, t); after(i, w); };
+    e.onkeydown = ev => { if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') { ev.preventDefault(); pushUndo(); setSubTime(i, w, p.subtitles[i][w] + (ev.key === 'ArrowUp' ? 0.1 : -0.1) * (ev.shiftKey ? 5 : 1)); after(i, w); const n = $(`[data-tc="${i}"][data-w="${w}"]`); n && n.focus(); } else if (ev.key === 'Enter') e.blur(); };
+  });
+  $$('[data-here]').forEach(e => e.onclick = () => { const i = +e.dataset.here, w = e.dataset.w; pushUndo(); setSubTime(i, w, S.player.t); after(i, w); });
   $$('[data-txt]').forEach(e => { e.addEventListener('focus', () => { e._h = false; }); e.oninput = () => { if (!e._h) { pushUndo(); e._h = true; } p.subtitles[+e.dataset.txt].text = e.value; saveSubs(); S.player.frame(true); }; e.onfocus = () => { if (!S.player.playing) S.player.seek(p.subtitles[+e.dataset.txt].start + 0.01); }; });
   $$('[data-spk]').forEach(e => e.onchange = () => { pushUndo(); p.subtitles[+e.dataset.spk].speaker = e.value; saveSubs(); renderSubList(); S.player.frame(true); });
   $$('[data-rmsub]').forEach(e => e.onclick = () => { pushUndo(); p.subtitles.splice(+e.dataset.rmsub, 1); saveSubs(); renderSubList(); S.player.frame(true); });
