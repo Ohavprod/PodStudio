@@ -28,11 +28,23 @@ DEFAULT_SETTINGS = {
     "sub_font": "Heebo ExtraBold",
     "sub_outline": 5,
     "sub_box": False,
+    "sub_box_mode": "dark",    # dark | speaker (box filled with the speaker colour)
+    "sub_shadow": 0,
+    "sub_color": "speaker",    # speaker | white
+    "sub_hl": False,           # highlight the word being spoken
+    "sub_anim": "pop",         # pop | fade | none
+    "sub_preset": "classic",
     "loudnorm": True,
     "lufs": -14,
     "loud_target": "streaming",  # loudness.TARGETS id used when loudnorm is on
     "whisper_model": "ivrit-ai/whisper-large-v3-turbo-ct2",
     "intro_file": None,
+    "gfx_accent": "#c6f432",   # colour of text graphics (boxes / highlights)
+    "logo_file": None,
+    "logo_on": False,
+    "logo_pos": "te",          # ts | te | bs | be  (s = right side, e = left side)
+    "logo_size": 0.14,         # width as a fraction of the video width
+    "logo_opacity": 0.9,
     "clean_on": True,          # audio cleanup
     "clean_nr": 10,            # hiss / broadband noise reduction (dB)
     "clean_gate": True,        # lower each mic when its speaker isn't talking
@@ -58,7 +70,7 @@ def new_project(name):
         ],
         "cameras": [], "audio": [],
         "sync": None, "activity": None,
-        "segments": [], "subtitles": [],
+        "segments": [], "subtitles": [], "graphics": [],
         "settings": dict(DEFAULT_SETTINGS),
         "status": {},
     }

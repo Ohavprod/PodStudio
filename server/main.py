@@ -7,7 +7,7 @@ from fastapi import FastAPI, HTTPException, Request, UploadFile, File
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import store, media, sync, speakers, edit, subtitles, render, podfile, update, loudness
+from . import store, media, sync, speakers, edit, subtitles, render, podfile, update, loudness, graphics
 from .recorder import REC
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -69,7 +69,7 @@ def get_project(pid: str):
         raise HTTPException(404)
 
 
-EDITABLE_TOP = ("name", "speakers", "segments", "subtitles")
+EDITABLE_TOP = ("name", "speakers", "segments", "subtitles", "graphics")
 CAM_FIELDS = ("speaker", "name", "fx", "fy", "manual_offset")
 AUD_FIELDS = ("channel_map", "name", "gain_db", "muted", "manual_offset")
 
@@ -84,6 +84,10 @@ async def patch(pid: str, req: Request):
                 p[k] = b[k]
         if "settings" in b:
             p["settings"].update(b["settings"])
+        if "activity_labels" in b and p.get("activity"):
+            labels = b["activity_labels"]
+            if isinstance(labels, list) and len(labels) == len(p["activity"]["labels"]):
+                p["activity"]["labels"] = [str(x or "") for x in labels]
         for key, fields in (("cameras", CAM_FIELDS), ("audio", AUD_FIELDS)):
             for upd in b.get(key, []):
                 for it in p[key]:
@@ -104,6 +108,11 @@ def _add_media(pid, kind, rel_or_abs, name):
     full = Path(rel_or_abs) if os.path.isabs(rel_or_abs) else store.path(pid, rel_or_abs)
     info = media.probe(full)
     mid = kind[0] + uuid.uuid4().hex[:6]
+    if kind == "logo":
+        if not info["video"]:
+            raise HTTPException(400, "זה לא קובץ תמונה")
+        store.update(pid, lambda p: p["settings"].update(logo_file=rel_or_abs, logo_on=True))
+        return {"logo": rel_or_abs}
     if kind == "intro":
         def fn(p):
             p["settings"]["intro_file"] = rel_or_abs
@@ -415,6 +424,11 @@ async def export_audio(pid: str, req: Request):
     what = "מיקס" if kind == "mix" else "דוברים בנפרד"
     extra = f", {loudness.TARGETS[loud][0]}" if tgt else ""
     return submit(Job(pid, "export", f"{fmt.upper()} {what} ({tag}{extra}) – {name}"), work)
+
+
+@app.get("/api/gfx_templates")
+def gfx_templates():
+    return graphics.templates_json()
 
 
 @app.get("/api/loudness_targets")

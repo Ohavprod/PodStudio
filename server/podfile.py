@@ -32,6 +32,12 @@ def write(p, path=None):
     intro = d["settings"].get("intro_file")
     if intro and not os.path.isabs(intro):
         d["settings"]["intro_file"] = str(store.path(p["id"], intro))
+    logo = d["settings"].get("logo_file")
+    if logo:  # small image: travel inside the .pod so the project opens complete on another computer
+        lp = store.path(p["id"], logo)
+        if lp.is_file() and lp.stat().st_size < 4 << 20:
+            import base64
+            d["logo_embed"] = {"name": lp.name, "data": base64.b64encode(lp.read_bytes()).decode()}
     d.pop("pod_path", None)
     doc = {"format": FORMAT, "version": 1, "app_version": _app_version(), "saved": time.time(), "project": d}
     tmp = path.with_name(path.name + ".tmp")
@@ -75,6 +81,16 @@ def read(path):
     pdir = store.PROJECTS / p["id"]
     for sub in ("media", "cache", "exports", "proxies"):
         (pdir / sub).mkdir(parents=True, exist_ok=True)
+    emb = p.pop("logo_embed", None)
+    logo = p["settings"].get("logo_file")
+    if logo and not (pdir / logo).is_file():
+        if emb:
+            import base64
+            rel = "media/" + "".join(ch for ch in emb["name"] if ch not in '\\/:*?"<>|')
+            (pdir / rel).write_bytes(base64.b64decode(emb["data"]))
+            p["settings"]["logo_file"] = rel
+        else:
+            p["settings"]["logo_file"] = None
     p["pod_path"] = str(path.resolve())
     store.save(p, write_pod=False)
     needs = []
