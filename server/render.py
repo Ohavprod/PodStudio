@@ -1,7 +1,7 @@
 """Audio mixdown and final multicam render with ffmpeg (streamselect + sendcmd + libass)."""
 import shutil
 from pathlib import Path
-from . import media, store, subtitles, edit, denoise, loudness
+from . import media, store, subtitles, edit, denoise, loudness, graphics
 
 FONTS = Path(__file__).resolve().parent.parent / "fonts"
 
@@ -308,12 +308,13 @@ def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progr
         ins = "[sc0]" + "".join(f"[{labels[k]}]" for k in order[1:])
         fc.append(f"{ins}streamselect@sel=inputs={len(order)}:map={first}[sel]")
     vlast = "sel"
-    if with_subs and s.get("sub_enabled") and p.get("subtitles"):
+    subs_on = bool(with_subs and s.get("sub_enabled") and p.get("subtitles"))
+    if subs_on or graphics.ass_events(p, W, H, t0, t1):
         fdir = cache / "fonts"
-        if not fdir.exists():
-            shutil.copytree(FONTS, fdir)
+        if not fdir.exists() or len(list(fdir.glob("*.ttf"))) < len(list(FONTS.glob("*.ttf"))):
+            shutil.copytree(FONTS, fdir, dirs_exist_ok=True)
         assfile = f"subs_{tag}.ass"
-        (cache / assfile).write_text(subtitles.to_ass(p, W, H, t0, t1), "utf-8")
+        (cache / assfile).write_text(subtitles.to_ass(p, W, H, t0, t1, include_subs=subs_on), "utf-8")
         fc.append(f"[sel]subtitles={assfile}:fontsdir=fonts[vs]")
         vlast = "vs"
     # audio
@@ -326,13 +327,22 @@ def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progr
         meas = loudness.measure(mix, t0, D, *tgt)
         af = loudness.filter_for(meas, *tgt) + ",aresample=48000"
     fc.append(f"[{ai}:a]{af},apad,atrim=0:{D:.4f}[aud]")
+    nxt = ai + 1
+    logo = s.get("logo_file")
+    lpath = store.path(p["id"], logo) if logo else None
+    lf = graphics.logo_filter(p, W, H, vlast, nxt, "vlogo") if lpath and lpath.exists() else None
+    if lf:
+        args += ["-i", str(lpath)]
+        fc.append(lf)
+        vlast = "vlogo"
+        nxt += 1
     fc.append(f"[{vlast}]trim=0:{D:.4f},setpts=PTS-STARTPTS[vmain]")
     vout, aout = "vmain", "aud"
     if with_intro and s.get("intro_file"):
         ipath = store.path(p["id"], s["intro_file"])
         if ipath.exists():
             info = media.probe(ipath)
-            ii = ai + 1
+            ii = nxt
             args += ["-i", str(ipath)]
             fc.append(f"[{ii}:v]{_fill(W, H)},fps={fps},format=yuv420p[iv]")
             if info["audio"]:

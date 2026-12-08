@@ -326,3 +326,26 @@ kbd{font-family:var(--mono);font-size:10.5px;background:var(--bg0);border:1px so
 @keyframes subfade{from{opacity:0}}
 .menu.float{inset:auto;min-width:220px;z-index:120}
 .tlhelp{display:flex;cursor:help}
+
+/* ---------- graphics ---------- */
+.stage .gfxl{position:absolute;inset:0;pointer-events:none;direction:rtl}
+.stage .gfxi{position:absolute;display:flex;flex-direction:column;gap:6px}
+.stage .gfxi.sel{outline:1.5px dashed #ffffff80;outline-offset:6px;border-radius:6px}
+.stage .glogo{position:absolute;height:auto}
+.gcards{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.gcard{border:1px solid var(--line2);background:var(--bg2);border-radius:14px;padding:6px 6px 8px;cursor:pointer;color:var(--mute);text-align:center}
+.gcard:hover{border-color:var(--acc);color:var(--text)}
+.gcard .pv{height:58px;border-radius:10px;position:relative;background:linear-gradient(135deg,#3b4a6b,#1b2438);margin-bottom:6px;overflow:hidden;direction:rtl}
+.gcard .pv .gfxi{position:absolute;gap:2px}
+.gcard b{font-size:12px}
+.sw{width:22px;height:22px;border-radius:50%;border:2px solid var(--bg1);box-shadow:0 0 0 1px var(--line2);cursor:pointer;padding:0}
+.sw.on{box-shadow:0 0 0 2px var(--acc)}
+input[type=color]{width:26px;height:26px;border:0;background:none;padding:0;cursor:pointer}
+.gitem{border:1px solid var(--line);border-radius:12px;margin-bottom:6px;background:var(--bg2)}
+.gitem.on{border-color:var(--acc)}
+.gitem .gh{display:flex;align-items:center;gap:8px;padding:8px 10px;cursor:pointer;min-width:0}
+.gitem .gh b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+.gitem .ged{display:grid;gap:8px;padding:0 10px 10px}
+.gitem textarea{height:auto;padding:6px 8px;resize:vertical;line-height:1.4}
+.gitem .tci input[type=text]{width:100px;font-family:var(--mono);font-size:11.5px;text-align:center}
+.gitem .tci .btn{opacity:1;width:26px;height:26px}

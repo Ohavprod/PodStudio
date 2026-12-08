@@ -1,6 +1,6 @@
 """Hebrew transcription (faster-whisper, ivrit-ai model) and subtitle building (SRT / styled ASS)."""
 import re
-from . import store
+from . import store, graphics
 
 FALLBACK_MODEL = "large-v3-turbo"
 _model_cache = {}
@@ -157,10 +157,10 @@ def _esc(t):
     return t.replace("\n", " ").replace("{", "(").replace("}", ")")
 
 
-def to_ass(p, W, H, t0=0.0, t1=None):
+def to_ass(p, W, H, t0=0.0, t1=None, include_subs=True):
     s = p["settings"]
     scale = min(W, H) / 1080
-    size = int(s["sub_size"] * scale)
+    size = int(s["sub_size"] * scale * graphics.FS_K)  # libass size = line height; the preview size is the em
     box = bool(s.get("sub_box"))
     box_speaker = box and s.get("sub_box_mode") == "speaker"
     outline = max(0, int(s["sub_outline"] * scale))
@@ -188,10 +188,10 @@ def to_ass(p, W, H, t0=0.0, t1=None):
             f"PlayResX: {W}\nPlayResY: {H}\n\n[V4+ Styles]\n"
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
             "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
-            "Alignment, MarginL, MarginR, MarginV, Encoding\n" + "\n".join(styles) +
+            "Alignment, MarginL, MarginR, MarginV, Encoding\n" + "\n".join(styles + [graphics.STYLE]) +
             "\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
     ev = []
-    for sub in p["subtitles"]:
+    for sub in (p["subtitles"] if include_subs else []):
         if sub["end"] <= t0 or (t1 is not None and sub["start"] >= t1):
             continue
         style = sub.get("speaker") if sub.get("speaker") in colors else "default"
@@ -211,4 +211,5 @@ def to_ass(p, W, H, t0=0.0, t1=None):
             continue
         a, b = sub["start"] - t0, sub["end"] - t0
         ev.append(f"Dialogue: 0,{_ts_ass(a)},{_ts_ass(b)},{style},,0,0,0,,{{{pos}{intro}}}\u200f{_esc(sub['text'])}\u200f")
+    ev += graphics.ass_events(p, W, H, t0, t1)
     return head + "\n".join(ev) + "\n"

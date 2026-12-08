@@ -68,6 +68,10 @@ const ICON = {
   full: I('<path d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4"/>'),
   news: I('<path d="M16 6h3a1 1 0 0 1 1 1v11a2 2 0 0 1-4 0V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v12a3 3 0 0 0 3 3h11M8 8h4M8 12h4M8 16h4"/>'),
   exit: I('<path d="M14 8V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2v-2M9 12h12l-3-3m0 6 3-3"/>'),
+  type: I('<path d="M4 20h3M14 20h7M6.9 15h6.9M10.2 6.3 16 20M5 20l6-16h2l7 16"/>'),
+  photo: I('<path d="M15 8h.01"/><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m3 16 5-5c.9-.9 2.1-.9 3 0l5 5M14 14l1-1c.9-.9 2.1-.9 3 0l3 3"/>'),
+  copy: I('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>'),
+  users: I('<circle cx="9" cy="7" r="4"/><path d="M3 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M16 3.1a4 4 0 0 1 0 7.8M21 21v-2a4 4 0 0 0-3-3.9"/>'),
   wave: I('<path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 7v10M21 12h0"/>'),
 };
 
@@ -92,7 +96,7 @@ const ask = (title, text, ok = 'המשך', danger = false) => modal({ title, tex
 /* ---------------- state & router ---------------- */
 const S = { p: null, player: null, tl: null, jobsSeen: {}, doneAt: {}, inT: null, outT: null, undo: [], redo: [] };
 window.addEventListener('hashchange', route);
-window.addEventListener('resize', debounce(() => { if (S.p && /\/(edit|subs)$/.test(location.hash)) route(); }, 300));
+window.addEventListener('resize', debounce(() => { if (S.p && /\/(edit|subs|gfx)$/.test(location.hash)) route(); }, 300));
 
 async function route() {
   const h = location.hash.replace(/^#\/?/, '').split('/');
@@ -108,7 +112,7 @@ async function route() {
 }
 
 /* ---------------- tool rail ---------------- */
-const RAIL = [['media', 'מדיה', 'media'], ['edit', 'עריכה', 'film'], ['subs', 'כתוביות', 'cc'], ['export', 'ייצוא', 'out']];
+const RAIL = [['media', 'מדיה', 'media'], ['edit', 'עריכה', 'film'], ['subs', 'כתוביות', 'cc'], ['gfx', 'גרפיקה', 'type'], ['export', 'ייצוא', 'out']];
 function curTab() { const h = location.hash.replace(/^#\/?/, '').split('/'); return h[0] === 'p' ? (h[2] || 'media') : h[0] === 'rec' ? 'rec' : 'home'; }
 function renderRail(h = location.hash.replace(/^#\/?/, '').split('/')) {
   const pid = h[0] === 'p' ? h[1] : (S.p?.id || S.lastPid);
@@ -232,7 +236,7 @@ async function showNews() {
 }
 function showKeys() {
   const K = [['Space', 'ניגון / עצירה'], ['J K L', 'אחורה · עצירה · קדימה'], ['← →', 'פריים (Shift: 5 שנ׳)'], ['1–9', 'החלפת מצלמה'], ['S', 'חיתוך'], ['Z', 'תקריב'], ['Del', 'מחיקת חיתוך'],
-    ['I / O', 'נקודות In / Out'], ['[ / ]', 'התחלה / סוף הכתובית בנקודת הניגון'], ['+ / −', 'זום בציר הזמן'], ['Ctrl+Z', 'ביטול'], ['Ctrl+Y', 'ביצוע מחדש'], ['Ctrl+S', 'שמירה'], ['Ctrl+Shift+S', 'שמירה בשם'], ['Ctrl+O', 'פתיחת קובץ'], ['Alt+1–4', 'מעבר בין המסכים']];
+    ['I / O', 'נקודות In / Out'], ['[ / ]', 'התחלה / סוף הכתובית בנקודת הניגון'], ['+ / −', 'זום בציר הזמן'], ['Ctrl+Z', 'ביטול'], ['Ctrl+Y', 'ביצוע מחדש'], ['Ctrl+S', 'שמירה'], ['Ctrl+Shift+S', 'שמירה בשם'], ['Ctrl+O', 'פתיחת קובץ'], ['Alt+1–5', 'מעבר בין המסכים']];
   infoModal('קיצורי מקלדת', `<div class="keys2">${K.map(([k, l]) => `${kb(k)}<span>${l}</span>`).join('')}</div>`);
 }
 
@@ -296,7 +300,7 @@ document.addEventListener('keydown', e => {
   if (mod && k === 'KeyO') { e.preventDefault(); openPod(); return; }
   if (mod && k === 'KeyN') { e.preventDefault(); newProject(); return; }
   if (mod && k === 'KeyE' && S.p?.sync) { e.preventDefault(); go('export'); return; }
-  if (e.altKey && /^Digit[1-4]$/.test(k) && (S.p || S.lastPid)) { e.preventDefault(); go(RAIL[+k.slice(5) - 1][0]); return; }
+  if (e.altKey && /^Digit[1-5]$/.test(k) && (S.p || S.lastPid)) { e.preventDefault(); go(RAIL[+k.slice(5) - 1][0]); return; }
   const typing = e.target.matches('input[type=text],input[type=search],input:not([type]),textarea') && !e.target.dataset.tc;
   if (mod && !typing && (k === 'KeyZ' || k === 'KeyY')) { e.preventDefault(); (k === 'KeyY' || e.shiftKey) ? redo() : undo(); return; }
   if (e.key === '?' && !typing) { showKeys(); }
@@ -326,10 +330,12 @@ async function loadP(pid) { S.p = await api('/api/projects/' + pid); return S.p;
 const saveP = debounce(async (fields) => { try { await api('/api/projects/' + S.p.id, 'PATCH', fields); } catch (e) { toast('שמירה נכשלה: ' + e.message); } }, 400);
 const saveSegs = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { segments: S.p.segments }), 500);
 const saveAct = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { activity_labels: S.p.activity.labels }), 500);
-const saveHist = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { segments: S.p.segments, subtitles: S.p.subtitles }), 300);
+const saveHist = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { segments: S.p.segments, subtitles: S.p.subtitles, graphics: S.p.graphics || [] }), 300);
+const saveGfx = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { graphics: S.p.graphics }), 400);
 const saveSubs = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { subtitles: S.p.subtitles }), 600);
 
 async function projectPage(pid, tab) {
+  loadGfxT().catch(() => { });
   if (tab === 'files') tab = 'media';
   if (!S.p || S.p.id !== pid) { S.inT = S.outT = null; S.undo = []; S.redo = []; }
   const p = await loadP(pid); S.lastPid = pid;
@@ -345,7 +351,7 @@ async function projectPage(pid, tab) {
   histButtons();
   $('#view').innerHTML = `<div class="ws"><div class="wsbody" id="tab"></div></div>`;
   $('#autoBtn').onclick = () => runSteps(['sync', 'speakers', 'mix', 'edit', 'subs']);
-  ({ media: mediaTab, edit: editTab, subs: subsTab, export: exportTab })[tab]?.();
+  ({ media: mediaTab, edit: editTab, subs: subsTab, gfx: gfxTab, export: exportTab })[tab]?.();
   pollJobs();
 }
 
@@ -525,6 +531,7 @@ class Player {
       v.src = `/files/${p.id}/${c.proxy || 'media:' + c.id}`;
       slot.appendChild(v); el.appendChild(slot); this.slots[c.id] = { slot, v, c, i };
     });
+    this.gfx = document.createElement('div'); this.gfx.className = 'gfxl'; el.appendChild(this.gfx);
     this.sub = document.createElement('div'); this.sub.className = 'sub'; el.appendChild(this.sub);
     this.audio = new Audio(`/files/${p.id}/cache/mix.m4a?v=${Date.now()}`); this.audio.preload = 'auto';
     this.audio.onerror = () => el.insertAdjacentHTML('beforeend', '<div class="nosrc">אין עדיין מיקס אודיו. מריצים "עריכה אוטומטית".</div>');
@@ -581,6 +588,7 @@ class Player {
     if (force || key !== this.lastKey) { this.layoutShot(seg); this.lastKey = key; }
     if (this.playing && !this.audioOnly && now - this.lastHeavy > 250) { this.lastHeavy = now; for (const s of Object.values(this.slots)) this.syncVid(s, t); }
     this.drawSub(t);
+    this.drawGfx(t);
     for (const cb of this.cbs) cb(t);
   }
   drawSub(t) {
@@ -601,6 +609,20 @@ class Player {
     Object.assign(this.sub.style, { display: 'block', top: (set.sub_pos * 100) + '%', ...look.css });
     this.sub.innerHTML = look.html;
     if (isNew && set.sub_anim && set.sub_anim !== 'none') { this.sub.classList.remove('a-pop', 'a-fade'); void this.sub.offsetWidth; this.sub.classList.add('a-' + set.sub_anim); }
+  }
+  drawGfx(t) {
+    const p = this.p, set = p.settings, T = S.gfxT; if (!T) return;
+    const act = (p.graphics || []).filter(g => t >= g.start && t < g.end);
+    const logo = set.logo_on && set.logo_file ? `${set.logo_file}|${set.logo_pos}|${set.logo_size}|${set.logo_opacity}` : '';
+    const key = act.map(g => JSON.stringify(g)).join('|') + logo + set.gfx_accent + (S.gfxSel || '');
+    if (key !== this.gfxKey) {
+      this.gfxKey = key; const sc = Math.min(this.w, this.h) / 1080;
+      let h = act.map(g => gfxHTML(g, sc, set.gfx_accent, T, g.id === S.gfxSel)).join('');
+      if (logo) { const m = Math.round(Math.min(this.w, this.h) * 0.045), pos = set.logo_pos || 'te';
+        h += `<img class="glogo" src="/files/${p.id}/${set.logo_file}" style="width:${this.w * (set.logo_size || 0.14)}px;opacity:${set.logo_opacity ?? 0.9};${pos.endsWith('s') ? 'right' : 'left'}:${m}px;${pos.startsWith('t') ? 'top' : 'bottom'}:${m}px">`; }
+      this.gfx.innerHTML = h;
+    }
+    $$('.gfxi', this.gfx).forEach((el, i) => { const g = act[i]; if (g) el.style.opacity = Math.max(0, Math.min(1, (t - g.start) / 0.25, (g.end - t) / 0.25)); });
   }
   destroy() { cancelAnimationFrame(this.raf); this.audio.pause(); this.audio.src = ''; for (const s of Object.values(this.slots)) { s.v.pause(); s.v.src = ''; } }
 }
@@ -889,15 +911,15 @@ function rr(c, x, y, w, h, r) { r = Math.min(r, w / 2, h / 2); c.beginPath(); c.
 /* ---------------- edit operations ---------------- */
 function rle(a) { const o = []; for (const x of a) { const l = o[o.length - 1]; if (l && l[0] === x) l[1]++; else o.push([x, 1]); } return o; }
 function unrle(o) { const a = []; for (const [x, n] of o) for (let i = 0; i < n; i++) a.push(x); return a; }
-function snap() { return JSON.stringify({ segments: S.p.segments, subtitles: S.p.subtitles, act: S.p.activity ? rle(S.p.activity.labels) : null }); }
+function snap() { return JSON.stringify({ segments: S.p.segments, subtitles: S.p.subtitles, graphics: S.p.graphics || [], act: S.p.activity ? rle(S.p.activity.labels) : null }); }
 function pushUndo() { if (!S.p) return; S.undo.push(snap()); if (S.undo.length > 150) S.undo.shift(); S.redo = []; histButtons(); }
 function histButtons() { const u = $('#bUndo'), r = $('#bRedo'); if (u) u.disabled = !S.undo.length; if (r) r.disabled = !S.redo.length; }
 function restore(json) {
-  const o = JSON.parse(json); S.p.segments = o.segments; S.p.subtitles = o.subtitles;
+  const o = JSON.parse(json); S.p.segments = o.segments; S.p.subtitles = o.subtitles; S.p.graphics = o.graphics || [];
   if (o.act && S.p.activity) { const l = unrle(o.act); if (l.join() !== S.p.activity.labels.join()) { S.p.activity.labels = l; saveAct(); } }
   saveHist(); histButtons();
   if (S.tl && S.player) { S.tl.sel = -1; S.player.frame(true); S.tl.draw(); refreshShotRows(); }
-  else if (S.player) { S.player.frame(true); if (typeof renderSubList === 'function' && $('#sublist')) renderSubList(); }
+  else if (S.player) { S.player.subKey = ''; S.player.frame(true); if ($('#sublist')) renderSubList(); if ($('#gfxlist')) gfxList(); }
 }
 function undo() { if (!S.p) return; const s = S.undo.pop(); if (!s) return toast('אין מה לבטל'); S.redo.push(snap()); restore(s); }
 function redo() { if (!S.p) return; const s = S.redo.pop(); if (!s) return toast('אין מה לבצע מחדש'); S.undo.push(snap()); restore(s); }
@@ -1237,6 +1259,115 @@ function renderSubList() {
   $$('[data-spk]').forEach(e => e.onchange = () => { pushUndo(); p.subtitles[+e.dataset.spk].speaker = e.value; saveSubs(); renderSubList(); S.player.frame(true); });
   $$('[data-rmsub]').forEach(e => e.onclick = () => { pushUndo(); p.subtitles.splice(+e.dataset.rmsub, 1); saveSubs(); renderSubList(); S.player.frame(true); });
   $$('[data-merge]').forEach(e => e.onclick = () => { const i = +e.dataset.merge, a = p.subtitles[i], b = p.subtitles[i + 1]; if (!b) return; pushUndo(); a.text += ' ' + b.text; a.end = b.end; p.subtitles.splice(i + 1, 1); saveSubs(); renderSubList(); S.player.frame(true); });
+}
+
+/* ---------------- graphics (text templates + logo) ---------------- */
+const GFX_COLORS = { navy: '#16223d', dark: '#0b0f17c7', white: '#ffffff', ink: '#11160a' };
+const ANCHORS = [['bs', 'ימין למטה'], ['bc', 'מרכז למטה'], ['be', 'שמאל למטה'], ['ts', 'ימין למעלה'], ['tc', 'מרכז למעלה'], ['te', 'שמאל למעלה'], ['c', 'אמצע המסך']];
+const gcol = (n, acc) => n === 'accent' ? acc : (GFX_COLORS[n] || n);
+function gfxHTML(g, sc, acc, T, sel) {
+  const t = T[g.template] || T.name, a = g.anchor || t.anchor, k = sc * (g.scale || 1);
+  const mx = 64 * sc, my = 90 * sc, texts = { title: g.text || '', sub: g.sub || '' };
+  const side = a.endsWith('s') ? 'flex-end' : a.endsWith('e') ? 'flex-start' : 'center';
+  const pos = [a.startsWith('t') ? `top:${my}px` : a === 'c' ? 'top:50%' : `bottom:${my}px`,
+    a.endsWith('s') ? `right:${mx}px` : a.endsWith('e') ? `left:${mx}px` : 'left:50%',
+    `transform:translate(${a.endsWith('s') || a.endsWith('e') ? 0 : '-50%'},${a === 'c' ? '-50%' : 0})`, `align-items:${side}`].join(';');
+  const parts = t.parts.filter(pt => texts[pt.role].trim()).map(pt => {
+    const r = pt.r === 'pill' ? '999px' : (pt.r || 0) * sc + 'px';
+    return `<div style="font:${({ 'Heebo Black': 900, 'Heebo ExtraBold': 800, 'Heebo Bold': 700 })[pt.font] || 400} ${pt.size * k}px/1.47 Heebo,sans-serif;color:${gcol(pt.fg, acc)};${pt.bg ? `background:${gcol(pt.bg, acc)};` : ''}padding:${(pt.py || 0) * sc}px ${(pt.px || 0) * sc}px;border-radius:${r};white-space:pre;text-align:center;${pt.shadow ? `text-shadow:0 ${pt.shadow * sc}px ${pt.shadow * 2 * sc}px #000b;` : ''}">${esc(texts[pt.role].split('\n').filter(x => x.trim()).join('\n'))}</div>`;
+  }).join('');
+  return parts ? `<div class="gfxi ${sel ? 'sel' : ''}" style="${pos}">${parts}</div>` : '<div class="gfxi"></div>';
+}
+async function loadGfxT() { if (!S.gfxT) S.gfxT = await api('/api/gfx_templates'); return S.gfxT; }
+function firstSpeech(p, sid) { const a = p.activity; if (!a) return null; const i = a.labels.indexOf(sid); return i < 0 ? null : i * a.hop; }
+async function gfxTab() {
+  const p = S.p, set = p.settings; p.graphics = p.graphics || [];
+  if (!p.sync) return needSync('גרפיקה');
+  const T = await loadGfxT();
+  $('#tab').innerHTML = `<div class="subgrid" style="grid-template-columns:1fr var(--gap) 440px">
+    <div class="panel"><div class="ph"><span class="t">תצוגה</span><span class="dim" id="gfxinfo"></span></div><div class="viewer"><div class="stage" id="stage"></div></div>${transportHTML()}</div>
+    <div class="gutter"></div>
+    <div class="panel"><div class="ph"><span class="t">גרפיקה</span><span class="spacer"></span>
+      <button class="btn sm" id="autoNames" title="כרטיס שם לכל דובר בפעם הראשונה שהוא מדבר" ${p.activity ? '' : 'disabled'}>${ICON.users} שמות הדוברים</button></div>
+      <div class="pb">
+        <details class="sec" open><summary>תבניות טקסט</summary><div class="in"><div class="gcards">${Object.entries(T).map(([id, t]) => `<button class="gcard" data-tpl="${id}" title="הוספה בנקודת הניגון"><div class="pv">${gfxHTML({ template: id, text: t.sample[0], sub: t.sample[1] || '', anchor: 'c' }, 0.26, set.gfx_accent, T)}</div><b>${t.label}</b></button>`).join('')}</div>
+          <div class="prop chk" style="margin-top:8px"><label>צבע הגרפיקה</label><div class="row">${['#c6f432', '#d4a84b', '#7FE3FF', '#FF9EC7', '#ffffff'].map(c => `<button class="sw ${set.gfx_accent === c ? 'on' : ''}" data-acc="${c}" style="background:${c}"></button>`).join('')}<input type="color" id="accPick" value="${set.gfx_accent || '#c6f432'}"></div></div></div></details>
+        <details class="sec" open><summary>בפרויקט <span class="dim" id="gfxcount">${p.graphics.length}</span></summary><div class="in" id="gfxlist"></div></details>
+        <details class="sec" ${set.logo_file ? 'open' : ''}><summary>לוגו</summary><div class="in">
+          <div class="row dropzone" id="logoDrop" data-kind="logo" style="border:1px dashed var(--line2);border-radius:12px;padding:8px 10px;min-height:52px;gap:10px">
+            ${set.logo_file ? `<img src="/files/${p.id}/${set.logo_file}" style="height:36px;max-width:120px;object-fit:contain"><span class="spacer"></span><button class="btn sm" id="pickLogo">החלפה…</button><button class="btn sm ico ghost danger" id="rmLogo" title="הסרה">${ICON.x}</button>`
+      : `<span class="dim">גוררים לכאן קובץ PNG של הלוגו, או</span><button class="btn sm" id="pickLogo">בחר…</button>`}</div>
+          ${set.logo_file ? `${chk('logo_on', 'להציג את הלוגו')}
+          <div class="prop chk"><label>מיקום</label><div class="segc" id="logoPos">${[['ts', 'ימין למעלה'], ['te', 'שמאל למעלה'], ['bs', 'ימין למטה'], ['be', 'שמאל למטה']].map(([v, l]) => `<button data-v="${v}" class="${(set.logo_pos || 'te') === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+          ${prop('logo_size', 'גודל', 0.05, 0.4, 0.01, v => Math.round(v * 100) + '%')}${prop('logo_opacity', 'שקיפות', 0.2, 1, 0.05, v => Math.round(v * 100) + '%')}` : ''}
+        </div></details>
+      </div></div></div><input type="file" id="fpick" hidden>`;
+  S.tl = null;
+  S.player = new Player($('#stage'), p);
+  bindTransport(); gfxList();
+  const add = (tpl, at, extra = {}) => {
+    const t = T[tpl], st = +(at ?? S.player.t).toFixed(2);
+    const g = { id: 'g' + Math.random().toString(36).slice(2, 8), kind: 'text', template: tpl, text: t.sample[0], sub: t.sample[1] || '', start: st, end: +Math.min(p.sync.duration, st + (tpl === 'title' ? 3 : 4.5)).toFixed(2), anchor: t.anchor, scale: 1, ...extra };
+    p.graphics.push(g); p.graphics.sort((a, b) => a.start - b.start); return g;
+  };
+  $$('[data-tpl]').forEach(b => b.onclick = () => {
+    pushUndo(); const tpl = b.dataset.tpl;
+    const sp = tpl === 'lower' || tpl === 'name' ? p.speakers.find(x => x.id === (subAtT(S.player.t)?.speaker)) || p.speakers[0] : null;
+    const g = add(tpl, null, sp ? { text: sp.name, sub: tpl === 'lower' ? 'תפקיד' : '' } : {});
+    S.gfxSel = g.id; saveGfx(); gfxList(); S.player.frame(true);
+  });
+  $('#autoNames').onclick = () => {
+    pushUndo(); let n = 0;
+    for (const sp of p.speakers) { const t = firstSpeech(p, sp.id); if (t == null) continue; if (p.graphics.some(g => g.template === 'lower' && g.text === sp.name)) continue; add('lower', Math.max(0, t + 0.3), { text: sp.name, sub: 'תפקיד' }); n++; }
+    saveGfx(); gfxList(); S.player.frame(true); toast(n ? `נוספו ${n} כרטיסי שם. כותבים את התפקיד בכל אחד` : 'כבר יש כרטיס שם לכל דובר');
+  };
+  const setAcc = c => { set.gfx_accent = c; saveP({ settings: { gfx_accent: c } }); $$('[data-acc]').forEach(b => b.classList.toggle('on', b.dataset.acc === c)); S.player.frame(true); };
+  $$('[data-acc]').forEach(b => b.onclick = () => setAcc(b.dataset.acc)); $('#accPick').oninput = e => setAcc(e.target.value);
+  const pick = () => { const f = $('#fpick'); f.accept = 'image/png,image/jpeg,image/webp,image/svg+xml'; f.onchange = () => uploadFiles([...f.files], 'logo', gfxReload); f.click(); };
+  $('#pickLogo').onclick = pick; bindDrop([$('#logoDrop')], files => uploadFiles(files, 'logo', gfxReload));
+  if ($('#rmLogo')) $('#rmLogo').onclick = async () => { await api('/api/projects/' + p.id, 'PATCH', { settings: { logo_file: null, logo_on: false } }); await loadP(p.id); gfxReload(); };
+  $$('#logoPos button').forEach(b => b.onclick = () => { set.logo_pos = b.dataset.v; saveP({ settings: { logo_pos: b.dataset.v } }); $$('#logoPos button').forEach(x => x.classList.toggle('on', x === b)); S.player.frame(true); });
+  bindSettings(() => S.player.frame(true));
+}
+function gfxReload() { if (S.player) { S.player.destroy(); S.player = null; } gfxTab(); }
+function subAtT(t) { return S.p.subtitles.find(s => t >= s.start && t < s.end); }
+function gfxList() {
+  const p = S.p, T = S.gfxT, box = $('#gfxlist'); if (!box) return;
+  if ($('#gfxcount')) $('#gfxcount').textContent = p.graphics.length;
+  if (!p.graphics.length) { box.innerHTML = '<div class="dim" style="font-size:12px">עוד אין גרפיקה. לוחצים על תבנית כדי להוסיף אותה בנקודת הניגון.</div>'; return; }
+  box.innerHTML = p.graphics.map((g, i) => {
+    const t = T[g.template] || T.name, on = g.id === S.gfxSel, two = t.parts.some(x => x.role === 'sub'), multi = g.template === 'title' || g.template === 'quote';
+    return `<div class="gitem ${on ? 'on' : ''}" data-g="${i}"><div class="gh"><span class="tag">${t.label}</span><b dir="auto">${esc((g.text || '').split('\n')[0])}</b><span class="spacer"></span><span class="mono dim" style="font-size:11px">${tcs(g.start)}–${tcs(g.end)}</span></div>
+      ${on ? `<div class="ged">
+        ${multi ? `<textarea data-f="text" rows="2">${esc(g.text)}</textarea>` : `<input type="text" data-f="text" value="${esc(g.text)}" placeholder="טקסט">`}
+        ${two ? `<input type="text" data-f="sub" value="${esc(g.sub || '')}" placeholder="${g.template === 'title' ? 'שורה קטנה מעל' : 'תפקיד / שורה שנייה'}">` : ''}
+        <div class="row"><div class="tci"><button class="btn sm ico ghost" data-here="start" title="התחלה בנקודת הניגון">${ICON.flag}</button><input type="text" dir="ltr" data-tc="g" data-w="start" value="${tc(g.start)}"></div><span class="dim">עד</span>
+          <div class="tci"><button class="btn sm ico ghost" data-here="end" title="סוף בנקודת הניגון">${ICON.flag}</button><input type="text" dir="ltr" data-tc="g" data-w="end" value="${tc(g.end)}"></div></div>
+        <div class="row"><select data-f="anchor" style="flex:1">${ANCHORS.map(([v, l]) => `<option value="${v}" ${(g.anchor || t.anchor) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+          <select data-f="template" style="flex:1">${Object.entries(T).map(([k, x]) => `<option value="${k}" ${g.template === k ? 'selected' : ''}>${x.label}</option>`).join('')}</select></div>
+        <div class="prop"><label>גודל</label><input type="range" min="0.6" max="1.8" step="0.05" value="${g.scale || 1}" data-f="scale"><span class="v">${Math.round((g.scale || 1) * 100)}%</span></div>
+        <div class="row"><button class="btn sm" data-act="dup">${ICON.copy} שכפול</button><span class="spacer"></span><button class="btn sm danger" data-act="del">${ICON.trash} מחיקה</button></div></div>` : ''}</div>`;
+  }).join('');
+  $$('.gitem .gh', box).forEach(h => h.onclick = () => { const g = p.graphics[+h.parentElement.dataset.g]; S.gfxSel = S.gfxSel === g.id ? null : g.id; if (S.gfxSel) S.player.seek(g.start + 0.3); gfxList(); S.player.frame(true); });
+  const it = $('.gitem.on', box); if (!it) return;
+  const g = p.graphics[+it.dataset.g];
+  const changed = () => { saveGfx(); S.player.frame(true); $('.gitem.on .gh b').textContent = (g.text || '').split('\n')[0]; };
+  $$('[data-f]', it).forEach(el => {
+    const f = el.dataset.f;
+    el.addEventListener('focus', () => { el._h = false; });
+    const ev = el.tagName === 'SELECT' ? 'onchange' : 'oninput';
+    el[ev] = () => {
+      if (!el._h) { pushUndo(); el._h = el.tagName !== 'SELECT' && el.type !== 'range'; }
+      g[f] = el.type === 'range' ? +el.value : el.value;
+      if (el.type === 'range') el.nextElementSibling.textContent = Math.round(el.value * 100) + '%';
+      changed(); if (f === 'template') { g.anchor = S.gfxT[g.template].anchor; gfxList(); }
+    };
+  });
+  const setT = (w, t) => { if (isNaN(t)) return; t = Math.max(0, Math.min(p.sync.duration, Math.round(t * 100) / 100)); if (w === 'start') g.start = Math.min(t, g.end - 0.3); else g.end = Math.max(t, g.start + 0.3); p.graphics.sort((a, b) => a.start - b.start); saveGfx(); gfxList(); S.player.seek(w === 'start' ? g.start + 0.3 : g.end - 0.1); };
+  $$('[data-tc]', it).forEach(e => { e.onchange = () => { pushUndo(); setT(e.dataset.w, parseTC(e.value)); }; e.onkeydown = ev => { if (ev.key === 'Enter') e.blur(); }; });
+  $$('[data-here]', it).forEach(b => b.onclick = () => { pushUndo(); setT(b.dataset.here, S.player.t); });
+  $('[data-act=dup]', it).onclick = () => { pushUndo(); const c = { ...g, id: 'g' + Math.random().toString(36).slice(2, 8), start: g.end, end: Math.min(p.sync.duration, g.end + (g.end - g.start)) }; p.graphics.push(c); p.graphics.sort((a, b) => a.start - b.start); S.gfxSel = c.id; saveGfx(); gfxList(); S.player.seek(c.start + 0.3); };
+  $('[data-act=del]', it).onclick = () => { pushUndo(); p.graphics.splice(p.graphics.indexOf(g), 1); S.gfxSel = null; saveGfx(); gfxList(); S.player.frame(true); };
 }
 
 /* ---------------- export tab ---------------- */
