@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BUILD = ROOT / "build"
 WIN = sys.platform == "win32"
 VERSION = (ROOT / "VERSION").read_text().strip()
-FFMPEG_URL = os.environ.get("FFMPEG_URL", "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip")
+FFMPEG_URL = os.environ.get("FFMPEG_URL")  # default: newest release build from github.com/BtbN/FFmpeg-Builds
 
 
 def run(cmd, **kw):
@@ -45,23 +45,51 @@ def copy_web():
     run([npx, "--yes", "terser@5", str(js), "--compress", "--mangle", "--output", str(js)])
 
 
+def _get(url, tries=4):
+    import time
+    hdr = {"User-Agent": "PodStudio-build"}
+    if os.environ.get("GITHUB_TOKEN") and "api.github.com" in url:
+        hdr["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
+    for i in range(tries):
+        try:
+            return urllib.request.urlopen(urllib.request.Request(url, headers=hdr), timeout=300).read()
+        except Exception as e:
+            if i == tries - 1:
+                raise
+            print("retrying after:", e, flush=True)
+            time.sleep(10 * (i + 1))
+
+
+def _ffmpeg_url():
+    """Newest numbered release (e.g. ffmpeg-n8.0-latest-win64-gpl-8.0.zip) from BtbN's builds."""
+    import json, re
+    rel = json.loads(_get("https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest"))
+    best = None
+    for a in rel["assets"]:
+        m = re.fullmatch(r"ffmpeg-n(\d+)\.(\d+)-latest-win64-gpl-\d+\.\d+\.zip", a["name"])
+        if m and (best is None or (int(m[1]), int(m[2])) > best[0]):
+            best = ((int(m[1]), int(m[2])), a["browser_download_url"])
+    assert best, "no ffmpeg build found"
+    return best[1]
+
+
 def get_ffmpeg():
     dst = BUILD / "ffmpeg"
     if (dst / "ffmpeg.exe").exists():
         return
     shutil.rmtree(dst, ignore_errors=True)
     dst.mkdir(parents=True)
-    print("downloading", FFMPEG_URL, flush=True)
-    req = urllib.request.Request(FFMPEG_URL, headers={"User-Agent": "PodStudio-build"})
-    z = zipfile.ZipFile(io.BytesIO(urllib.request.urlopen(req, timeout=300).read()))
+    url = FFMPEG_URL or _ffmpeg_url()
+    print("downloading", url, flush=True)
+    z = zipfile.ZipFile(io.BytesIO(_get(url)))
     for n in z.namelist():
         base = n.rsplit("/", 1)[-1]
-        if n.endswith(("/bin/ffmpeg.exe", "/bin/ffprobe.exe")) or base in ("LICENSE", "README.txt"):
+        if n.endswith(("/bin/ffmpeg.exe", "/bin/ffprobe.exe")) or base in ("LICENSE", "LICENSE.txt"):
             (dst / (base if base != "LICENSE" else "LICENSE.txt")).write_bytes(z.read(n))
     (dst / "SOURCE.txt").write_text(
         "PodStudio runs FFmpeg (https://ffmpeg.org) as a separate program. It is licensed under the GNU GPL v3,\n"
-        "see LICENSE.txt. This build comes from " + FFMPEG_URL + "\n"
-        "Source code: https://ffmpeg.org/download.html and https://www.gyan.dev/ffmpeg/builds/\n", "utf-8")
+        "see LICENSE.txt. This build comes from " + url + "\n"
+        "Source code: https://ffmpeg.org/download.html and https://github.com/BtbN/FFmpeg-Builds\n", "utf-8")
     assert (dst / "ffmpeg.exe").exists() and (dst / "ffprobe.exe").exists(), "ffmpeg download incomplete"
 
 

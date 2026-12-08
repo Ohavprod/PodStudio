@@ -46,6 +46,8 @@ jobs:
           pip install -r requirements.txt nuitka pyinstaller
           choco install innosetup -y --no-progress
       - name: Build
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python packaging/build.py
       - name: Self-test the bundled app
         shell: pwsh
