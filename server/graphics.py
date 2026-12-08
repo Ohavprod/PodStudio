@@ -7,6 +7,8 @@ The browser preview uses the same template table (served by /api/gfx_templates).
 from functools import lru_cache
 from pathlib import Path
 
+from . import fonts
+
 FONTS = Path(__file__).resolve().parent.parent / "fonts"
 FONT_FILES = {"Heebo Black": "Heebo-Black.ttf", "Heebo ExtraBold": "Heebo-ExtraBold.ttf",
               "Heebo Bold": "Heebo-Bold.ttf", "Heebo Regular": "Heebo-Regular.ttf"}
@@ -42,14 +44,17 @@ TEMPLATES = {
 ANCHORS = ("bs", "bc", "be", "ts", "tc", "te", "c")
 
 
-def color(name, accent):
-    return {"accent": accent, "navy": NAVY, "dark": DARK, "white": WHITE, "ink": INK}.get(name, name)
+def color(name, accent, s=None):
+    """Template colour names -> hex. navy/white follow the user's box / text colours (settings gfx_bg / gfx_fg)."""
+    s = s or {}
+    return {"accent": accent, "navy": s.get("gfx_bg") or NAVY, "dark": DARK, "white": s.get("gfx_fg") or WHITE,
+            "ink": INK}.get(name, name)
 
 
 @lru_cache(maxsize=8)
 def _metrics(font):
     from fontTools.ttLib import TTFont
-    f = TTFont(str(FONTS / FONT_FILES.get(font, "Heebo-Bold.ttf")), lazy=True)
+    f = TTFont(str(fonts.path_of(font)), lazy=True)
     cmap = f.getBestCmap()
     hmtx = f["hmtx"].metrics
     upm = f["head"].unitsPerEm
@@ -68,7 +73,7 @@ def text_width(text, font, size):
     return w * size / upm
 
 
-def layout(g, W, H, accent):
+def layout(g, W, H, accent, s=None):
     """Boxes for one graphic: [(x, y, w, h, part, lines, fg, bg)] in output pixels."""
     t = TEMPLATES.get(g.get("template")) or TEMPLATES["name"]
     sc = min(W, H) / 1080
@@ -82,9 +87,10 @@ def layout(g, W, H, accent):
         lines = [ln for ln in raw.split("\n") if ln.strip()] or [raw]
         size = part["size"] * sc * float(g.get("scale") or 1)
         px, py = part.get("px", 0) * sc, part.get("py", 0) * sc
-        w = max(text_width(ln, part["font"], size) for ln in lines) + 2 * px
-        h = len(lines) * size * LINE_H + 2 * py
-        boxes.append([w, h, part, lines, size])
+        font = (s or {}).get("gfx_font") or part["font"]
+        w = max(text_width(ln, font, size) for ln in lines) + 2 * px
+        h = len(lines) * size * fonts.font_k(font) + 2 * py
+        boxes.append([w, h, {**part, "font": font}, lines, size])
     if not boxes:
         return []
     bw = max(b[0] for b in boxes)
@@ -110,7 +116,7 @@ def layout(g, W, H, accent):
             x = x0
         else:
             x = x0 + (bw - w) / 2
-        out.append((x, y, w, h, part, lines, size, color(part["fg"], accent), color(part["bg"], accent) if part["bg"] else None))
+        out.append((x, y, w, h, part, lines, size, color(part["fg"], accent, s), color(part["bg"], accent, s) if part["bg"] else None))
         y += h + gap
     return out
 
@@ -182,7 +188,7 @@ def ass_events(p, W, H, t0=0.0, t1=None):
             continue
         a, b = _ts(g["start"] - t0), _ts(g["end"] - t0)
         fi = int(FADE * 1000)
-        for x, y, w, h, part, lines, size, fg, bg in layout(g, W, H, accent):
+        for x, y, w, h, part, lines, size, fg, bg in layout(g, W, H, accent, p["settings"]):
             if bg:
                 alpha = "&H30&" if part["bg"] == "dark" else "&H00&"
                 r = h / 2 if part.get("r") == "pill" else part.get("r", 12) * min(W, H) / 1080
@@ -191,7 +197,7 @@ def ass_events(p, W, H, t0=0.0, t1=None):
             sh = part.get("shadow", 0) * min(W, H) / 1080
             text = "\\N".join("\u200f" + ln.replace("{", "(").replace("}", ")") + "\u200f" for ln in lines)
             ev.append(f"Dialogue: 2,{a},{b},gfx,,0,0,0,,{{\\an5\\pos({x + w / 2:.1f},{y + h / 2:.1f})\\fn{part['font']}"
-                      f"\\fs{size * FS_K:.1f}\\c{_ass_c(fg)}\\bord0\\shad{sh:.1f}\\4c&H000000&\\4a&H70&\\fad({fi},{fi})}}{text}")
+                      f"\\fs{size * fonts.font_k(part['font']):.1f}\\c{_ass_c(fg)}\\bord0\\shad{sh:.1f}\\4c&H000000&\\4a&H70&\\fad({fi},{fi})}}{text}")
     return ev
 
 

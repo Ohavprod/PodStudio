@@ -1,6 +1,6 @@
 """Hebrew transcription (faster-whisper, ivrit-ai model) and subtitle building (SRT / styled ASS)."""
 import re
-from . import store, graphics
+from . import store, graphics, fonts
 
 FALLBACK_MODEL = "large-v3-turbo"
 _model_cache = {}
@@ -160,14 +160,23 @@ def _esc(t):
 def to_ass(p, W, H, t0=0.0, t1=None, include_subs=True):
     s = p["settings"]
     scale = min(W, H) / 1080
-    size = int(s["sub_size"] * scale * graphics.FS_K)  # libass size = line height; the preview size is the em
+    font = s.get("sub_font") or "Heebo ExtraBold"
+    size = round(s["sub_size"] * scale * fonts.font_k(font), 1)  # libass size = line height; the preview size is the em
     box = bool(s.get("sub_box"))
     box_speaker = box and s.get("sub_box_mode") == "speaker"
     outline = max(0, int(s["sub_outline"] * scale))
     shadow = max(0, int(float(s.get("sub_shadow") or 0) * scale))
     y = int(H * s["sub_pos"])
-    font = s.get("sub_font") or "Heebo ExtraBold"
-    white_text = s.get("sub_color") == "white"
+    mg = max(8, round(40 * scale))  # side margins scale with the frame, like the preview
+    box_custom = box and s.get("sub_box_mode") == "custom"
+    ol_c = _ass_color(s.get("sub_ol_col") or "#000000")
+
+    def txt(col):  # text colour: the speaker's, white, or the user's own
+        m = s.get("sub_color")
+        return "#FFFFFF" if m == "white" else (s.get("sub_fg") or "#FFFFFF") if m == "custom" else col
+
+    def hlc(col):  # colour of the word being spoken
+        return s.get("sub_hl_col") or hl_color(col)
     anim = s.get("sub_anim") or "pop"
     hl = bool(s.get("sub_hl"))
     styles = []
@@ -175,15 +184,15 @@ def to_ass(p, W, H, t0=0.0, t1=None, include_subs=True):
     for sid, col in list(colors.items()) + [("default", "#FFFFFF")]:
         if box:
             # BorderStyle 3: an opaque box drawn in OutlineColour; Outline = box padding
-            text_c = "#111111" if box_speaker else ("#FFFFFF" if white_text else col)
-            box_c = _ass_color(col) if box_speaker else "&H40000000"
+            text_c = "#111111" if box_speaker else txt(col)
+            box_c = _ass_color(col) if box_speaker else _ass_color(s.get("sub_box_col") or "#000000") if box_custom else "&H40000000"
             pad = max(4, int(14 * scale))
             styles.append(f"Style: {sid},{font},{size},{_ass_color(text_c)},&H000000FF,{box_c},&H80000000,"
-                          f"0,0,0,0,100,100,0,0,3,{pad},0,5,40,40,40,-1")  # -1: libass picks the base direction (RTL) so coloured words stay in order
+                          f"0,0,0,0,100,100,0,0,3,{pad},0,5,{mg},{mg},{mg},-1")  # -1: libass picks the base direction (RTL) so coloured words stay in order
         else:
-            text_c = "#FFFFFF" if white_text else col
-            styles.append(f"Style: {sid},{font},{size},{_ass_color(text_c)},&H000000FF,&H00000000,&H90000000,"
-                          f"0,0,0,0,100,100,0,0,1,{outline},{shadow},5,40,40,40,-1")
+            text_c = txt(col)
+            styles.append(f"Style: {sid},{font},{size},{_ass_color(text_c)},&H000000FF,{ol_c},&H90000000,"
+                          f"0,0,0,0,100,100,0,0,1,{outline},{shadow},5,{mg},{mg},{mg},-1")
     head = ("[Script Info]\nScriptType: v4.00+\nWrapStyle: 0\nScaledBorderAndShadow: yes\n"
             f"PlayResX: {W}\nPlayResY: {H}\n\n[V4+ Styles]\n"
             "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
@@ -203,8 +212,8 @@ def to_ass(p, W, H, t0=0.0, t1=None, include_subs=True):
                  "slide": r"\fad(140,0)"}.get(anim, "")
         if anim == "words" and not box:  # words appear one by one; hidden words keep their place
             col = colors.get(sub.get("speaker"), "#FFFFFF")
-            hc = _ass_color(hl_color(col)) if hl else None
-            base = _ass_color("#FFFFFF" if white_text else col)
+            hc = _ass_color(hlc(col)) if hl else None
+            base = _ass_color(txt(col))
             words = word_times(sub)
             for i, (w, a, b) in enumerate(words):
                 if b <= t0:
@@ -220,8 +229,8 @@ def to_ass(p, W, H, t0=0.0, t1=None, include_subs=True):
                           f"{{\\pos({W // 2},{y})}}\u200f{' '.join(parts)}\u200f")
             continue
         if hl and not box:
-            hc = _ass_color(hl_color(colors.get(sub.get("speaker"), "#FFFFFF")))
-            base = _ass_color("#FFFFFF" if white_text else colors.get(sub.get("speaker"), "#FFFFFF"))
+            hc = _ass_color(hlc(colors.get(sub.get("speaker"), "#FFFFFF")))
+            base = _ass_color(txt(colors.get(sub.get("speaker"), "#FFFFFF")))
             words = word_times(sub)
             for i, (w, a, b) in enumerate(words):
                 if b <= t0:

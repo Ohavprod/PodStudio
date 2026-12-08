@@ -30,6 +30,13 @@ def _tracks(p):
     return tracks
 
 
+def _chans(a):
+    """(mapped, [(channel, speaker)] still audible): channels muted on the timeline (ch_muted) are left out."""
+    cm = a.get("ch_muted") or []
+    mapped = [(i, sid) for i, sid in enumerate(a.get("channel_map") or []) if sid]
+    return bool(mapped), [(i, sid) for i, sid in mapped if not (i < len(cm) and cm[i])]
+
+
 def _align_filters(p, a):
     st = _src(p, a["id"])
     f = []
@@ -50,11 +57,12 @@ def _align_filters(p, a):
 def _raw_mix(p, out, codec, progress):
     dur = p["sync"]["duration"]
     args, chains = [], []
-    tracks = _tracks(p)
+    tracks = [a for a in _tracks(p) if not (_chans(a)[0] and not _chans(a)[1])] or _tracks(p)[:1]
     for k, a in enumerate(tracks):
         args += ["-i", str(store.media_path(p, a))]
         f = []
-        used = [i for i, s in enumerate(a.get("channel_map") or []) if s]
+        mapped, audible = _chans(a)
+        used = [i for i, _ in audible] if mapped and audible else [i for i, s in enumerate(a.get("channel_map") or []) if s]
         if used:  # mapped mic channels -> summed to the center
             expr = "+".join(f"c{i}" for i in used)
             f.append(f"pan=stereo|c0={expr}|c1={expr}")
@@ -100,8 +108,9 @@ def stem_keys(p):
     out, seen = [], set()
     names = {sp["id"]: sp["name"] for sp in p["speakers"]}
     for a in _tracks(p):
-        used = [sid for sid in (a.get("channel_map") or []) if sid]
-        keys = [(sid, names.get(sid, sid)) for sid in used] if used else [(f"trk:{a['id']}", a["name"])]
+        mapped, audible = _chans(a)
+        used = [sid for _, sid in audible]
+        keys = [(sid, names.get(sid, sid)) for sid in used] if mapped else [(f"trk:{a['id']}", a["name"])]
         for k, label in keys:
             if k not in seen:
                 seen.add(k); out.append((k, label))
@@ -123,8 +132,8 @@ def process_audio(p, progress=lambda x: None, clean=True, t0=0.0, t1=None, mix_o
     total = int((t1 - t0) * SR)
     streams = []
     for a in _tracks(p):
-        used = [(i, sid) for i, sid in enumerate(a.get("channel_map") or []) if sid]
-        parts = [(f"pan=mono|c0=c{i}", sid) for i, sid in used] if used else \
+        mapped, used = _chans(a)
+        parts = [(f"pan=mono|c0=c{i}", sid) for i, sid in used] if mapped else \
                 [("aformat=channel_layouts=mono", f"trk:{a['id']}")]
         for first, key in parts:
             f = [first]
@@ -316,9 +325,11 @@ def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progr
         fdir = cache / "fonts"
         if not fdir.exists() or len(list(fdir.glob("*.ttf"))) < len(list(FONTS.glob("*.ttf"))):
             shutil.copytree(FONTS, fdir, dirs_exist_ok=True)
+        from . import fonts as _fonts
+        _fonts.copy_to(fdir)  # fonts the user installed (Google Fonts / own files)
         assfile = f"subs_{tag}.ass"
         (cache / assfile).write_text(subtitles.to_ass(p, W, H, t0, t1, include_subs=subs_on), "utf-8")
-        fc.append(f"[{vlast}]subtitles={assfile}:fontsdir=fonts[vs]")
+        fc.append(f"[{vlast}]ass={assfile}:fontsdir=fonts[vs]")  # the ass filter reads the file as written (the subtitles filter re-wraps lines)
         vlast = "vs"
     # audio
     mix = cache / "mix.wav"
