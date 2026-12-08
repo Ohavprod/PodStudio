@@ -21,6 +21,13 @@ function tc(t, frac = true) {
   return `${p(h)}:${p(m)}:${p(s)}${frac ? ':' + p(f) : ''}`;
 }
 const tcs = t => tc(t, false).replace(/^00:/, '');
+/* numpad keys behave like the main keys (NumLock on: digits; NumLock off: arrows/Home/End/Delete) */
+function keyCode(e) {
+  const c = e.code || ''; if (!c.startsWith('Numpad')) return c;
+  if (/^(Arrow\w+|Home|End|Delete|Insert|PageUp|PageDown)$/.test(e.key)) return e.key;
+  const d = c.slice(6); if (/^\d$/.test(d)) return 'Digit' + d;
+  return ({ Enter: 'Enter', Decimal: 'Period' })[d] || c;
+}
 function debounce(fn, ms) { let id; return (...a) => { clearTimeout(id); id = setTimeout(() => fn(...a), ms); }; }
 
 const I = (d, extra = '') => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" ${extra}>${d}</svg>`;
@@ -73,6 +80,11 @@ const ICON = {
   copy: I('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>'),
   users: I('<circle cx="9" cy="7" r="4"/><path d="M3 21v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M16 3.1a4 4 0 0 1 0 7.8M21 21v-2a4 4 0 0 0-3-3.9"/>'),
   popout: I('<path d="M12 6H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6M11 13l9-9M15 4h5v5"/>'),
+  eye: I('<path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0"/><path d="M21 12c-2.4 4 -5.4 6 -9 6c-3.6 0 -6.6 -2 -9 -6c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6"/>'),
+  eyeoff: I('<path d="M10.585 10.587a2 2 0 0 0 2.829 2.828"/><path d="M16.681 16.673a8.717 8.717 0 0 1 -4.681 1.327c-3.6 0 -6.6 -2 -9 -6c1.272 -2.12 2.712 -3.678 4.32 -4.674m2.86 -1.146a9.055 9.055 0 0 1 1.82 -.18c3.6 0 6.6 2 9 6c-.666 1.11 -1.379 2.067 -2.138 2.87"/><path d="M3 3l18 18"/>'),
+  vol: I('<path d="M15 8a5 5 0 0 1 0 8"/><path d="M17.7 5a9 9 0 0 1 0 14"/><path d="M6 15h-2a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1h2l3.5 -4.5a.8 .8 0 0 1 1.5 .5v14a.8 .8 0 0 1 -1.5 .5l-3.5 -4.5"/>'),
+  voloff: I('<path d="M6 15h-2a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1h2l3.5 -4.5a.8 .8 0 0 1 1.5 .5v14a.8 .8 0 0 1 -1.5 .5l-3.5 -4.5"/><path d="M16 10l4 4m0 -4l-4 4"/>'),
+  move: I('<path d="M18 9l3 3l-3 3"/><path d="M15 12h6"/><path d="M6 9l-3 3l3 3"/><path d="M3 12h6"/><path d="M9 18l3 3l3 -3"/><path d="M12 15v6"/><path d="M15 6l-3 -3l-3 3"/><path d="M12 3v6"/>'),
   star: I('<path d="m12 17.8-6.2 3.2 1.2-6.9-5-4.9 6.9-1L12 2l3.1 6.2 6.9 1-5 4.9 1.2 6.9z" fill="currentColor" stroke="none"/>'),
   bolt: I('<path d="M13 3v7h6l-8 11v-7H5z"/>'),
   wave: I('<path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 7v10M21 12h0"/>'),
@@ -350,7 +362,7 @@ async function saveAs(path) {
   projectPage(S.p.id, tab);
 }
 document.addEventListener('keydown', e => {
-  const mod = e.ctrlKey || e.metaKey, k = e.code;
+  const mod = e.ctrlKey || e.metaKey, k = keyCode(e);
   if (e.key === 'Escape') closeMenus();
   if ($('.modalbg')) return;
   if (mod && k === 'KeyS') { e.preventDefault(); if (e.shiftKey) { if (S.p) saveAs(); } else saveNow(); return; }
@@ -385,6 +397,8 @@ async function checkUpdate(manual) {
 /* ---------------- project shell ---------------- */
 async function loadP(pid) { S.p = await api('/api/projects/' + pid); return S.p; }
 const saveP = debounce(async (fields) => { try { await api('/api/projects/' + S.p.id, 'PATCH', fields); } catch (e) { toast('שמירה נכשלה: ' + e.message); } }, 400);
+const saveSet = (() => { let acc = {}; const f = debounce(() => { const a = acc; acc = {}; api('/api/projects/' + S.p.id, 'PATCH', { settings: a }).catch(e => toast('שמירה נכשלה: ' + e.message)); }, 300); return o => { Object.assign(S.p.settings, o); Object.assign(acc, o); f(); }; })();
+const saveSpk = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { speakers: S.p.speakers }), 500);
 const saveSegs = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { segments: S.p.segments }), 500);
 const saveAct = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { activity_labels: S.p.activity.labels }), 500);
 const saveHist = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { segments: S.p.segments, subtitles: S.p.subtitles, graphics: S.p.graphics || [] }), 300);
@@ -666,11 +680,12 @@ class Player {
     this.subKey = key;
     Object.assign(this.sub.style, { display: 'block', top: (set.sub_pos * 100) + '%', ...look.css });
     this.sub.innerHTML = look.html;
-    if (isNew && set.sub_anim && set.sub_anim !== 'none') { this.sub.classList.remove('a-pop', 'a-fade'); void this.sub.offsetWidth; this.sub.classList.add('a-' + set.sub_anim); }
+    if (isNew && set.sub_anim && !['none', 'words'].includes(set.sub_anim)) { this.sub.classList.remove('a-pop', 'a-fade', 'a-bounce', 'a-slide'); void this.sub.offsetWidth; this.sub.classList.add('a-' + set.sub_anim); }
   }
   drawGfx(t) {
     const p = this.p, set = p.settings, T = S.gfxT; if (!T) return;
-    const act = (p.graphics || []).filter(g => t >= g.start && t < g.end);
+    this.el.classList.toggle('voff', !!set.video_off);
+    const act = set.gfx_off ? [] : [...(p.graphics || []), ...spkCards(p)].filter(g => t >= g.start && t < g.end);
     const logo = set.logo_on && set.logo_file ? `${set.logo_file}|${set.logo_pos}|${set.logo_size}|${set.logo_opacity}` : '';
     const key = act.map(g => JSON.stringify(g)).join('|') + logo + set.gfx_accent + (S.gfxSel || '');
     if (key !== this.gfxKey) {
@@ -687,12 +702,13 @@ class Player {
 /* ---------------- subtitle styles ---------------- */
 const SUB_FONTS = { 'Heebo Black': 900, 'Heebo ExtraBold': 800, 'Heebo Bold': 700, 'Heebo Regular': 400 };
 const SUB_PRESETS = [
-  ['classic', 'קלאסי', { sub_font: 'Heebo ExtraBold', sub_outline: 5, sub_shadow: 0, sub_box: false, sub_box_mode: 'dark', sub_color: 'speaker', sub_hl: false, sub_anim: 'pop', sub_size: 90, sub_pos: 0.70 }],
-  ['shorts', 'שורטס', { sub_font: 'Heebo Black', sub_outline: 8, sub_shadow: 4, sub_box: false, sub_box_mode: 'dark', sub_color: 'white', sub_hl: true, sub_anim: 'pop', sub_size: 108, sub_pos: 0.64 }],
-  ['box', 'קופסה', { sub_font: 'Heebo Bold', sub_outline: 0, sub_shadow: 0, sub_box: true, sub_box_mode: 'dark', sub_color: 'speaker', sub_hl: false, sub_anim: 'fade', sub_size: 78, sub_pos: 0.78 }],
-  ['tag', 'תווית צבע', { sub_font: 'Heebo Black', sub_outline: 0, sub_shadow: 0, sub_box: true, sub_box_mode: 'speaker', sub_color: 'speaker', sub_hl: false, sub_anim: 'pop', sub_size: 86, sub_pos: 0.72 }],
-  ['minimal', 'מינימלי', { sub_font: 'Heebo Bold', sub_outline: 0, sub_shadow: 6, sub_box: false, sub_box_mode: 'dark', sub_color: 'white', sub_hl: false, sub_anim: 'fade', sub_size: 66, sub_pos: 0.86 }],
+  ['classic', 'קלאסי', { sub_font: 'Heebo ExtraBold', sub_outline: 5, sub_shadow: 0, sub_box: false, sub_box_mode: 'dark', sub_color: 'speaker', sub_hl: false, sub_size: 90, sub_pos: 0.70 }],
+  ['shorts', 'שורטס', { sub_font: 'Heebo Black', sub_outline: 8, sub_shadow: 4, sub_box: false, sub_box_mode: 'dark', sub_color: 'white', sub_hl: true, sub_size: 108, sub_pos: 0.64 }],
+  ['box', 'קופסה', { sub_font: 'Heebo Bold', sub_outline: 0, sub_shadow: 0, sub_box: true, sub_box_mode: 'dark', sub_color: 'speaker', sub_hl: false, sub_size: 78, sub_pos: 0.78 }],
+  ['tag', 'תווית צבע', { sub_font: 'Heebo Black', sub_outline: 0, sub_shadow: 0, sub_box: true, sub_box_mode: 'speaker', sub_color: 'speaker', sub_hl: false, sub_size: 86, sub_pos: 0.72 }],
+  ['minimal', 'מינימלי', { sub_font: 'Heebo Bold', sub_outline: 0, sub_shadow: 6, sub_box: false, sub_box_mode: 'dark', sub_color: 'white', sub_hl: false, sub_size: 66, sub_pos: 0.86 }],
 ];
+const SUB_ANIMS = [['none', 'בלי'], ['fade', 'הופעה רכה'], ['pop', 'קפיצה'], ['bounce', 'קפיצה גדולה'], ['slide', 'החלקה מלמטה'], ['words', 'מילה אחרי מילה']];
 function wordTimes(sub) {
   const words = sub.text.split(/\s+/).filter(Boolean); if (!words.length) return [];
   const w = words.map(x => x.length + 1), tot = w.reduce((a, b) => a + b, 0), dur = Math.max(0.01, sub.end - sub.start);
@@ -710,11 +726,11 @@ function subLook(set, sub, col, sc, t) {
   const ring = o ? [...Array(12)].map((_, k) => { const a = k / 12 * Math.PI * 2; return `${(Math.cos(a) * o).toFixed(1)}px ${(Math.sin(a) * o).toFixed(1)}px 0 #000`; }) : [];
   if (sh) ring.push(`0 ${(sh * 0.6).toFixed(1)}px ${(sh * 1.6).toFixed(1)}px #000d`);
   css.textShadow = ring.join(',') || 'none';
-  if (set.sub_hl) {
+  if (set.sub_hl || set.sub_anim === 'words') {
     const hc = hlColor(col);
     const ws = wordTimes(sub);
-    const i = Math.max(0, ws.findIndex(w => t < w[2]));
-    return { css, html: ws.map((w, k) => k === i ? `<span style="color:${hc}">${esc(w[0])}</span>` : esc(w[0])).join(' ') };
+    let i = ws.findIndex(w => t < w[2]); if (i < 0) i = ws.length - 1;
+    return { css, html: ws.map((w, k) => set.sub_anim === 'words' && k > i ? `<span style="visibility:hidden">${esc(w[0])}</span>` : set.sub_hl && k === i ? `<span style="color:${hc}">${esc(w[0])}</span>` : esc(w[0])).join(' ') };
   }
   return { css, html: esc(sub.text) };
 }
@@ -768,17 +784,17 @@ function bindTransport() {
 }
 
 /* ---------------- timeline ---------------- */
-const TL = { ruler: 26, shotY: 34, shotH: 58, actY: 100, actH: 20, subY: 128, subH: 34, H: 170 };
+const TL = { ruler: 26, shotY: 34, shotH: 58, gfxY: 100, gfxH: 20, actY: 128, actH: 20, subY: 156, subH: 34, audY: 198, audH: 20, audGap: 26, H: 198 };
+/* audio tracks shown on the timeline: the imported audio files (or the camera that carries the reference sound) */
+function audTracks(p) { return p.audio.length ? p.audio : []; }
 const cssv = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 class Timeline {
   constructor(host, player) {
     this.player = player; this.p = S.p; this.dur = this.p.sync?.duration || 1;
-    host.innerHTML = `<div class="tl"><div class="tlh">
-        <div style="top:0;height:${TL.ruler}px"></div>
-        <div style="top:${TL.shotY - 3}px;height:${TL.shotH + 6}px">${ICON.film}וידאו <em>V1</em></div>
-        <div style="top:${TL.actY - 3}px;height:${TL.actH + 6}px">${ICON.mic}דוברים <em>A</em></div>
-        <div style="top:${TL.subY - 3}px;height:${TL.subH + 6}px">${ICON.cc}כתוביות <em>ST</em></div></div>
-      <div class="tlscroll"><div class="sp" style="height:${TL.H}px"></div><canvas></canvas></div></div>`;
+    TL.H = TL.audY + audTracks(this.p).length * TL.audGap + 2;
+    host.innerHTML = `<div class="tl"><div class="tlh" style="height:${TL.H}px"></div>
+      <div class="tlscroll" style="height:${TL.H}px"><div class="sp" style="height:${TL.H}px"></div><canvas></canvas></div></div>`;
+    this.hd = $('.tlh', host); this.head();
     this.sc = $('.tlscroll', host); this.cv = $('canvas', host); this.spc = $('.sp', host);
     this.cv.style.position = 'absolute'; this.cv.style.top = '0';
     this.zoom = 1; this.sel = -1; this.subSel = -1; this.H = TL.H;
@@ -795,6 +811,42 @@ class Timeline {
     };
     this.cv.addEventListener('wheel', e => { if (e.ctrlKey || e.metaKey || e.altKey) { e.preventDefault(); this.setZoom(this.zoom * (e.deltaY < 0 ? 1.25 : 0.8), e); } else if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); this.sc.scrollLeft += e.deltaY; } }, { passive: false });
     player.cbs.push(t => { this.follow(t); this.draw(); });
+  }
+  /* track headers: name + hide / mute / delete, like a video editor */
+  head() {
+    const p = this.p, set = p.settings;
+    const btn = (act, on, iconOn, iconOff, tip, danger) => `<button class="tb ${on ? '' : 'off'} ${danger ? 'danger' : ''}" data-tr="${act}" title="${tip}">${on ? iconOn : iconOff}</button>`;
+    const row = (y, h, icon, name, code, btns) => `<div style="top:${y - 3}px;height:${h + 6}px">${icon}<span class="tn">${name}</span><em>${code}</em><span class="tbs">${btns}</span></div>`;
+    this.hd.innerHTML = `<div style="top:0;height:${TL.ruler}px"></div>`
+      + row(TL.shotY, TL.shotH, ICON.film, 'וידאו', 'V1', btn('video', !set.video_off, ICON.eye, ICON.eyeoff, set.video_off ? 'הצגת הווידאו' : 'הסתרת הווידאו (מסך שחור, הסאונד נשאר)'))
+      + row(TL.gfxY, TL.gfxH, ICON.type, 'גרפיקה', 'G', btn('gfx', !set.gfx_off, ICON.eye, ICON.eyeoff, set.gfx_off ? 'הצגת הגרפיקה' : 'הסתרת הגרפיקה') + btn('gfxdel', true, ICON.trash, ICON.trash, 'מחיקת כל הגרפיקה', 1))
+      + row(TL.actY, TL.actH, ICON.users, 'דוברים', 'SP', '')
+      + row(TL.subY, TL.subH, ICON.cc, 'כתוביות', 'ST', btn('subs', !!set.sub_enabled, ICON.eye, ICON.eyeoff, set.sub_enabled ? 'הסתרת הכתוביות' : 'הצגת הכתוביות') + btn('subdel', true, ICON.trash, ICON.trash, 'מחיקת כל הכתוביות', 1))
+      + audTracks(p).map((a, k) => row(TL.audY + k * TL.audGap, TL.audH, ICON.mic, esc(a.name), 'A' + (k + 1), btn('mute:' + a.id, !a.muted, ICON.vol, ICON.voloff, a.muted ? 'החזרת הסאונד של הערוץ' : 'השתקת הערוץ'))).join('');
+    $$('[data-tr]', this.hd).forEach(b => b.onclick = () => this.trackAct(b.dataset.tr));
+  }
+  async trackAct(a) {
+    const p = this.p, set = p.settings, P = this.player;
+    const redraw = () => { this.head(); P.subKey = ''; P.gfxKey = ''; P.frame(true); this.draw(); };
+    if (a === 'video') { saveSet({ video_off: !set.video_off }); return redraw(); }
+    if (a === 'gfx') { saveSet({ gfx_off: !set.gfx_off }); return redraw(); }
+    if (a === 'subs') { saveSet({ sub_enabled: !set.sub_enabled }); return redraw(); }
+    if (a === 'gfxdel') {
+      if (!(p.graphics || []).length && !set.spk_on) return toast('אין גרפיקה למחוק');
+      if (!await ask('מחיקת שכבת הגרפיקה', 'כל הכיתובים, התגיות וכרטיסי הדוברים יימחקו. אפשר לבטל עם Ctrl+Z.', 'מחיקה', true)) return;
+      pushUndo(); p.graphics = []; saveGfx(); if (set.spk_on) saveSet({ spk_on: false }); return redraw();
+    }
+    if (a === 'subdel') {
+      if (!p.subtitles.length) return toast('אין כתוביות למחוק');
+      if (!await ask('מחיקת שכבת הכתוביות', `כל ${p.subtitles.length} הכתוביות יימחקו. אפשר לבטל עם Ctrl+Z.`, 'מחיקה', true)) return;
+      pushUndo(); p.subtitles = []; saveSubs(); return redraw();
+    }
+    if (a.startsWith('mute:')) {
+      const t = p.audio.find(x => x.id === a.slice(5)); if (!t) return;
+      if (!t.muted && p.audio.filter(x => !x.muted).length === 1) return toast('זה הערוץ האחרון שנשמע');
+      t.muted = !t.muted; this.head(); this.draw();
+      try { await api('/api/projects/' + p.id, 'PATCH', { audio: [{ id: t.id, muted: t.muted }] }); await api(`/api/projects/${p.id}/run`, 'POST', { steps: ['mix'] }); pollJobs(); toast(t.muted ? `${t.name} הושתק. מעדכן את הסאונד…` : `${t.name} חזר. מעדכן את הסאונד…`); } catch (e) { toast(e.message); }
+    }
   }
   get pps() { return (this.sc.clientWidth / this.dur) * this.zoom; }
   resize() {
@@ -911,7 +963,8 @@ class Timeline {
     c.clearRect(0, 0, W, this.H);
     // track lanes
     const COL = this.col || (this.col = { lane: cssv('--bg2'), line: cssv('--line'), acc: cssv('--acc'), ph: cssv('--ph'), dim: cssv('--dim'), mute: cssv('--mute') });
-    c.fillStyle = COL.lane; [[TL.shotY - 3, TL.shotH + 6], [TL.actY - 3, TL.actH + 6], [TL.subY - 3, TL.subH + 6]].forEach(([y, h]) => { rr(c, 2, y, W - 4, h, 8); c.fill(); });
+    const AT = audTracks(p);
+    c.fillStyle = COL.lane; [[TL.shotY - 3, TL.shotH + 6], [TL.gfxY - 3, TL.gfxH + 6], [TL.actY - 3, TL.actH + 6], [TL.subY - 3, TL.subH + 6], ...AT.map((_, k) => [TL.audY + k * TL.audGap - 3, TL.audH + 6])].forEach(([y, h]) => { rr(c, 2, y, W - 4, h, 8); c.fill(); });
     // ruler
     c.fillStyle = COL.line; c.fillRect(0, TL.ruler - 1, W, 1);
     const steps = [1 / 30 * 5, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900]; const st = steps.find(s => s * pps > 80) || 1800;
@@ -926,7 +979,24 @@ class Timeline {
       const a = this.tToX(S.inT ?? 0), b = this.tToX(S.outT ?? this.dur);
       c.fillStyle = COL.acc + '18'; c.fillRect(a, TL.ruler, b - a, this.H); c.fillStyle = COL.acc; rr(c, a, 0, b - a, 4, 2); c.fill();
     }
+    // graphics (dragged cards + speaker name cards)
+    c.globalAlpha = p.settings.gfx_off ? 0.3 : 1; c.font = '600 10.5px Heebo';
+    for (const g of [...(p.graphics || []), ...spkCards(p)]) {
+      if (g.end < t0 || g.start > t1) continue;
+      const x = this.tToX(g.start), w = Math.max(2, (g.end - g.start) * pps - 1);
+      c.fillStyle = g.spk ? (spkColor(g.spk) + '99') : COL.acc; rr(c, x, TL.gfxY + 1, w, TL.gfxH - 2, 5); c.fill();
+      if (w > 30) { c.save(); c.beginPath(); c.rect(x + 3, TL.gfxY, w - 6, TL.gfxH); c.clip(); c.fillStyle = g.spk ? '#fff' : '#11160a'; c.textAlign = 'right'; c.direction = 'rtl'; c.fillText((g.text || '').split('\n')[0], x + w - 6, TL.gfxY + TL.gfxH / 2 + 0.5); c.restore(); c.direction = 'ltr'; }
+    }
+    c.globalAlpha = 1;
+    // audio channels
+    AT.forEach((a, k) => {
+      const st = p.sync?.sources?.[a.id]?.start || 0, y = TL.audY + k * TL.audGap;
+      const x = this.tToX(Math.max(0, st)), w = Math.max(2, (Math.min(this.dur, st + (a.duration || this.dur)) - Math.max(0, st)) * pps - 1);
+      c.fillStyle = a.muted ? '#3a4256' : '#2f8a7e'; c.globalAlpha = a.muted ? 0.6 : 0.85; rr(c, x, y + 1, w, TL.audH - 2, 5); c.fill(); c.globalAlpha = 1;
+      if (a.muted) { c.save(); rr(c, x, y + 1, w, TL.audH - 2, 5); c.clip(); c.strokeStyle = '#ffffff18'; for (let q = x - 20; q < x + w; q += 8) { c.beginPath(); c.moveTo(q, y + TL.audH); c.lineTo(q + TL.audH, y); c.stroke(); } c.restore(); }
+    });
     // clips
+    c.globalAlpha = p.settings.video_off ? 0.3 : 1;
     const segs = p.segments;
     c.font = '600 11px Heebo';
     segs.forEach((g, i) => {
@@ -939,6 +1009,7 @@ class Timeline {
       if (i === this.sel) { c.strokeStyle = COL.acc; c.lineWidth = 2.5; rr(c, x + 1.25, y + 1.25, w - 2.5, h - 2.5, 7); c.stroke(); }
       if (w > 34) { c.save(); c.beginPath(); c.rect(x + 4, y, w - 8, h); c.clip(); c.fillStyle = '#fff'; c.textAlign = 'left'; c.direction = 'rtl'; c.fillText(shotName(g.shot) + (g.zoom ? ' · תקריב' : ''), x + 8, y + 9.5); c.restore(); c.direction = 'ltr'; }
     });
+    c.globalAlpha = 1;
     // activity
     const act = p.activity;
     if (act) {
@@ -948,7 +1019,7 @@ class Timeline {
       else for (const r of this.runs()) { if (!r.l || r.b < a || r.a > b) continue; const x0 = this.tToX(r.a * hop), w = Math.max(1, (r.b - r.a) * hop * pps - 1); c.fillStyle = spkColor(r.l); rr(c, x0, TL.actY + 2, w, TL.actH - 4, 4); c.fill(); }
     }
     // subs
-    c.font = '500 11px Heebo';
+    c.font = '500 11px Heebo'; c.globalAlpha = p.settings.sub_enabled ? 1 : 0.3;
     for (const s of p.subtitles) {
       if (s.end < t0 || s.start > t1) continue;
       const x = this.tToX(s.start), w = Math.max(1, (s.end - s.start) * pps - 1);
@@ -958,6 +1029,7 @@ class Timeline {
       c.save(); rr(c, x, TL.subY, w, TL.subH, 7); c.clip(); c.fillStyle = p.speakers.find(sp => sp.id === s.speaker)?.color || '#ccc'; c.fillRect(x + w - 3, TL.subY, 3, TL.subH); c.restore();
       if (w > 26) { c.save(); c.beginPath(); c.rect(x + 3, TL.subY, w - 5, TL.subH); c.clip(); c.fillStyle = '#d3d8e4'; c.textAlign = 'right'; c.direction = 'rtl'; c.fillText(s.text, x + w - 8, TL.subY + TL.subH / 2); c.restore(); c.direction = 'ltr'; }
     }
+    c.globalAlpha = 1;
     // playhead
     const px = Math.round(this.tToX(this.player.t)) + 0.5;
     c.fillStyle = '#fff'; c.fillRect(px - 0.5, 4, 1.5, this.H);
@@ -1000,8 +1072,8 @@ function refreshShotRows() { const g = S.tl && S.tl.sel >= 0 ? S.p.segments[S.tl
 document.addEventListener('keydown', e => {
   if (e.target.matches('input,textarea,select') || $('.modalbg')) return;
   const P = S.player; if (!P) return;
-  const k = e.code;
-  if (k === 'Space') { e.preventDefault(); P.toggle(); return; }
+  const k = keyCode(e);
+  if (k === 'Space' || e.code === 'Numpad0') { e.preventDefault(); P.toggle(); return; }
   if (e.ctrlKey || e.metaKey) return;
   if (k === 'ArrowLeft' || k === 'ArrowRight') { e.preventDefault(); P.seek(P.t + (e.shiftKey ? 5 : 1 / 30) * (k === 'ArrowRight' ? 1 : -1)); return; }
   if (k === 'Home') return P.seek(0); if (k === 'End') return P.seek(P.dur);
@@ -1011,6 +1083,7 @@ document.addEventListener('keydown', e => {
     if (i < 0) i = k === 'BracketLeft' ? subs.findIndex(x => x.start > P.t) : subs.findLastIndex(x => x.end <= P.t);
     if (i < 0) return; pushUndo(); setSubTime(i, k === 'BracketLeft' ? 'start' : 'end', P.t); saveSubs(); if ($('#sublist')) renderSubList(); P.subKey = ''; P.frame(true); S.tl?.draw(); return;
   }
+  if (k === 'Enter' && $('#sublist') && S.p.subtitles.length) { e.preventDefault(); const i = S.p.subtitles.indexOf(P.curSub); playLine(i >= 0 ? i : Math.max(0, S.p.subtitles.findIndex(x => x.start > P.t))); return; }
   if (k === 'KeyI') { S.inT = P.t; S.tl?.draw(); return; }
   if (k === 'KeyO') { S.outT = P.t; S.tl?.draw(); return; }
   if (!S.tl) return;
@@ -1236,7 +1309,8 @@ function subsTab() {
     <div class="sv">
       <div class="panel" style="flex:1"><div class="ph"><span class="t">תצוגה</span><span class="spacer"></span><button class="btn sm" id="popBtn" title="פתיחת התצוגה בחלון נפרד, למסך שני">${ICON.popout} בחלון נפרד</button></div><div class="viewer"><div class="stage" id="stage"></div></div>${transportHTML()}</div>
       <div class="gutter"></div>
-      <div class="panel" style="flex:none;max-height:50%"><div class="ph"><span class="t">סגנון</span></div><div class="pb" style="padding:10px 14px 12px">
+      <div class="panel" style="flex:none;max-height:56%"><div class="ph"><span class="t">סגנון</span></div><div class="pb" style="padding:10px 14px 12px">
+        <div class="prop chk animrow"><label>אפקט הופעה</label><div class="chips3" id="animSeg">${SUB_ANIMS.map(([v, l]) => `<button data-anim="${v}" class="${(set.sub_anim || 'pop') === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>
         <div class="pcards" id="pcards">${SUB_PRESETS.map(x => presetCard(x, set, p.speakers[1] || p.speakers[0])).join('')}</div>
         <details class="sec" style="border:0;margin:0 -14px"><summary>התאמה אישית</summary><div class="in">
         ${prop('sub_size', 'גודל', 40, 160, 1, v => v + 'px')}${prop('sub_pos', 'מיקום אנכי', 0.1, 0.92, 0.01, v => Math.round(v * 100) + '%')}
@@ -1246,7 +1320,6 @@ function subsTab() {
         ${chk('sub_box', 'רקע מאחורי הטקסט')}
         <div class="prop chk"><label>צבע הרקע</label><select data-set="sub_box_mode"><option value="dark" ${set.sub_box_mode !== 'speaker' ? 'selected' : ''}>כהה</option><option value="speaker" ${set.sub_box_mode === 'speaker' ? 'selected' : ''}>צבע הדובר</option></select></div>
         ${chk('sub_hl', 'הדגשת המילה שנאמרת')}
-        <div class="prop chk"><label>כניסה</label><select data-set="sub_anim"><option value="pop" ${set.sub_anim === 'pop' ? 'selected' : ''}>קפיצה</option><option value="fade" ${set.sub_anim === 'fade' ? 'selected' : ''}>הופעה הדרגתית</option><option value="none" ${set.sub_anim === 'none' ? 'selected' : ''}>בלי</option></select></div>
         ${prop('sub_max_words', 'מילים בכתובית', 1, 8, 1)}
         ${chk('sub_enabled', 'הצג כתוביות')}
         <div class="prop chk"><label>מודל תמלול</label><select data-set="whisper_model" style="height:24px">${models.map(([v, l]) => `<option value="${v}" ${set.whisper_model === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
@@ -1254,7 +1327,8 @@ function subsTab() {
     </div></div>`;
   S.tl = null;
   S.player = new Player($('#stage'), p);
-  bindTransport(); renderSubList();
+  bindTransport(); renderSubList(); S.linePlay = null;
+  S.player.cbs.push(t => { const i = S.linePlay; if (i == null) return; const s = p.subtitles[i]; if (!s || !S.player.playing) { if (!S.player.playing) linePlayOff(); return; } if (t >= s.end - 0.02) { S.player.pause(); S.player.seek(s.start + 0.01); linePlayOff(); } });
   let lastCur = null;
   S.player.cbs.push(() => {
     const cur = S.player.curSub; if (cur === lastCur) return; lastCur = cur;
@@ -1271,6 +1345,12 @@ function subsTab() {
     saveSubs(); renderSubList(); S.player.frame(true);
   };
   $('#popBtn').onclick = popoutPreview;
+  $$('#animSeg [data-anim]').forEach(b => b.onclick = () => {
+    saveSet({ sub_anim: b.dataset.anim }); $$('#animSeg button').forEach(x => x.classList.toggle('on', x === b));
+    // show the effect right away on the current (or next) line
+    const P = S.player, i = Math.max(0, p.subtitles.findIndex(x => x.end > P.t)); const sub = p.subtitles[i];
+    if (sub) { P.curSub = null; P.subKey = ''; P.seek(sub.start + 0.01); if (b.dataset.anim === 'words' && !P.playing) playLine(i); }
+  });
   splitter($('#subSplit'), $('#subgrid'), w => { S.subW = w; localStorage.subW = w; });
   $$('#pcards [data-preset]').forEach(b => b.onclick = () => {
     const v = SUB_PRESETS.find(x => x[0] === b.dataset.preset)[2];
@@ -1310,10 +1390,19 @@ function setSubTime(i, which, t) {
   else { if (t < s.start + 0.1) t = +(s.start + 0.1).toFixed(2); s.end = t; const nx = subs[i + 1]; if (nx && nx.start < t) nx.start = Math.min(+(nx.end - 0.1).toFixed(2), t); if (nx && nx.start < t) s.end = nx.start; }
   return true;
 }
+/* play one subtitle line from its start and stop at its end (click again to stop) */
+function playLine(i) {
+  const P = S.player, s = S.p.subtitles[i]; if (!P || !s) return;
+  const was = S.linePlay; linePlayOff();
+  if (was === i && P.playing) { P.pause(); return; }
+  S.linePlay = i; P.seek(s.start + 0.01); P.play(); markLine();
+}
+function linePlayOff() { S.linePlay = null; markLine(); }
+function markLine() { $$('#sublist [data-play]').forEach(b => { const on = +b.dataset.play === S.linePlay; b.classList.toggle('pri', on); b.classList.toggle('ghost', !on); b.innerHTML = on ? ICON.pause : ICON.play; }); }
 function renderSubList() {
   const p = S.p; if (!p.subtitles.length) return;
-  $('#sublist').innerHTML = `<table class="tbl subtbl"><thead><tr><th>#</th><th>התחלה</th><th>סוף</th><th>דובר</th><th style="width:100%">טקסט</th><th></th></tr></thead><tbody>
-    ${p.subtitles.map((s, i) => `<tr data-i="${i}"><td class="n">${i + 1}</td><td class="tcx"><div class="tci"><button class="btn sm ico ghost" data-here="${i}" data-w="start" title="ההתחלה בנקודת הניגון ( [ )">${ICON.flag}</button><input type="text" dir="ltr" value="${tc(s.start)}" data-tc="${i}" data-w="start" title="זמן התחלה · Enter לאישור · חצים למעלה/למטה ±0.1 שנ׳"></div></td>
+  $('#sublist').innerHTML = `<table class="tbl subtbl"><thead><tr><th>#</th><th></th><th>התחלה</th><th>סוף</th><th>דובר</th><th style="width:100%">טקסט</th><th></th></tr></thead><tbody>
+    ${p.subtitles.map((s, i) => `<tr data-i="${i}"><td class="n">${i + 1}</td><td class="pl"><button class="btn sm ico ${S.linePlay === i ? 'pri' : 'ghost'}" data-play="${i}" title="ניגון השורה">${S.linePlay === i ? ICON.pause : ICON.play}</button></td><td class="tcx"><div class="tci"><button class="btn sm ico ghost" data-here="${i}" data-w="start" title="ההתחלה בנקודת הניגון ( [ )">${ICON.flag}</button><input type="text" dir="ltr" value="${tc(s.start)}" data-tc="${i}" data-w="start" title="זמן התחלה · Enter לאישור · חצים למעלה/למטה ±0.1 שנ׳"></div></td>
       <td class="tcx"><div class="tci"><button class="btn sm ico ghost" data-here="${i}" data-w="end" title="הסוף בנקודת הניגון ( ] )">${ICON.flag}</button><input type="text" dir="ltr" value="${tc(s.end)}" data-tc="${i}" data-w="end" title="זמן סיום · Enter לאישור · חצים למעלה/למטה ±0.1 שנ׳"></div></td>
       <td><select data-spk="${i}" style="height:24px;font-size:12px;border-inline-start:3px solid ${p.speakers.find(sp => sp.id === s.speaker)?.color || '#fff'}">${p.speakers.map(sp => `<option value="${sp.id}" ${sp.id === s.speaker ? 'selected' : ''}>${esc(sp.name)}</option>`).join('')}</select></td>
       <td><input type="text" value="${esc(s.text)}" data-txt="${i}"></td>
@@ -1326,6 +1415,7 @@ function renderSubList() {
     e.onkeydown = ev => { if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') { ev.preventDefault(); pushUndo(); setSubTime(i, w, p.subtitles[i][w] + (ev.key === 'ArrowUp' ? 0.1 : -0.1) * (ev.shiftKey ? 5 : 1)); after(i, w); const n = $(`[data-tc="${i}"][data-w="${w}"]`); n && n.focus(); } else if (ev.key === 'Enter') e.blur(); };
   });
   $$('[data-here]').forEach(e => e.onclick = () => { const i = +e.dataset.here, w = e.dataset.w; pushUndo(); setSubTime(i, w, S.player.t); after(i, w); });
+  $$('#sublist [data-play]').forEach(e => e.onclick = () => playLine(+e.dataset.play));
   $$('[data-txt]').forEach(e => { e.addEventListener('focus', () => { e._h = false; }); e.oninput = () => { if (!e._h) { pushUndo(); e._h = true; } p.subtitles[+e.dataset.txt].text = e.value; saveSubs(); S.player.frame(true); }; e.onfocus = () => { if (!S.player.playing) S.player.seek(p.subtitles[+e.dataset.txt].start + 0.01); }; });
   $$('[data-spk]').forEach(e => e.onchange = () => { pushUndo(); p.subtitles[+e.dataset.spk].speaker = e.value; saveSubs(); renderSubList(); S.player.frame(true); });
   $$('[data-rmsub]').forEach(e => e.onclick = () => { pushUndo(); p.subtitles.splice(+e.dataset.rmsub, 1); saveSubs(); renderSubList(); S.player.frame(true); });
@@ -1339,15 +1429,30 @@ const gcol = (n, acc) => n === 'accent' ? acc : (GFX_COLORS[n] || n);
 function gfxHTML(g, sc, acc, T, sel) {
   const t = T[g.template] || T.name, a = g.anchor || t.anchor, k = sc * (g.scale || 1);
   const mx = 64 * sc, my = 90 * sc, texts = { title: g.text || '', sub: g.sub || '' };
-  const side = a.endsWith('s') ? 'flex-end' : a.endsWith('e') ? 'flex-start' : 'center';
-  const pos = [a.startsWith('t') ? `top:${my}px` : a === 'c' ? 'top:50%' : `bottom:${my}px`,
+  const side = a.endsWith('s') ? 'flex-start' : a.endsWith('e') ? 'flex-end' : 'center';  // the layer is RTL: flex-start = right
+  const free = g.fx != null && g.fy != null;
+  const pos = free ? `left:${g.fx * 100}%;top:${g.fy * 100}%;align-items:${side}` : [a.startsWith('t') ? `top:${my}px` : a === 'c' ? 'top:50%' : `bottom:${my}px`,
     a.endsWith('s') ? `right:${mx}px` : a.endsWith('e') ? `left:${mx}px` : 'left:50%',
     `transform:translate(${a.endsWith('s') || a.endsWith('e') ? 0 : '-50%'},${a === 'c' ? '-50%' : 0})`, `align-items:${side}`].join(';');
   const parts = t.parts.filter(pt => texts[pt.role].trim()).map(pt => {
     const r = pt.r === 'pill' ? '999px' : (pt.r || 0) * sc + 'px';
     return `<div style="font:${({ 'Heebo Black': 900, 'Heebo ExtraBold': 800, 'Heebo Bold': 700 })[pt.font] || 400} ${pt.size * k}px/1.47 Heebo,sans-serif;color:${gcol(pt.fg, acc)};${pt.bg ? `background:${gcol(pt.bg, acc)};` : ''}padding:${(pt.py || 0) * sc}px ${(pt.px || 0) * sc}px;border-radius:${r};white-space:pre;text-align:center;${pt.shadow ? `text-shadow:0 ${pt.shadow * sc}px ${pt.shadow * 2 * sc}px #000b;` : ''}">${esc(texts[pt.role].split('\n').filter(x => x.trim()).join('\n'))}</div>`;
   }).join('');
-  return parts ? `<div class="gfxi ${sel ? 'sel' : ''}" style="${pos}">${parts}</div>` : '<div class="gfxi"></div>';
+  return parts ? `<div class="gfxi ${sel ? 'sel' : ''}" data-gid="${g.id || ''}" style="${pos}">${parts}</div>` : `<div class="gfxi" data-gid="${g.id || ''}"></div>`;
+}
+const MIN_TURN = 1.5;
+function spkCards(p) {
+  const s = p.settings, act = p.activity; if (!s.spk_on || !act) return [];
+  const key = act.labels.length + '|' + JSON.stringify([s.spk_mode, s.spk_dur, s.spk_tpl, s.spk_anchor, s.spk_fx, s.spk_fy, s.spk_scale, p.speakers]);
+  if (spkCards.L === act.labels && spkCards.key === key) return spkCards.out;
+  const hop = act.hop, L = act.labels, sp = Object.fromEntries(p.speakers.map(x => [x.id, x])), turns = []; let st = 0;
+  for (let i = 1; i <= L.length; i++) if (i === L.length || L[i] !== L[st]) {
+    if (sp[L[st]] && (i - st) * hop >= MIN_TURN) { const l = turns[turns.length - 1]; if (l && l[0] === L[st]) l[2] = i * hop; else turns.push([L[st], st * hop, i * hop]); }
+    st = i;
+  }
+  const always = (s.spk_mode || 'always') === 'always';
+  const out = turns.map(([sid, a], k) => { const nxt = k + 1 < turns.length ? turns[k + 1][1] : L.length * hop; return { id: 'spk', spk: sid, kind: 'text', template: s.spk_tpl || 'lower', text: sp[sid].name, sub: sp[sid].role || '', anchor: s.spk_anchor || 'bs', scale: s.spk_scale || 1, fx: s.spk_fx, fy: s.spk_fy, start: +a.toFixed(2), end: +(always ? nxt : Math.min(nxt, a + (+s.spk_dur || 5))).toFixed(2) }; });
+  Object.assign(spkCards, { L: act.labels, key, out }); return out;
 }
 async function loadGfxT() { if (!S.gfxT) S.gfxT = await api('/api/gfx_templates'); return S.gfxT; }
 function firstSpeech(p, sid) { const a = p.activity; if (!a) return null; const i = a.labels.indexOf(sid); return i < 0 ? null : i * a.hop; }
@@ -1361,6 +1466,7 @@ async function gfxTab() {
     <div class="panel"><div class="ph"><span class="t">גרפיקה</span><span class="spacer"></span>
       <button class="btn sm" id="autoNames" title="כרטיס שם לכל דובר בפעם הראשונה שהוא מדבר" ${p.activity ? '' : 'disabled'}>${ICON.users} שמות הדוברים</button></div>
       <div class="pb">
+        <details class="sec" open><summary>כרטיס שם לכל דובר</summary><div class="in" id="spkbox"></div></details>
         <details class="sec" open><summary>תבניות טקסט</summary><div class="in"><div class="gcards">${Object.entries(T).map(([id, t]) => `<button class="gcard" data-tpl="${id}" title="הוספה בנקודת הניגון"><div class="pv">${gfxHTML({ template: id, text: t.sample[0], sub: t.sample[1] || '', anchor: 'c' }, 0.26, set.gfx_accent, T)}</div><b>${t.label}</b></button>`).join('')}</div>
           <div class="prop chk" style="margin-top:8px"><label>צבע הגרפיקה</label><div class="row">${['#c6f432', '#d4a84b', '#7FE3FF', '#FF9EC7', '#ffffff'].map(c => `<button class="sw ${set.gfx_accent === c ? 'on' : ''}" data-acc="${c}" style="background:${c}"></button>`).join('')}<input type="color" id="accPick" value="${set.gfx_accent || '#c6f432'}"></div></div></div></details>
         <details class="sec" open><summary>בפרויקט <span class="dim" id="gfxcount">${p.graphics.length}</span></summary><div class="in" id="gfxlist"></div></details>
@@ -1375,7 +1481,9 @@ async function gfxTab() {
       </div></div></div><input type="file" id="fpick" hidden>`;
   S.tl = null;
   S.player = new Player($('#stage'), p);
-  bindTransport(); gfxList();
+  $('#stage').classList.add('gfxedit'); gfxDrag($('#stage'));
+  bindTransport(); gfxList(); spkBox();
+  $('#gfxinfo').textContent = '· גוררים כיתוב על המסך כדי לקבוע לו מקום';
   const add = (tpl, at, extra = {}) => {
     const t = T[tpl], st = +(at ?? S.player.t).toFixed(2);
     const g = { id: 'g' + Math.random().toString(36).slice(2, 8), kind: 'text', template: tpl, text: t.sample[0], sub: t.sample[1] || '', start: st, end: +Math.min(p.sync.duration, st + (tpl === 'title' ? 3 : 4.5)).toFixed(2), anchor: t.anchor, scale: 1, ...extra };
@@ -1400,6 +1508,60 @@ async function gfxTab() {
   $$('#logoPos button').forEach(b => b.onclick = () => { set.logo_pos = b.dataset.v; saveP({ settings: { logo_pos: b.dataset.v } }); $$('#logoPos button').forEach(x => x.classList.toggle('on', x === b)); S.player.frame(true); });
   bindSettings(() => S.player.frame(true));
 }
+/* speaker name cards: a name + role per speaker, shown automatically whenever that speaker talks */
+function spkBox() {
+  const p = S.p, set = p.settings, box = $('#spkbox'), T = S.gfxT; if (!box) return;
+  if (!p.activity) { box.innerHTML = '<div class="dim" style="font-size:12px">צריך קודם זיהוי דוברים (עריכה אוטומטית).</div>'; return; }
+  const tpls = Object.entries(T).filter(([k]) => ['lower', 'name', 'tag', 'handle'].includes(k));
+  box.innerHTML = `${chk('spk_on', 'להציג כרטיס של מי שמדבר')}
+    <div class="spkrows">${p.speakers.map((sp, i) => `<div class="spkrow"><i style="background:${sp.color}"></i><input type="text" data-sn="${i}" value="${esc(sp.name)}" placeholder="שם"><input type="text" data-sr="${i}" value="${esc(sp.role || '')}" placeholder="תפקיד"></div>`).join('')}</div>
+    <div class="prop chk"><label>מתי מוצג</label><div class="segc" id="spkMode"><button data-v="always" class="${set.spk_mode !== 'turn' ? 'on' : ''}">כל הזמן</button><button data-v="turn" class="${set.spk_mode === 'turn' ? 'on' : ''}">בתחילת כל דיבור</button></div></div>
+    ${set.spk_mode === 'turn' ? prop('spk_dur', 'משך', 2, 15, 0.5, v => v + ' שנ׳') : ''}
+    <div class="prop chk"><label>עיצוב</label><select data-set="spk_tpl">${tpls.map(([k, x]) => `<option value="${k}" ${set.spk_tpl === k ? 'selected' : ''}>${x.label}</option>`).join('')}</select></div>
+    <div class="prop chk"><label>מיקום</label><select id="spkAnchor">${set.spk_fx != null ? '<option value="" selected>מיקום חופשי (נגרר)</option>' : ''}${ANCHORS.map(([v, l]) => `<option value="${v}" ${set.spk_fx == null && (set.spk_anchor || 'bs') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    ${prop('spk_scale', 'גודל', 0.6, 1.8, 0.05, v => Math.round(v * 100) + '%')}
+    <div class="dim" style="font-size:11.5px;margin-top:6px">הכרטיס מתחלף לבד לפי הדובר שמדבר. כדי למקם אותו גוררים אותו על המסך.</div>`;
+  const upd = () => { S.player.gfxKey = ''; S.player.frame(true); S.tl?.draw(); };
+  $$('[data-sn]', box).forEach(e => e.oninput = () => { p.speakers[+e.dataset.sn].name = e.value; saveSpk(); upd(); });
+  $$('[data-sr]', box).forEach(e => e.oninput = () => { p.speakers[+e.dataset.sr].role = e.value; saveSpk(); upd(); });
+  $$('#spkMode button', box).forEach(b => b.onclick = () => { saveSet({ spk_mode: b.dataset.v }); spkBox(); upd(); });
+  $('#spkAnchor', box).onchange = e => { if (!e.target.value) return; saveSet({ spk_anchor: e.target.value, spk_fx: null, spk_fy: null }); spkBox(); upd(); };
+  $$('[data-set]', box).forEach(inp => {
+    const ev = inp.type === 'checkbox' || inp.tagName === 'SELECT' ? 'onchange' : 'oninput';
+    inp[ev] = () => {
+      const k = inp.dataset.set, v = inp.type === 'checkbox' ? inp.checked : inp.type === 'range' ? +inp.value : inp.value;
+      saveSet({ [k]: v }); const o = inp.parentElement.querySelector('.v'); if (o && inp.type === 'range') o.textContent = k === 'spk_dur' ? v + ' שנ׳' : Math.round(v * 100) + '%';
+      if (k === 'spk_on' && v) { const c = spkCards(p)[0]; if (c && !(S.player.t >= c.start && S.player.t < c.end)) S.player.seek(c.start + 0.3); }
+      upd();
+    };
+  });
+}
+/* drag a graphic on the preview to place it freely (stored as the top-left corner, as a fraction of the frame) */
+function gfxDrag(stage) {
+  stage.onmousedown = e => {
+    const el = e.target.closest('.gfxi'); if (!el || e.button !== 0) return;
+    const id = el.dataset.gid, p = S.p, g = id === 'spk' ? null : (p.graphics || []).find(x => x.id === id);
+    if (id !== 'spk' && !g) return;
+    e.preventDefault();
+    const sr = stage.getBoundingClientRect(), er = el.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY;
+    let moved = false, fx = 0, fy = 0;
+    const move = ev => {
+      const dx = ev.clientX - x0, dy = ev.clientY - y0; if (!moved && Math.hypot(dx, dy) < 3) return;
+      if (!moved) { moved = true; if (g) pushUndo(); document.body.classList.add('dragging'); }
+      const L = Math.max(0, Math.min(sr.width - er.width, er.left - sr.left + dx)), T = Math.max(0, Math.min(sr.height - er.height, er.top - sr.top + dy));
+      fx = L / sr.width; fy = T / sr.height;
+      Object.assign(el.style, { left: L + 'px', top: T + 'px', right: 'auto', bottom: 'auto', transform: 'none' });
+    };
+    const up = () => {
+      removeEventListener('mousemove', move); removeEventListener('mouseup', up); document.body.classList.remove('dragging');
+      if (!moved) { S.gfxSel = id; if (g) gfxList(); S.player.gfxKey = ''; S.player.frame(true); return; }
+      fx = +fx.toFixed(4); fy = +fy.toFixed(4);
+      if (g) { g.fx = fx; g.fy = fy; S.gfxSel = id; saveGfx(); gfxList(); } else { saveSet({ spk_fx: fx, spk_fy: fy }); spkBox(); }
+      S.player.gfxKey = ''; S.player.frame(true);
+    };
+    addEventListener('mousemove', move); addEventListener('mouseup', up);
+  };
+}
 function gfxReload() { if (S.player) { S.player.destroy(); S.player = null; } gfxTab(); }
 function subAtT(t) { return S.p.subtitles.find(s => t >= s.start && t < s.end); }
 function gfxList() {
@@ -1414,7 +1576,7 @@ function gfxList() {
         ${two ? `<input type="text" data-f="sub" value="${esc(g.sub || '')}" placeholder="${g.template === 'title' ? 'שורה קטנה מעל' : 'תפקיד / שורה שנייה'}">` : ''}
         <div class="row"><div class="tci"><button class="btn sm ico ghost" data-here="start" title="התחלה בנקודת הניגון">${ICON.flag}</button><input type="text" dir="ltr" data-tc="g" data-w="start" value="${tc(g.start)}"></div><span class="dim">עד</span>
           <div class="tci"><button class="btn sm ico ghost" data-here="end" title="סוף בנקודת הניגון">${ICON.flag}</button><input type="text" dir="ltr" data-tc="g" data-w="end" value="${tc(g.end)}"></div></div>
-        <div class="row"><select data-f="anchor" style="flex:1">${ANCHORS.map(([v, l]) => `<option value="${v}" ${(g.anchor || t.anchor) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <div class="row"><select data-f="anchor" style="flex:1">${g.fx != null ? '<option value="" selected>מיקום חופשי (נגרר)</option>' : ''}${ANCHORS.map(([v, l]) => `<option value="${v}" ${g.fx == null && (g.anchor || t.anchor) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
           <select data-f="template" style="flex:1">${Object.entries(T).map(([k, x]) => `<option value="${k}" ${g.template === k ? 'selected' : ''}>${x.label}</option>`).join('')}</select></div>
         <div class="prop"><label>גודל</label><input type="range" min="0.6" max="1.8" step="0.05" value="${g.scale || 1}" data-f="scale"><span class="v">${Math.round((g.scale || 1) * 100)}%</span></div>
         <div class="row"><button class="btn sm" data-act="dup">${ICON.copy} שכפול</button><span class="spacer"></span><button class="btn sm danger" data-act="del">${ICON.trash} מחיקה</button></div></div>` : ''}</div>`;
@@ -1429,6 +1591,7 @@ function gfxList() {
     const ev = el.tagName === 'SELECT' ? 'onchange' : 'oninput';
     el[ev] = () => {
       if (!el._h) { pushUndo(); el._h = el.tagName !== 'SELECT' && el.type !== 'range'; }
+      if (f === 'anchor') { if (!el.value) return; g.fx = g.fy = null; }
       g[f] = el.type === 'range' ? +el.value : el.value;
       if (el.type === 'range') el.nextElementSibling.textContent = Math.round(el.value * 100) + '%';
       changed(); if (f === 'template') { g.anchor = S.gfxT[g.template].anchor; gfxList(); }
@@ -1675,7 +1838,7 @@ const recPage = {
   },
 };
 function recPill(st) { $('#recIndicator').innerHTML = st.state === 'recording' ? `<a href="#/rec" class="recpill"><i></i>REC ${tc(st.elapsed, false)}</a>` : ''; }
-document.addEventListener('keydown', e => { if (location.hash.startsWith('#/rec') && e.code === 'KeyM' && !e.target.matches('input')) api('/api/rec/marker', 'POST', {}); });
+document.addEventListener('keydown', e => { if (location.hash.startsWith('#/rec') && keyCode(e) === 'KeyM' && !e.target.matches('input')) api('/api/rec/marker', 'POST', {}); });
 setInterval(async () => { if (location.hash.startsWith('#/rec')) return; try { recPill(await api('/api/rec/status')); } catch (e) { } }, 2000);
 
 checkUpdate().then(() => renderStatus([]));

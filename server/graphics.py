@@ -99,6 +99,9 @@ def layout(g, W, H, accent):
     else:
         x0 = (W - bw) / 2
     y0 = my if a.startswith("t") else (H - bh) / 2 if a == "c" else H - my - bh
+    if g.get("fx") is not None and g.get("fy") is not None:  # dragged to a free position (top-left corner)
+        x0 = min(max(0.0, float(g["fx"]) * W), max(0.0, W - bw))
+        y0 = min(max(0.0, float(g["fy"]) * H), max(0.0, H - bh))
     out, y = [], y0
     for w, h, part, lines, size in boxes:
         if a.endswith("s"):
@@ -136,11 +139,45 @@ def _ts(t):
 STYLE = ("Style: gfx,Heebo Bold,40,&H00FFFFFF,&H000000FF,&H00000000,&H90000000,0,0,0,0,100,100,0,0,1,0,0,5,0,0,0,-1")
 
 
+MIN_TURN = 1.5  # seconds a speaker must talk before their card shows
+
+
+def speaker_cards(p):
+    """Name cards generated from who is talking (settings spk_*). Same rule as spkCards() in the UI."""
+    s = p["settings"]
+    act = p.get("activity")
+    if not s.get("spk_on") or not act:
+        return []
+    hop, L = act["hop"], act["labels"]
+    sp = {x["id"]: x for x in p["speakers"]}
+    turns, st = [], 0
+    for i in range(1, len(L) + 1):
+        if i == len(L) or L[i] != L[st]:
+            if L[st] in sp and (i - st) * hop >= MIN_TURN:
+                if turns and turns[-1][0] == L[st]:
+                    turns[-1][2] = i * hop
+                else:
+                    turns.append([L[st], st * hop, i * hop])
+            st = i
+    always = (s.get("spk_mode") or "always") == "always"
+    out = []
+    for k, (sid, a, b) in enumerate(turns):
+        nxt = turns[k + 1][1] if k + 1 < len(turns) else len(L) * hop
+        end = nxt if always else min(nxt, a + float(s.get("spk_dur") or 5))
+        out.append({"kind": "text", "template": s.get("spk_tpl") or "lower", "text": sp[sid]["name"],
+                    "sub": sp[sid].get("role") or "", "anchor": s.get("spk_anchor") or "bs",
+                    "scale": s.get("spk_scale") or 1, "fx": s.get("spk_fx"), "fy": s.get("spk_fy"),
+                    "start": round(a, 2), "end": round(end, 2), "spk": sid})
+    return out
+
+
 def ass_events(p, W, H, t0=0.0, t1=None):
     """Dialogue lines for all text graphics inside [t0, t1)."""
     accent = p["settings"].get("gfx_accent") or "#c6f432"
     ev = []
-    for g in p.get("graphics") or []:
+    if p["settings"].get("gfx_off"):
+        return ev
+    for g in (p.get("graphics") or []) + speaker_cards(p):
         if g.get("kind", "text") != "text" or g["end"] <= t0 or (t1 is not None and g["start"] >= t1):
             continue
         a, b = _ts(g["start"] - t0), _ts(g["end"] - t0)

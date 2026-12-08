@@ -308,6 +308,9 @@ def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progr
         ins = "[sc0]" + "".join(f"[{labels[k]}]" for k in order[1:])
         fc.append(f"{ins}streamselect@sel=inputs={len(order)}:map={first}[sel]")
     vlast = "sel"
+    if s.get("video_off"):  # video track hidden on the timeline: black picture, subtitles/graphics on top
+        fc.append("[sel]drawbox=x=0:y=0:w=iw:h=ih:c=black:t=fill[sblk]")
+        vlast = "sblk"
     subs_on = bool(with_subs and s.get("sub_enabled") and p.get("subtitles"))
     if subs_on or graphics.ass_events(p, W, H, t0, t1):
         fdir = cache / "fonts"
@@ -315,7 +318,7 @@ def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progr
             shutil.copytree(FONTS, fdir, dirs_exist_ok=True)
         assfile = f"subs_{tag}.ass"
         (cache / assfile).write_text(subtitles.to_ass(p, W, H, t0, t1, include_subs=subs_on), "utf-8")
-        fc.append(f"[sel]subtitles={assfile}:fontsdir=fonts[vs]")
+        fc.append(f"[{vlast}]subtitles={assfile}:fontsdir=fonts[vs]")
         vlast = "vs"
     # audio
     mix = cache / "mix.wav"
