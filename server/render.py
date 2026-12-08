@@ -1,7 +1,7 @@
 """Audio mixdown and final multicam render with ffmpeg (streamselect + sendcmd + libass)."""
 import shutil
 from pathlib import Path
-from . import media, store, subtitles, edit, denoise
+from . import media, store, subtitles, edit, denoise, loudness
 
 FONTS = Path(__file__).resolve().parent.parent / "fonts"
 
@@ -321,8 +321,10 @@ def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progr
     ai = len(in_idx)
     args += ["-ss", f"{t0:.4f}", "-t", f"{D:.4f}", "-i", str(mix)]
     af = "aresample=48000"
-    if s.get("loudnorm"):
-        af = f"loudnorm=I={s.get('lufs', -14)}:TP=-1.5:LRA=11,aresample=48000"
+    tgt = loudness.target(s)
+    if tgt:
+        meas = loudness.measure(mix, t0, D, *tgt)
+        af = loudness.filter_for(meas, *tgt) + ",aresample=48000"
     fc.append(f"[{ai}:a]{af},apad,atrim=0:{D:.4f}[aud]")
     fc.append(f"[{vlast}]trim=0:{D:.4f},setpts=PTS-STARTPTS[vmain]")
     vout, aout = "vmain", "aud"

@@ -905,6 +905,8 @@ function renderSubList() {
 }
 
 /* ---------------- export tab ---------------- */
+const LOUD = [['', 'בלי נרמול'], ['streaming', 'יוטיוב וספוטיפיי · ‎-14 LUFS'], ['apple', 'Apple Podcasts · ‎-16 LUFS'], ['broadcast', 'שידור · ‎-23 LUFS']];
+const loudOpts = sel => LOUD.map(([v, l]) => `<option value="${v}" ${v === sel ? 'selected' : ''}>${l}</option>`).join('');
 async function exportTab() {
   const p = S.p, set = p.settings;
   if (!p.sync) return needSync('ייצוא');
@@ -919,19 +921,22 @@ async function exportTab() {
       <div class="fld"><label>אפשרויות</label>
         <label class="chkl"><input type="checkbox" id="xsubs" ${p.subtitles.length ? 'checked' : ''}> צריבת כתוביות</label>
         <label class="chkl"><input type="checkbox" id="xsrt" checked> קובץ SRT נלווה</label>
-        <label class="chkl"><input type="checkbox" id="xintro" ${set.intro_file ? 'checked' : 'disabled'}> פתיח בתחילת הסרטון</label>
-        <label class="chkl"><input type="checkbox" data-set="loudnorm" ${set.loudnorm ? 'checked' : ''}> נרמול עוצמה (‎-14 LUFS)</label></div>
+        <label class="chkl"><input type="checkbox" id="xintro" ${set.intro_file ? 'checked' : 'disabled'}> פתיח בתחילת הסרטון</label></div>
+      <div class="fld"><label>עוצמת שמע</label><select id="xloud">${loudOpts(set.loudnorm ? (set.loud_target || 'streaming') : '')}</select></div>
       <div class="fld"><label>פתיח</label><div class="row dropzone" id="introDrop" data-kind="intro" style="border:1px dashed var(--line2);border-radius:4px;padding:6px 8px;min-height:34px">
         ${set.intro_file ? `<span class="tag ok" style="max-width:220px;overflow:hidden;text-overflow:ellipsis">${esc(set.intro_file.split('/').pop())}</span><span class="spacer"></span><button class="btn sm ghost danger" id="rmIntro">${ICON.x}</button>` : `<span class="dim">גוררים לכאן סרטון פתיח, או</span><button class="btn sm" id="pickIntro">בחר…</button>`}</div></div>
       <div class="fld"><label>שם קובץ</label><input type="text" id="xname" value="${esc(p.name)}"></div>
       <button class="btn pri lg" id="xgo" style="width:100%;margin-top:4px">${ICON.out} הוסף לתור ורנדר</button>
       <div style="border-top:1px solid var(--line);margin:18px -12px 14px"></div>
-      <div class="fld"><label style="color:var(--text);font-size:12.5px">${ICON.mic.replace('class="icon"', 'class="icon" style="display:inline;width:13px;height:13px;vertical-align:-2px"')} אודיו בלבד (WAV)</label></div>
+      <div class="fld"><label style="color:var(--text);font-size:12.5px">${ICON.mic.replace('class="icon"', 'class="icon" style="display:inline;width:13px;height:13px;vertical-align:-2px"')} אודיו בלבד</label></div>
+      <div class="fld"><label>סוג קובץ</label><div class="segc" id="awFmt"><button data-v="wav">WAV</button><button data-v="mp3">MP3</button></div></div>
       <div class="fld"><label>מה לייצא</label><div class="segc" id="awKind"><button data-v="mix">מיקס</button><button data-v="stems">כל דובר בנפרד</button></div></div>
       <div class="fld"><label>עיבוד</label><div class="segc" id="awClean"><button data-v="1">אחרי ניקוי</button><button data-v="0">לפני ניקוי (מקורי)</button></div></div>
-      <div class="fld"><label>עומק</label><div class="segc" id="awBits"><button data-v="16">16-bit</button><button data-v="24">24-bit</button><button data-v="32">32-bit float</button></div></div>
+      <div class="fld" id="awBitsF"><label>איכות</label><div class="segc" id="awBits"><button data-v="16">16-bit</button><button data-v="24">24-bit</button><button data-v="32">32-bit float</button></div></div>
+      <div class="fld" id="awKbpsF"><label>איכות</label><div class="segc" id="awKbps"><button data-v="128">128k</button><button data-v="192">192k</button><button data-v="256">256k</button><button data-v="320">320k</button></div></div>
+      <div class="fld" id="awLoudF"><label>עוצמת שמע</label><select id="awLoud">${loudOpts(set.loudnorm ? (set.loud_target || 'streaming') : '')}</select></div>
       <div class="dim" style="font-size:11.5px;margin:-4px 0 10px" id="awHint"></div>
-      <button class="btn lg" id="awGo" style="width:100%">${ICON.dl} ייצוא WAV</button>
+      <button class="btn lg" id="awGo" style="width:100%">${ICON.dl} <span id="awGoT">ייצוא WAV</span></button>
     </div></div>
     <div class="gutter"></div>
     <div class="panel"><div class="ph"><span class="t">קבצים שרונדרו</span><span class="dim">${ex.length}</span><span class="spacer"></span><button class="btn sm" id="openF">${ICON.folder} פתח תיקייה</button></div>
@@ -939,17 +944,21 @@ async function exportTab() {
         <td style="white-space:nowrap;width:70px"><a class="btn sm ico ghost" href="/files/${p.id}/${e.file}" target="_blank" title="צפייה">${ICON.play}</a><a class="btn sm ico ghost" href="/files/${p.id}/${e.file}" download="${esc(e.name)}" title="הורדה">${ICON.dl}</a></td></tr>`).join('')}</tbody></table>`
       : `<div class="emptyp"><div>${ICON.out}עוד לא רונדר כלום</div></div>`}</div></div>
   </div><input type="file" id="fpick" hidden>`;
-  const aw = { kind: 'mix', clean: '1', bits: '24' };
+  const aw = { kind: 'mix', clean: '1', fmt: 'wav', bits: '24', kbps: '192' };
+  const AWK = [['awKind', 'kind'], ['awClean', 'clean'], ['awFmt', 'fmt'], ['awBits', 'bits'], ['awKbps', 'kbps']];
   const awRefresh = () => {
-    [['awKind', 'kind'], ['awClean', 'clean'], ['awBits', 'bits']].forEach(([id, k]) => $$(`#${id} button`).forEach(b => b.classList.toggle('on', b.dataset.v === aw[k])));
-    const n = p.speakers.length;
-    $('#awHint').textContent = (aw.kind === 'stems' ? `קובץ WAV מונו לכל דובר (${n}), מסונכרנים זה לזה – אפשר לגרור ישר לתוכנת הסאונד. ` : 'קובץ סטריאו אחד. ')
+    AWK.forEach(([id, k]) => $$(`#${id} button`).forEach(b => b.classList.toggle('on', b.dataset.v === aw[k])));
+    const mp3 = aw.fmt === 'mp3', n = p.speakers.length;
+    $('#awBitsF').hidden = mp3; $('#awKbpsF').hidden = !mp3; $('#awLoudF').hidden = aw.kind === 'stems';
+    $('#awGoT').textContent = mp3 ? 'ייצוא MP3' : 'ייצוא WAV';
+    $('#awHint').textContent = (aw.kind === 'stems' ? `קובץ מונו לכל דובר (${n}), מסונכרנים זה לזה ובלי נרמול – אפשר לגרור ישר לתוכנת הסאונד. ` : 'קובץ סטריאו אחד. ')
       + (aw.clean === '1' ? 'עם הפחתת הרעש וההשתקה לפי ההגדרות בעריכה.' : 'בלי שום עיבוד, כמו שהוקלט.') + ' הטווח לפי הבחירה למעלה.';
   };
-  ['awKind', 'awClean', 'awBits'].forEach((id, i) => $$(`#${id} button`).forEach(b => b.onclick = () => { aw[['kind', 'clean', 'bits'][i]] = b.dataset.v; awRefresh(); }));
+  AWK.forEach(([id, k]) => $$(`#${id} button`).forEach(b => b.onclick = () => { aw[k] = b.dataset.v; awRefresh(); }));
   awRefresh();
+  $('#xloud').onchange = e => { const v = e.target.value; const patch = v ? { loudnorm: true, loud_target: v } : { loudnorm: false }; Object.assign(set, patch); saveP({ settings: patch }); };
   $('#awGo').onclick = async () => {
-    const body = { kind: aw.kind, clean: aw.clean === '1', bits: +aw.bits, name: $('#xname').value };
+    const body = { kind: aw.kind, clean: aw.clean === '1', format: aw.fmt, bits: +aw.bits, kbps: +aw.kbps, loud: aw.kind === 'mix' ? $('#awLoud').value : '', name: $('#xname').value };
     if (st.range === 'io') { body.t0 = S.inT ?? 0; body.t1 = S.outT ?? p.sync.duration; if (body.t1 <= body.t0) return toast('נקודת ה-Out לפני ה-In'); }
     try { await api(`/api/projects/${p.id}/export_audio`, 'POST', body); toast('ייצוא האודיו התחיל'); pollJobs(); } catch (e) { toast(e.message); }
   };

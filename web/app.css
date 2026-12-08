@@ -275,3 +275,4 @@ kbd{font-family:var(--mono);font-size:10.5px;background:var(--bg0);border:1px so
 .mini{display:flex;align-items:center;gap:10px;padding:6px 10px;background:var(--bg2);border-top:1px solid var(--sep)}
 .mini .nm{font-weight:700;white-space:nowrap;max-width:260px;overflow:hidden;text-overflow:ellipsis}
 .mini input[type=range]{flex:1}
+[hidden]{display:none!important}
