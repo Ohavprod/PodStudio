@@ -7,7 +7,7 @@ from fastapi import FastAPI, HTTPException, Request, UploadFile, File
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import store, media, sync, speakers, edit, subtitles, render, podfile, update, loudness, graphics
+from . import store, media, sync, speakers, edit, subtitles, render, podfile, update, loudness, graphics, shorts
 from .recorder import REC
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -424,6 +424,16 @@ async def export_audio(pid: str, req: Request):
     what = "מיקס" if kind == "mix" else "דוברים בנפרד"
     extra = f", {loudness.TARGETS[loud][0]}" if tgt else ""
     return submit(Job(pid, "export", f"{fmt.upper()} {what} ({tag}{extra}) – {name}"), work)
+
+
+@app.get("/api/projects/{pid}/shorts")
+def shorts_suggest(pid: str, min_len: float = 20, max_len: float = 60, n: int = 6):
+    p = store.load(pid)
+    if not p.get("sync"):
+        raise HTTPException(400, "קודם מריצים עריכה אוטומטית")
+    if len(p.get("subtitles") or []) < 3:
+        raise HTTPException(400, "צריך תמלול כדי להציע קטעים. מריצים 'תמלל' במסך הכתוביות")
+    return shorts.suggest(p, max(5.0, min_len), max(min_len + 5, max_len), max(1, min(12, n)))
 
 
 @app.get("/api/gfx_templates")
