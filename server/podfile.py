@@ -108,10 +108,10 @@ def dialog(save, initial_name="episode.pod", initial_dir=None):
         + (f"p=filedialog.asksaveasfilename(defaultextension='.pod',filetypes=ft,initialfile={initial_name!r},"
            f"initialdir={initial_dir!r},title='שמירת פרויקט')\n" if save else
            f"p=filedialog.askopenfilename(filetypes=ft,initialdir={initial_dir!r},title='פתיחת פרויקט')\n")
-        + "sys.stdout.write(p or '')\n")
+        + "sys.stdout.buffer.write((p or '').encode('utf-8'))\n")  # Hebrew paths: always UTF-8 on the pipe
     try:
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=600,
-                             encoding="utf-8")
+                             encoding="utf-8", errors="replace")
         if out.returncode != 0:
             return {"error": "no-dialog"}
         return {"path": out.stdout.strip() or None}
