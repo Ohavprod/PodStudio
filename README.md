@@ -31,3 +31,13 @@
 
 ## הקלטה באולפן
 בוחרים כרטיס קול (בווינדוס עדיף דרך WASAPI), מסמנים ערוצים וכותבים שם דובר לכל ערוץ. לוחצים על הכפתור האדום ומקליטים. כל ערוץ נשמר בנפרד בתוך קובץ WAV של 24 ביט, והוא כבר משויך לדובר בפרויקט.
+
+## Windows installer (for sharing)
+
+`python packaging/build.py` on Windows builds `build/PodStudio-Setup-<version>.exe`:
+the app's code is compiled to a native module (Nuitka), bundled with PyInstaller (no Python needed on the
+user's PC), ffmpeg is included (GPL, as a separate program, licence in `ffmpeg/`), and Inno Setup makes a
+Hebrew installer with a desktop shortcut and the `.pod` file type. GitHub Actions
+(`.github/workflows/build-windows.yml`) builds it on every push to main and, when VERSION is new, publishes it
+to the public downloads repo, which the installed app checks for updates.
+Wizard images: `python tools/make_installer_art.py`.

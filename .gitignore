@@ -4,3 +4,4 @@ __pycache__/
 install_log.txt
 .python_path
 .update_tmp/
+build/

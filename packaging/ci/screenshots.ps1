@@ -1,0 +1,44 @@
+# CI only: click through the installer, then open the installed app, saving a screenshot of each screen.
+param([string]$Setup, [string]$Out = "shots")
+$ErrorActionPreference = 'Continue'
+New-Item -ItemType Directory -Force $Out | Out-Null
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$ws = New-Object -ComObject WScript.Shell
+
+function Shot($name) {
+  $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+  $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  $g.CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
+  $bmp.Save((Join-Path $Out "$name.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+  $g.Dispose(); $bmp.Dispose()
+  Write-Host "shot $name"
+}
+function Next($name) {
+  Start-Sleep -Seconds 3
+  $null = $ws.AppActivate($script:p.Id)
+  Shot $name
+  $ws.SendKeys('{ENTER}')
+}
+
+$script:p = Start-Process $Setup -PassThru
+Start-Sleep -Seconds 6
+Next '1-welcome'
+Next '2-folder'
+Next '3-tasks'
+Next '4-ready'
+Start-Sleep -Seconds 2; Shot '5-installing'
+for ($i = 0; $i -lt 90; $i++) { if (Test-Path "$env:LOCALAPPDATA\Programs\PodStudio\unins000.exe") { break }; Start-Sleep 2 }
+Start-Sleep -Seconds 6
+$null = $ws.AppActivate($script:p.Id)
+Shot '6-finish'
+$ws.SendKeys('{ENTER}')   # finish, with "open PodStudio" ticked
+for ($i = 0; $i -lt 60; $i++) {
+  try { $v = Invoke-RestMethod http://127.0.0.1:8765/api/version -TimeoutSec 2; if ($v.version) { break } } catch {}
+  Start-Sleep 2
+}
+Write-Host "app answered: $($v.version)"
+Start-Sleep -Seconds 12
+Shot '7-app'
+$desk = [Environment]::GetFolderPath('Desktop')
+Write-Host "desktop shortcut: $(Test-Path (Join-Path $desk 'PodStudio.lnk'))"

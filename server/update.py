@@ -1,4 +1,9 @@
-"""Self-update from GitHub (Ohavprod/PodStudio, branch main).
+"""Self-update.
+
+Installed app (PodStudio-Setup.exe): reads the latest GitHub Release of the public downloads repo
+(RELEASES_REPO), downloads the new installer and runs it silently; it closes PodStudio, installs and reopens it.
+
+From source (PodStudio.bat): updates from GitHub (Ohavprod/PodStudio, branch main).
 
 The app folder is replaced file-by-file from the repo's zip; user data (.venv, projects in ~/PodStudio,
 install logs) is never touched. If requirements.txt changed, packages are re-installed.
@@ -9,7 +14,8 @@ from pathlib import Path
 
 REPO = os.environ.get("PODSTUDIO_REPO", "Ohavprod/PodStudio")
 BRANCH = os.environ.get("PODSTUDIO_BRANCH", "main")
-ROOT = Path(__file__).resolve().parent.parent
+from .appdirs import ROOT, FROZEN
+RELEASES_REPO = os.environ.get("PODSTUDIO_RELEASES", "Ohavprod/PodStudio-Download")
 KEEP = {".venv", ".python_path", "install_log.txt", ".git", "update.json"}
 UA = {"User-Agent": "PodStudio-updater"}
 
@@ -54,7 +60,47 @@ def remote_notes(timeout=6):
         return ""
 
 
+def _latest_release(timeout=8):
+    url = f"https://api.github.com/repos/{RELEASES_REPO}/releases/latest"
+    with urllib.request.urlopen(urllib.request.Request(url, headers={**UA, "Accept": "application/vnd.github+json"}),
+                                timeout=timeout) as r:
+        rel = json.loads(r.read())
+    asset = next((a for a in rel.get("assets", []) if a["name"].lower().endswith(".exe")), None)
+    return {"version": rel["tag_name"].lstrip("vV"), "notes": (rel.get("body") or "")[:3000],
+            "url": asset and asset["browser_download_url"]}
+
+
+def _check_release():
+    cur = local_version()
+    try:
+        rel = _latest_release()
+    except Exception as e:
+        return {"current": cur, "available": None, "update": False, "error": str(e)}
+    return {"current": cur, "available": rel["version"], "update": bool(rel["url"]) and _v(rel["version"]) > _v(cur),
+            "notes": rel["notes"]}
+
+
+def _apply_release(log=print):
+    import tempfile
+    rel = _latest_release()
+    if not rel["url"]:
+        raise RuntimeError("לא נמצא קובץ התקנה בגרסה החדשה")
+    log("מוריד עדכון…")
+    dst = Path(tempfile.gettempdir()) / f"PodStudio-Setup-{rel['version']}.exe"
+    with urllib.request.urlopen(urllib.request.Request(rel["url"], headers=UA), timeout=60) as r, open(dst, "wb") as f:
+        shutil.copyfileobj(r, f, 1 << 20)
+    if dst.stat().st_size < 5_000_000:
+        raise RuntimeError("קובץ העדכון לא תקין")
+    # the installer waits for PodStudio to close, installs over it and starts it again (see installer.iss)
+    subprocess.Popen([str(dst), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/UPDATE=1"],
+                     close_fds=True, creationflags=0x00000008 | 0x00000200)  # DETACHED_PROCESS | NEW_PROCESS_GROUP
+    log(f"מתקין גרסה {rel['version']}…")
+    return rel["version"]
+
+
 def check():
+    if FROZEN:
+        return _check_release()
     cur = local_version()
     try:
         rem = remote_version()
@@ -71,6 +117,8 @@ def _sha(p):
 
 
 def apply(log=print):
+    if FROZEN:
+        return _apply_release(log)
     url = f"https://codeload.github.com/{REPO}/zip/refs/heads/{BRANCH}"
     log("מוריד עדכון…")
     with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r:

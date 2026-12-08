@@ -9,7 +9,8 @@ from pathlib import Path
 
 from . import fonts
 
-FONTS = Path(__file__).resolve().parent.parent / "fonts"
+from .appdirs import ROOT as _ROOT
+FONTS = _ROOT / "fonts"
 FONT_FILES = {"Heebo Black": "Heebo-Black.ttf", "Heebo ExtraBold": "Heebo-ExtraBold.ttf",
               "Heebo Bold": "Heebo-Bold.ttf", "Heebo Regular": "Heebo-Regular.ttf"}
 NAVY, INK, DARK, WHITE = "#16223d", "#11160a", "#0b0f17", "#ffffff"

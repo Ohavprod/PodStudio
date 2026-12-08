@@ -381,6 +381,12 @@ document.addEventListener('keydown', e => {
   if (e.key === '?' && !typing) { showKeys(); }
 });
 
+/* ---------------- app window lifetime ----------------
+   The installed app has no console: it closes itself once no window is open. */
+const ping = () => fetch('/api/ping', { method: 'POST' }).catch(() => { });
+ping(); setInterval(ping, 30 * 1000);
+addEventListener('pagehide', () => { try { navigator.sendBeacon('/api/bye'); } catch (e) { } });
+
 /* ---------------- updates ---------------- */
 setInterval(() => { if (!$('#updBtn')) checkUpdate(); }, 20 * 60 * 1000);  // look for updates every 20 min
 async function checkUpdate(manual) {
