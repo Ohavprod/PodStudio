@@ -6,12 +6,45 @@ PORT = BASE_PORT
 URL = f"http://127.0.0.1:{PORT}"
 
 
-def _is_podstudio(port):
+def _version_at(port):
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/version", timeout=1.5) as r:
-            return "version" in json.loads(r.read())
+            return json.loads(r.read()).get("version")
     except Exception:
-        return False
+        return None
+
+
+def _is_podstudio(port):
+    return _version_at(port) is not None
+
+
+def _disk_version():
+    try:
+        from pathlib import Path
+        return (Path(__file__).resolve().parent.parent / "VERSION").read_text().strip()
+    except Exception:
+        return None
+
+
+def _restart_stale(port):
+    """An older PodStudio is still running from before the update: ask it to update and restart.
+    Returns True if a fresh copy answers on that port, False if the port was freed (we start our own)."""
+    print("  An older PodStudio is still running - restarting it on the new version...")
+    try:
+        urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/api/update/apply", data=b"{}",
+                                                      headers={"content-type": "application/json"}, method="POST"),
+                               timeout=120).read()
+    except Exception as e:
+        print("  Could not restart it:", e)
+    want = _disk_version()
+    for _ in range(80):
+        time.sleep(0.5)
+        v = _version_at(port)
+        if v and v == want:
+            return True
+        if v is None and _free(port):
+            return False
+    return _is_podstudio(port)
 
 
 def _free(port):
@@ -60,6 +93,10 @@ if __name__ == "__main__":
         pod = next((a for a in sys.argv[1:] if a.lower().endswith(".pod")), None)
     PORT, already = _pick_port()
     URL = f"http://127.0.0.1:{PORT}"
+    if already:
+        running, disk = _version_at(PORT), _disk_version()
+        if running and disk and running != disk:
+            already = _restart_stale(PORT)
     if already:  # already open -> hand the file over and focus the browser
         target = URL
         if pod:
