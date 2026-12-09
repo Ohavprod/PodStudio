@@ -282,7 +282,7 @@ def _add_media(pid, kind, rel_or_abs, name):
     return item
 
 
-def _add_clip_media(pid, rel_or_abs, name, info):
+def _add_clip_media(pid, rel_or_abs, name, info, reuse=None):
     ext = Path(rel_or_abs).suffix.lower()
     if info["video"] and (ext in timeline.IMAGE_EXT or info["duration"] < 0.05):
         kind = "image"
@@ -299,7 +299,12 @@ def _add_clip_media(pid, rel_or_abs, name, info):
         item.update(width=info["video"]["width"], height=info["video"]["height"])
     if kind == "image":
         item["thumb"] = rel_or_abs if not os.path.isabs(rel_or_abs) else None
+    shared = bool(reuse and kind == "video" and reuse.get("proxy"))
+    if shared:  # a podcast camera: its preview video and thumbnail already exist
+        item.update({k: reuse[k] for k in ("proxy", "thumb") if reuse.get(k)})
     store.update(pid, lambda p: p.setdefault("library", []).append(item))
+    if shared:
+        return item
     if kind != "image" or not item["thumb"]:
         start_proxy(pid, item, "library")
     return item
@@ -388,6 +393,20 @@ async def upload(pid: str, kind: str, file: UploadFile = File(...)):
         raise HTTPException(400, f"לא הצלחתי לקרוא את הקובץ {file.filename}: {e}")
 
 
+@app.post("/api/projects/{pid}/lib_from")
+async def lib_from(pid: str, req: Request):
+    """A podcast camera / mic file as an editor file (same file on disk, no copy), so it can go on the timeline."""
+    b = await req.json()
+    p = store.load(pid)
+    key, it = _find_item(p, b.get("mid"))
+    if key not in ("cameras", "audio"):
+        raise HTTPException(404, "הקובץ לא נמצא בפרויקט")
+    old = next((x for x in p.get("library") or [] if x["file"] == it["file"]), None)
+    if old:
+        return old
+    return _add_clip_media(pid, it["file"], it["name"], media.probe(store.media_path(p, it)), reuse=it)
+
+
 @app.post("/api/projects/{pid}/link")
 async def link(pid: str, req: Request):
     b = await req.json()
@@ -399,21 +418,24 @@ async def link(pid: str, req: Request):
 
 @app.delete("/api/projects/{pid}/media/{mid}")
 def remove_media(pid: str, mid: str):
+    def drop_file(p, f):  # delete a copied file only when no other camera / mic / editor file still uses it
+        if os.path.isabs(f) or any(x["file"] == f for k in ("cameras", "audio", "library") for x in p.get(k) or []):
+            return
+        store.path(pid, f).unlink(missing_ok=True)
+
     def fn(p):
         lib = next((it for it in p.get("library") or [] if it["id"] == mid), None)
         if lib:  # a clip of the free timeline: take it off the timeline too
             p["library"].remove(lib)
             if p.get("timeline"):
                 p["timeline"]["clips"] = [c for c in p["timeline"]["clips"] if c["src"] != mid]
-            if not os.path.isabs(lib["file"]):
-                store.path(pid, lib["file"]).unlink(missing_ok=True)
+            drop_file(p, lib["file"])
             return
         for key in ("cameras", "audio"):
             for it in list(p[key]):
                 if it["id"] == mid:
                     p[key].remove(it)
-                    if not os.path.isabs(it["file"]):
-                        store.path(pid, it["file"]).unlink(missing_ok=True)
+                    drop_file(p, it["file"])
         p["sync"] = None
     return store.update(pid, fn)
 
