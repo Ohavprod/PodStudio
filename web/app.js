@@ -411,19 +411,34 @@ async function checkUpdate(manual) {
     $('#recIndicator').insertAdjacentHTML('afterend', `<button class="btn sm on" id="updBtn">${ICON.dl} עדכון ${esc(u.available)} זמין</button>`);
     $('#updBtn').onclick = async () => {
       if (!await modal({ title: `עדכון לגרסה ${u.available}`, text: (u.notes || '').replace(/^#.*$/gm, '').replace(/^- /gm, '• ').replace(/\n{2,}/g, '\n').trim().slice(0, 600) || 'גרסה חדשה זמינה.', ok: 'עדכן עכשיו', cancel: 'אחר כך' })) return;
-      const bg = document.createElement('div'); bg.className = 'modalbg'; bg.innerHTML = `<div class="modal"><div class="mb"><div class="row"><span class="spin"></span> <b id="updMsg">מוריד את העדכון…</b></div><div class="hint" id="updSub" style="margin-top:8px">החלון יחזור לבד כשההתקנה תסתיים. זה לוקח בדרך כלל דקה עד שתיים.</div></div></div>`; document.body.appendChild(bg);
+      const bg = document.createElement('div'); bg.className = 'modalbg'; bg.innerHTML = `<div class="modal"><div class="mb"><div class="row"><span class="spin"></span> <b id="updMsg">מוריד את העדכון…</b><span class="grow"></span><b dir="ltr" id="updNum"></b></div><div class="updbar"><i id="updBar"></i></div><div class="hint" id="updSub" style="margin-top:8px">החלון יחזור לבד כשההתקנה תסתיים. זה לוקח בדרך כלל דקה עד שתיים.</div></div></div>`; document.body.appendChild(bg);
       S.updating = true;
-      try { await api('/api/update/apply', 'POST'); } catch (e) { S.updating = false; bg.remove(); return toast('העדכון נכשל: ' + e.message, 5000); }
-      $('#updMsg').textContent = `מתקין את גרסה ${u.available}…`;
+      const fail = e => { S.updating = false; bg.remove(); toast('העדכון נכשל: ' + e, 6000); };
+      try { await api('/api/update/apply', 'POST'); } catch (e) { return fail(e.message); }
+      const bar = p => { $('#updBar').style.width = Math.max(2, Math.min(100, p)) + '%'; };
+      const mb = n => (n / 1048576).toFixed(0);
+      // 1) download: real percent from the server (the bar's first 40%)
+      for (; ;) {
+        let g; try { g = await (await fetch('/api/update/progress', { cache: 'no-store' })).json(); } catch (e) { break; }  // server already closed: installing
+        if (g.stage === 'error') return fail(g.error || '');
+        if (g.stage !== 'download') break;
+        $('#updNum').textContent = g.total ? `${g.pct}%  ·  ${mb(g.done)} / ${mb(g.total)} MB` : `${mb(g.done)} MB`;
+        bar(g.pct * 0.4);
+        await new Promise(r => setTimeout(r, 500));
+      }
+      // 2) install + restart: the server is down, so the bar follows the typical install time (~90 s) and the clock shows it's alive
+      bar(40);
       const t0 = Date.now();
       const wait = async () => {
-        try { const r = await fetch('/api/version', { cache: 'no-store' }); if (r.ok) return location.reload(); } catch (e) { }  // fetch, not api(): no error toasts while the server is down
+        let up = false; try { up = (await fetch('/api/version', { cache: 'no-store' })).ok; } catch (e) { }  // fetch, not api(): no error toasts while the server is down
         const s = Math.round((Date.now() - t0) / 1000);
-        $('#updMsg').textContent = `מתקין את גרסה ${u.available}… ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+        if (up && s > 4) { bar(100); $('#updMsg').textContent = 'מפעיל מחדש…'; $('#updNum').textContent = ''; return setTimeout(() => location.reload(), 400); }
+        bar(40 + 58 * (1 - Math.exp(-s / 45)));
+        $('#updMsg').textContent = `מתקין את גרסה ${u.available}…`; $('#updNum').textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
         if (s > 180) $('#updSub').innerHTML = 'ההתקנה לוקחת יותר מהרגיל. אפשר לסגור את החלון ולפתוח את PodStudio מחדש מתפריט התחל או מסמל שולחן העבודה.<br>אם הוא לא נפתח, מורידים את ההתקנה מחדש: <a href="https://github.com/Ohavprod/PodStudio-Download/releases/latest/download/PodStudio-Setup.exe" target="_blank">PodStudio-Setup.exe</a>';
-        setTimeout(wait, 2000);
+        setTimeout(wait, 1000);
       };
-      setTimeout(wait, 3000);
+      wait();
     };
     // pop the update window by itself once per new version (not while recording or exporting); the button stays
     const seen = localStorage.getItem('updSeen');
