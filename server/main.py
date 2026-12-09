@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import store, media, sync, speakers, edit, subtitles, render, podfile, update, loudness, graphics, shorts, fonts
-from . import timeline, color, matte, silence, voice
+from . import timeline, color, matte, silence, voice, chapters
 from .recorder import REC
 
 from .appdirs import ROOT, FROZEN
@@ -405,6 +405,9 @@ async def export(pid: str, req: Request):
             subs = timeline.mapped_subs(q, timeline.get(q), t0, t1)
             if b.get("srt", True) and subs:
                 out.with_suffix(".srt").write_text(subtitles.to_srt(subs, t0), "utf-8")
+            if b.get("chapters") and q.get("chapters"):
+                j.step = "פרקים"
+                chapters.embed(out, q["chapters"], t0, t1)
             return {"file": f"exports/{out.name}"}
         render.render(q, out, float(b.get("t0") or 0), b.get("t1"), b.get("subs", True), b.get("intro", False),
                       lambda f: setattr(j, "progress", f), lambda: j.cancelled, short)
@@ -412,6 +415,9 @@ async def export(pid: str, req: Request):
             out.with_suffix(".srt").write_text(
                 subtitles.to_srt(q["subtitles"], float(b.get("t0") or 0), float(b.get("t0") or 0),
                                  b.get("t1") or 1e9), "utf-8")
+        if b.get("chapters") and q.get("chapters") and not b.get("master"):
+            j.step = "פרקים"
+            chapters.embed(out, q["chapters"], float(b.get("t0") or 0), b.get("t1"))
         return {"file": f"exports/{out.name}"}
     return submit(Job(pid, "export", f"ייצוא {fmt} – {name}"), work)
 
