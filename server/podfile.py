@@ -154,13 +154,41 @@ def dialog(save, initial_name="episode.pod", initial_dir=None):
         return {"error": "no-dialog"}
 
 
+def pick_folder(initial_dir=None):
+    """Native folder picker (where exports are saved). Returns {"path"} / {"path": None} / {"error"}."""
+    code = ("import sys,tkinter as tk\nfrom tkinter import filedialog\n"
+            "r=tk.Tk();r.withdraw();r.attributes('-topmost',True)\n"
+            f"p=filedialog.askdirectory(initialdir={initial_dir!r},title='לאן לשמור את הקבצים המיוצאים?',mustexist=True)\n"
+            "sys.stdout.buffer.write((p or '').encode('utf-8'))\n")
+    try:
+        if FROZEN:
+            import tempfile
+            fd, res = tempfile.mkstemp(suffix=".txt"); os.close(fd)
+            try:
+                rc = subprocess.run([sys.executable, "--file-dialog", "dir", res, "", initial_dir or ""],
+                                    timeout=600).returncode
+                txt = Path(res).read_text("utf-8").strip()
+            finally:
+                Path(res).unlink(missing_ok=True)
+            return {"error": "no-dialog"} if rc != 0 else {"path": txt or None}
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=600,
+                             encoding="utf-8", errors="replace")
+        if out.returncode != 0:
+            return {"error": "no-dialog"}
+        return {"path": out.stdout.strip() or None}
+    except Exception:
+        return {"error": "no-dialog"}
+
+
 def dialog_main(mode, out_file, initial_name, initial_dir):
     """Body of the dialog process in the installed app (PodStudio.exe --file-dialog ...)."""
     import tkinter as tk
     from tkinter import filedialog
     r = tk.Tk(); r.withdraw(); r.attributes("-topmost", True)
     ft = [("PodStudio project", "*.pod")]
-    if mode == "save":
+    if mode == "dir":
+        p = filedialog.askdirectory(initialdir=initial_dir or None, title="לאן לשמור את הקבצים המיוצאים?", mustexist=True)
+    elif mode == "save":
         p = filedialog.asksaveasfilename(defaultextension=".pod", filetypes=ft, initialfile=initial_name or "episode.pod",
                                          initialdir=initial_dir or None, title="שמירת פרויקט")
     else:
