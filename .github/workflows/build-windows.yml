@@ -1,7 +1,7 @@
 name: Build Windows installer
-# Builds PodStudio-Setup.exe. To save Actions minutes it does NOT run on every merge: once a night (and when
-# started by hand: Actions > Build Windows installer > Run workflow, or the API dispatch) it checks main, and only
-# when VERSION has no release yet it builds and publishes it as a release of the public downloads
+# Builds PodStudio-Setup.exe and publishes it when VERSION on main has no release yet. Started after each
+# auto-merge (auto=true: skipped if a release went out in the last 12 hours, to save Actions minutes), every
+# night as a catch-up, and by hand any time (Actions > Run workflow, or the API dispatch). It publishes it as a release of the public downloads
 # repo (needs the RELEASES_TOKEN secret: a token with write access to that repo). The installed app updates
 # itself from those releases.
 on:
@@ -10,6 +10,11 @@ on:
   pull_request:
     paths: ["packaging/**", "requirements.txt"]   # test builds only when the packaging itself changes
   workflow_dispatch:
+    inputs:
+      auto:
+        description: "Started by auto-merge (throttled to one release per 12 hours)"
+        required: false
+        default: "false"
 concurrency:
   group: build-windows-${{ github.ref }}
   cancel-in-progress: true
@@ -33,6 +38,13 @@ jobs:
           PUBLISH=false
           if [ "${{ github.ref }}" = "refs/heads/main" ] && [ -n "$GH_TOKEN" ]; then
             if ! gh release view "v$V" --repo "$RELEASES_REPO" >/dev/null 2>&1; then PUBLISH=true; fi
+          fi
+          # after an auto-merge: at most one release per 12 hours (the nightly run publishes what waited)
+          if [ "$PUBLISH" = "true" ] && [ "${{ inputs.auto }}" = "true" ]; then
+            LAST=$(gh api "repos/$RELEASES_REPO/releases?per_page=1" --jq '.[0].created_at // empty' 2>/dev/null || true)
+            if [ -n "$LAST" ] && [ $(( $(date +%s) - $(date -d "$LAST" +%s) )) -lt 43200 ]; then
+              echo "last release $LAST is under 12h old: waiting for the nightly run"; PUBLISH=false
+            fi
           fi
           # on main, only spend a Windows build on a version that still needs publishing
           BUILD=true

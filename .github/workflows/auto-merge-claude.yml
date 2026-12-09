@@ -5,6 +5,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  actions: write
 jobs:
   merge:
     if: startsWith(github.head_ref, 'claude/') && github.event.pull_request.draft == false
@@ -14,3 +15,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh pr merge "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" --squash --delete-branch
+      # a merge made with GITHUB_TOKEN starts no workflows by itself: ask for an installer build. It publishes only
+      # when VERSION has no release yet, and at most once every 12 hours (the nightly run catches up the rest).
+      - name: Build installer for the new version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run build-windows.yml --repo "${{ github.repository }}" --ref main -f auto=true || true
