@@ -1,13 +1,14 @@
 name: Build Windows installer
-# Builds PodStudio-Setup.exe. On main, when VERSION is new, publishes it as a release of the public downloads
+# Builds PodStudio-Setup.exe. To save Actions minutes it does NOT run on every merge: once a night (and when
+# started by hand: Actions > Build Windows installer > Run workflow, or the API dispatch) it checks main, and only
+# when VERSION has no release yet it builds and publishes it as a release of the public downloads
 # repo (needs the RELEASES_TOKEN secret: a token with write access to that repo). The installed app updates
 # itself from those releases.
 on:
-  push:
-    branches: [main]
+  schedule:
+    - cron: "0 1 * * *"   # 03:00 Israel time
   pull_request:
-    paths: ["packaging/**", ".github/workflows/build-windows.yml", "requirements.txt", "server/launcher.py",
-            "server/appwindow.py", "server/appdirs.py", "server/update.py"]
+    paths: ["packaging/**", "requirements.txt"]   # test builds only when the packaging itself changes
   workflow_dispatch:
 concurrency:
   group: build-windows-${{ github.ref }}
