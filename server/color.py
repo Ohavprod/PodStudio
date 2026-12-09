@@ -144,3 +144,23 @@ def filt(p, c, cache):
     """'lut3d=...,' for a clip with a look, else ''."""
     name = baked(p, c.get("col"), cache)
     return f"lut3d=file={name}:interp=tetrahedral," if name else ""
+
+
+# ---------------- chroma key ----------------
+
+def key_filt(c):
+    """Green/blue screen removal of a clip (c["key"] = {on, color, sim, blend, spill}): filters, or ''.
+    Same maths as the preview (web/app.js keyFrame): ffmpeg colorkey, then despill on the edges."""
+    k = c.get("key") or {}
+    if not k.get("on"):
+        return ""
+    col = (k.get("color") or "#00ff00").lstrip("#")[:6].ljust(6, "0")
+    sim = max(0.01, min(1.0, float(k.get("sim", 0.3))))
+    bl = max(0.0, min(1.0, float(k.get("blend", 0.1))))
+    sp = max(0.0, min(1.0, float(k.get("spill", 0.5))))
+    f = f"format=rgba,colorkey=0x{col}:{sim:.3f}:{bl:.3f},"
+    if sp > 0.01:
+        g, b = int(col[2:4], 16), int(col[4:6], 16)
+        typ = "green" if g >= b else "blue"
+        f += f"despill=type={typ}:mix=0.5:expand=0:green={-sp if typ == 'green' else 0:.3f}:blue={-sp if typ == 'blue' else 0:.3f},"
+    return f
