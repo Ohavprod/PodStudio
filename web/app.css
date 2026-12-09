@@ -599,3 +599,13 @@ tr.miss .thumb{display:grid;place-items:center;color:#ff8a8d;background:#e5484d1
 
 .tlh .lane .tn{color:var(--text);font-weight:600}
 .tlh .lanehd{height:20px}
+
+.perfg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.perfg>div{background:var(--bg2);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.perfg b{font-size:calc(15px*var(--fk));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.perfg .dim{font-size:calc(11.5px*var(--fk))}
+.perfg .tag{align-self:flex-start}
+.modal.perfm{width:min(620px,94vw)}
+.modal.perfm .mb{white-space:normal}
+
+.vzi{color:var(--dim);font-weight:700;margin-inline-start:8px;font-size:calc(14px*var(--fk))}

@@ -248,6 +248,7 @@ function menus() {
       '-',
       ['mic', 'הקלטה', () => { location.hash = '#/rec'; }, ''],
       ['full', 'מסך מלא', () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen(), 'F11'],
+      ['bolt', 'ביצועים והאצת חומרה…', () => perfDlg(), ''],
       '-',
       ...[['1', 'טקסט רגיל'], ['1.15', 'טקסט גדול'], ['1.3', 'טקסט גדול מאוד']].map(([v, l]) => [String(FK()) === v ? 'check' : 'type', l, () => setFK(v), v === '1.15' ? 'ברירת מחדל' : '']),
     ]],
@@ -1781,19 +1782,26 @@ const TL = { ruler: 26, shotY: 34, shotH: 58, lanes: [], laneH: 30, gfxY: 100, g
 /* rows of the timeline, top to bottom: extra video tracks (highest first), V1, the podcast lanes
    (graphics, speakers, subtitles, microphones) when there is a podcast, then the audio tracks */
 function tlLayout(p) {
-  const t = tlOf(p);
+  const t = tlOf(p), v = TL.vz = Math.max(0.6, Math.min(2.5, +localStorage.ps_vz || 1)), H = n => Math.round(n * v);  // vertical zoom
+  TL.laneH = H(30); TL.subH = H(34); TL.audH = H(34); TL.audGap = TL.audH + 8;
   let y = 34; TL.rows = [];
-  for (const tr of t.tracks.filter(x => x.kind === 'video' && x.id !== 'V1').reverse()) { TL.rows.push({ id: tr.id, kind: 'video', y, h: 40 }); y += 48; }
+  for (const tr of t.tracks.filter(x => x.kind === 'video' && x.id !== 'V1').reverse()) { TL.rows.push({ id: tr.id, kind: 'video', y, h: H(40) }); y += H(40) + 8; }
   TL.lanes = p.sync && p.cameras.length >= 2 && !p.settings.cam_lanes_off ? shotList(p).map(s => s.id) : [];
-  TL.shotH = TL.lanes.length ? 18 + TL.lanes.length * (TL.laneH + 4) - 4 : 58;
+  TL.shotH = TL.lanes.length ? 18 + TL.lanes.length * (TL.laneH + 4) - 4 : H(58);
   TL.shotY = y; TL.rows.push({ id: 'V1', kind: 'video', y, h: TL.shotH, main: true }); y += TL.shotH + 8;
   TL.pod = !!p.sync;
-  if (TL.pod) { TL.gfxY = y; y += 28; TL.actY = y; y += 28; TL.subY = y; y += 42; TL.audY = y; y += audTracks(p).length * TL.audGap; }
+  if (TL.pod) { TL.gfxY = y; y += 28; TL.actY = y; y += 28; TL.subY = y; y += TL.subH + 8; TL.audY = y; y += audTracks(p).length * TL.audGap; }
   else TL.gfxY = TL.actY = TL.subY = TL.audY = -9999;
-  for (const tr of t.tracks.filter(x => x.kind === 'audio')) { TL.rows.push({ id: tr.id, kind: 'audio', y, h: 44 }); y += 52; }
+  for (const tr of t.tracks.filter(x => x.kind === 'audio')) { TL.rows.push({ id: tr.id, kind: 'audio', y, h: H(44) }); y += H(44) + 8; }
   TL.H = Math.max(y + 2, 120);
 }
 /* each camera gets its own lane (row) under V1: a shot is drawn in its camera's lane */
+/* vertical zoom of the timeline: track heights x v (0.6 - 2.5), remembered */
+function setVZ(v) {
+  v = Math.max(0.6, Math.min(2.5, v)); localStorage.ps_vz = v.toFixed(3);
+  const r = $('#tlvz'); if (r) r.value = Math.round(v * 100);
+  if (S.tl) { S.tl.relayout(); S.tl.draw(); }
+}
 function laneY(shot) { return TL.shotY + 18 + Math.max(0, TL.lanes.indexOf(shot)) * (TL.laneH + 4); }
 function laneAt(y) { if (!TL.lanes.length || y < TL.shotY + 16) return null; const k = Math.floor((y - TL.shotY - 18 + 2) / (TL.laneH + 4)); return TL.lanes[Math.max(0, Math.min(TL.lanes.length - 1, k))]; }
 /* audio tracks shown on the timeline: the imported audio files (or the camera that carries the reference sound) */
@@ -1833,11 +1841,14 @@ class Timeline {
       const s = this.p.subtitles[h[0]]; const v = await modal({ title: 'עריכת כתובית', text: `${tc(s.start)} – ${tc(s.end)}`, input: s.text, ok: 'שמירה' });
       if (v == null || v === s.text) return; pushUndo(); s.text = v; saveSubs(); this.player.subKey = ''; this.player.frame(true); this.draw();
     }); };
-    this.cv.addEventListener('wheel', e => { if (e.ctrlKey || e.metaKey || e.altKey) { e.preventDefault(); this.setZoom(this.zoom * (e.deltaY < 0 ? 1.25 : 0.8), e); } else if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); this.sc.scrollLeft += e.deltaY; } }, { passive: false });
+    this.cv.addEventListener('wheel', e => { if ((e.ctrlKey || e.metaKey || e.altKey) && e.shiftKey) { e.preventDefault(); setVZ(TL.vz * (e.deltaY < 0 ? 1.15 : 0.87)); } else if (e.ctrlKey || e.metaKey || e.altKey) { e.preventDefault(); this.setZoom(this.zoom * (e.deltaY < 0 ? 1.25 : 0.8), e); } else if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); this.sc.scrollLeft += e.deltaY; } }, { passive: false });
     this.cv.ondragover = e => { e.preventDefault(); this.dropAt = [e.offsetX, e.offsetY]; this.draw(); };
     this.cv.ondragleave = () => { this.dropAt = null; this.draw(); };
     this.cv.ondrop = e => { e.preventDefault(); this.dropAt = null; this.drop(e); };
-    player.cbs.push(() => { this.follow(this.player.T); this.draw(); });
+    player.cbs.push(() => {  // repaint for the playhead only when it moved (the player ticks every frame, even paused)
+      const T = this.player.T; if (T === this._lastT && !this.player.playing) return;
+      this._lastT = T; this.follow(T); this.draw();
+    });
   }
   sizeRows() {
     this.H = TL.H;
@@ -1927,9 +1938,9 @@ class Timeline {
     return im.complete && im.naturalWidth ? im : null;
   }
   get dur() { return this._fixDur || Math.max(4, tlDur(this.p) * 1.04 + 1); }  // frozen while dragging, so the scale stays put
-  get pps() { return (this.sc.clientWidth / this.dur) * this.zoom; }
+  get pps() { return ((this._cw ||= this.sc.clientWidth) / this.dur) * this.zoom; }  // clientWidth forces a layout: read it on resize only
   resize() {
-    const dpr = window.devicePixelRatio || 1; this.W = this.sc.clientWidth; if (!this.W) return;
+    const dpr = window.devicePixelRatio || 1; this.W = this._cw = this.sc.clientWidth; if (!this.W) return;
     this.cv.width = this.W * dpr; this.cv.height = this.H * dpr; this.cv.style.width = this.W + 'px'; this.cv.style.height = this.H + 'px';
     this.ctx = this.cv.getContext('2d'); this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     this.spc.style.width = Math.max(this.W, this.dur * this.pps) + 'px'; this.draw();
@@ -1940,8 +1951,8 @@ class Timeline {
     this.sc.scrollLeft = t * this.pps - x; this.cv.style.left = this.sc.scrollLeft + 'px'; this.draw();
     const zr = $('#tlzoom'); if (zr) zr.value = Math.log(this.zoom) / Math.log(400) * 100;
   }
-  X(T) { return T * this.pps - this.sc.scrollLeft; }
-  Tx(x) { return (x + this.sc.scrollLeft) / this.pps; }
+  X(T) { return T * this.pps - (this._sl ?? this.sc.scrollLeft); }  // _sl: read once per paint
+  Tx(x) { return (x + (this._sl ?? this.sc.scrollLeft)) / this.pps; }
   xToT(x) { const m = this.map, T = this.Tx(x); return m ? m.i + (T - m.s) * m.k : T; }
   tToX(t) { const m = this.map; return this.X(m ? m.s + (t - m.i) / m.k : t); }
   follow(T) { if (!this.player.playing) return; const x = this.X(T); if (x > this.W * 0.9 || x < 0) this.sc.scrollLeft = T * this.pps - this.W * 0.1; }
@@ -2401,7 +2412,12 @@ class Timeline {
     const files = [...e.dataTransfer.files]; if (!files.length) return;
     const added = await importClips(files); for (const it of added) place(it);
   }
+  /* redraws are batched: many calls in one frame (wheel, scroll, playback) cost one paint */
   draw() {
+    if (this._q) return; this._q = true;
+    requestAnimationFrame(() => { this._q = false; this._sl = this.sc.scrollLeft; try { this._draw(); } finally { this._sl = null; } });
+  }
+  _draw() {
     const c = this.ctx, W = this.W, p = this.p; if (!c) return;
     const pps = this.pps, T0 = this.Tx(0), T1 = this.Tx(W);
     c.clearRect(0, 0, W, this.H);
@@ -2414,7 +2430,7 @@ class Timeline {
     // ruler
     c.fillStyle = COL.line; c.fillRect(0, TL.ruler - 1, W, 1);
     const steps = [1 / 30 * 5, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900]; const st = steps.find(s => s * pps > 80) || 1800;
-    c.font = '10px ' + getComputedStyle(document.body).getPropertyValue('--mono'); c.textBaseline = 'middle'; c.textAlign = 'left';
+    c.font = '10px ' + (this._mono ||= getComputedStyle(document.body).getPropertyValue('--mono')); c.textBaseline = 'middle'; c.textAlign = 'left';
     for (let t = Math.floor(T0 / st) * st; t < T1; t += st) {
       const x = Math.round(this.X(t)) + 0.5; c.fillStyle = COL.dim; c.fillRect(x, 13, 1, 12);
       for (let k = 1; k < 5; k++) { const xm = Math.round(this.X(t + st * k / 5)); c.fillRect(xm, 19, 1, 5); }
@@ -2638,6 +2654,7 @@ class Timeline {
       if (s.end < t0 || s.start > t1) return;
       const x = this.tToX(s.start), w = Math.max(1, (s.end - s.start) * pps - 1);
       const ssel = si === this.subSel || this.subMulti.has(s);
+      if (w < 8 && !ssel) { c.fillStyle = '#2a3347'; c.fillRect(x, TL.subY, w, TL.subH); return; }  // zoomed out: plain blocks are much cheaper
       c.fillStyle = ssel ? '#34405a' : '#2a3347'; rr(c, x, TL.subY, w, TL.subH, 7); c.fill();
       if (ssel) { c.strokeStyle = COL.acc; c.lineWidth = 2; rr(c, x + 1, TL.subY + 1, w - 2, TL.subH - 2, 6); c.stroke(); }
       c.save(); rr(c, x, TL.subY, w, TL.subH, 7); c.clip(); c.fillStyle = p.speakers.find(sp => sp.id === s.speaker)?.color || '#ccc'; c.fillRect(x + w - 3, TL.subY, 3, TL.subH); c.restore();
@@ -3581,6 +3598,47 @@ async function nativeImport(kind, after, fallback) {
 }
 const bytes = n => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n >= 1e6 ? Math.round(n / 1e6) + ' MB' : n > 0 ? Math.max(1, Math.round(n / 1e3)) + ' KB' : '0';
 /* disk space: what each project keeps on C: and buttons to give it back */
+/* which chip draws the window (graphics card or processor), a quick speed test of the editor, and the switch */
+function gpuName() {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl'); if (!gl) return { name: 'אין WebGL', soft: true };
+    const d = gl.getExtension('WEBGL_debug_renderer_info'), n = d ? gl.getParameter(d.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+    return { name: String(n).replace(/^ANGLE \((.*)\)$/, '$1'), soft: /swiftshader|llvmpipe|software|basic render/i.test(n) };
+  } catch (e) { return { name: '?', soft: true }; }
+}
+function perfTest() {
+  const out = {}, ms = f => { const t = performance.now(); for (let i = 0; i < 20; i++) f(); return (performance.now() - t) / 20; };
+  if (S.tl?.ctx) out.tl = ms(() => { S.tl._sl = S.tl.sc.scrollLeft; try { S.tl._draw(); } finally { S.tl._sl = null; } });
+  if (S.player) out.pv = ms(() => S.player.frame(true));
+  return out;
+}
+async function perfDlg() {
+  let pr; try { pr = await api('/api/window/prefs'); } catch (e) { pr = { gpu: true, frozen: false }; }
+  const g = gpuName(), t = perfTest(), f = v => v == null ? '—' : `<span dir="ltr">${v.toFixed(1)} ms</span>`;
+  const verdict = v => v == null ? '' : v < 8 ? '<span class="tag ok">חלק</span>' : v < 20 ? '<span class="tag">סביר</span>' : '<span class="tag bad">כבד</span>';
+  const bg = dlg(`<div class="mh">${ICON.bolt} ביצועים והאצת חומרה</div><div class="mb"><div>
+    <div class="perfg">
+      <div><span class="dim">מצייר את החלון</span><b dir="ltr">${esc(g.name)}</b><span class="dim">${g.soft ? 'מעבד (בלי כרטיס מסך)' : 'כרטיס מסך'}</span></div>
+      <div><span class="dim">ציור ציר הזמן</span><b>${f(t.tl)}</b>${verdict(t.tl)}</div>
+      <div><span class="dim">פריים בתצוגה</span><b>${f(t.pv)}</b>${verdict(t.pv)}</div>
+    </div>
+    ${S.tl ? '' : '<div class="dim" style="margin:6px 0">את מדידת המהירות מריצים מתוך מסך העריכה.</div>'}
+    <div class="dim" style="margin:14px 0 6px;font-weight:700">החלון ירוץ על</div>
+    <div class="segc" id="gpuSeg" style="width:100%"><button data-g="1" class="${pr.gpu ? 'on' : ''}">כרטיס המסך (ברירת מחדל)</button><button data-g="0" class="${pr.gpu ? '' : 'on'}">המעבד בלבד</button></div>
+    <div class="note" style="margin-top:10px">ההחלפה נכנסת לתוקף כשהחלון נפתח מחדש. משווים את שני המספרים למעלה בכל מצב ובוחרים את המהיר יותר. במחשבים עם דרייבר ישן של כרטיס מסך, "המעבד בלבד" לפעמים חלק יותר.</div></div></div>
+    <div class="mf"><button class="btn" data-x>סגירה</button><button class="btn pri" data-s>${pr.frozen ? 'שמירה ופתיחת החלון מחדש' : 'שמירה'}</button></div>`, 'perfm');
+  let gpu = pr.gpu;
+  $$('#gpuSeg button', bg).forEach(b => b.onclick = () => { gpu = b.dataset.g === '1'; $$('#gpuSeg button', bg).forEach(x => x.classList.toggle('on', x === b)); });
+  $('[data-x]', bg).onclick = () => bg.remove();
+  $('[data-s]', bg).onclick = async () => {
+    const changed = gpu !== pr.gpu;
+    const r = await api('/api/window/prefs', 'POST', { gpu, relaunch: changed && pr.frozen }).catch(e => ({ error: e.message }));
+    if (r.error) return toast(r.error);
+    bg.remove();
+    if (r.relaunching) { toast('החלון נפתח מחדש…'); setTimeout(() => window.close(), 400); }
+    else toast(changed ? (pr.frozen ? 'נשמר' : 'נשמר. נכנס לתוקף בפתיחה הבאה של PodStudio') : 'נשמר');
+  };
+}
 async function storageDlg() {
   let st; try { st = await api('/api/storage'); } catch (e) { return toast(e.message); }
   const rows = st.projects.filter(x => x.media + x.proxies + x.cache + x.exports > 0).sort((a, b) => (b.media + b.proxies + b.cache) - (a.media + a.proxies + a.cache));
@@ -3905,7 +3963,7 @@ function editTab() {
       <span class="sep"></span><button class="btn sm ghost" id="tAddV" title="ערוץ וידאו חדש: מה שבו מכסה את מה שמתחתיו">${ICON.plus} ערוץ וידאו</button><button class="btn sm ghost" id="tAddA" title="ערוץ אודיו חדש: מוזיקה, אפקטים, קריינות">${ICON.plus} ערוץ אודיו</button>
       <span class="sep"></span><button class="btn sm ghost" id="tAddT" title="שכבת טקסט חופשי בנקודת הניגון">${ICON.type} טקסט</button><button class="btn sm ghost" id="tTr" title="מעבר בחיתוך הקרוב לנקודת הניגון בערוץ הראשי">${ICON.trans} מעבר</button><button class="btn sm ghost" id="tFrz" title="מקפיא את הפריים שבנקודת הניגון לשתי שניות (F)">${ICON.snow} הקפאה</button>
       <span class="sep"></span><button class="btn sm ghost" id="tMk" title="סמן בנקודת הניגון (M). דאבל־קליק על סמן לכתוב הערה, גוררים להזיז. חצים למעלה/למטה קופצים בין סמנים וחיתוכים">${ICON.marker} סמן</button><button class="btn sm ghost icon ${S.snapOn ? 'on' : ''}" id="tSnap" title="הצמדה לקצוות, לסמנים ולנקודת הניגון (N)">${ICON.magnet}</button></span>
-      <span class="spacer"></span><button class="btn sm" id="spkApply" hidden title="בונה מחדש את חיתוכי המצלמות לפי הדוברים שתיקנת">${ICON.wand} עדכן מצלמות לפי הדוברים</button><span class="dim tlhelp" title="גוררים כתובית כדי להזיז אותה, ואת הקצוות שלה כדי למתוח. גוררים גבול בין דוברים כדי להזיז אותו. קליק ימני על דובר מחליף אותו. דאבל־קליק על כתובית עורך את הטקסט.">${ICON.info}</span>${ICON.search}<input type="range" id="tlzoom" dir="ltr" min="0" max="100" value="0" style="width:140px"></div><div id="tl" style="flex:1;min-height:0;display:flex;flex-direction:column"></div></div>
+      <span class="spacer"></span><button class="btn sm" id="spkApply" hidden title="בונה מחדש את חיתוכי המצלמות לפי הדוברים שתיקנת">${ICON.wand} עדכן מצלמות לפי הדוברים</button><span class="dim tlhelp" title="גוררים כתובית כדי להזיז אותה, ואת הקצוות שלה כדי למתוח. גוררים גבול בין דוברים כדי להזיז אותו. קליק ימני על דובר מחליף אותו. דאבל־קליק על כתובית עורך את הטקסט.">${ICON.info}</span>${ICON.search}<input type="range" id="tlzoom" dir="ltr" min="0" max="100" value="0" style="width:140px" title="זום אופקי (Ctrl+גלגלת)"><span class="vzi" title="גובה הערוצים, זום אנכי (Ctrl+Shift+גלגלת)">↕</span><input type="range" id="tlvz" dir="ltr" min="60" max="250" value="${Math.round((+localStorage.ps_vz || 1) * 100)}" style="width:80px" title="גובה הערוצים, זום אנכי (Ctrl+Shift+גלגלת)"></div><div id="tl" style="flex:1;min-height:0;display:flex;flex-direction:column"></div></div>
   </div>`;
   S.player = new Player($('#stage'), p, true);
   S.tl = new Timeline($('#tl'), S.player);
@@ -3929,6 +3987,7 @@ function editTab() {
   $$('.shotrow').forEach(b => b.onclick = () => applyShot(b.dataset.shot));
   $('#zBtn').onclick = toggleZoom; $('#cBtn').onclick = cutHere; $('#dBtn').onclick = removeCut; $('#uBtn').onclick = undo; $('#rBtn').onclick = redo;
   $('#tlzoom').oninput = e => S.tl.setZoom(Math.pow(400, e.target.value / 100));
+  $('#tlvz').oninput = e => setVZ(e.target.value / 100);
   $$('[data-fmt]').forEach(b => b.onclick = () => { S.p.settings.format = b.dataset.fmt; saveP({ settings: { format: b.dataset.fmt } }); S.player.destroy(); editTab(); });
   $('#reBtn').onclick = async () => {
     if (!p.activity) return runSteps(['speakers', 'edit']);
@@ -4030,7 +4089,7 @@ const audioView = {
     c.fillStyle = '#0c0d0e'; c.fillRect(0, 0, W, H);
     const pps = W / this.span, t0 = t - this.span / 2, mid = H * 0.52, amp = H * 0.36;
     // grid
-    c.font = '10px ' + getComputedStyle(document.body).getPropertyValue('--mono'); c.textBaseline = 'top';
+    c.font = '10px ' + (this._mono ||= getComputedStyle(document.body).getPropertyValue('--mono')); c.textBaseline = 'top';
     const st = [0.5, 1, 2, 5, 10, 30, 60].find(x => x * pps > 70) || 120;
     for (let g = Math.floor(t0 / st) * st; g < t0 + this.span; g += st) {
       if (g < 0) continue; const x = (g - t0) * pps;
@@ -4283,7 +4342,19 @@ function gfxEnd(p, g, all) {
 }
 function liveGfx(p) {
   const all = [...(p.graphics || []), ...spkCards(p)];
-  return all.map(g => { const e = gfxEnd(p, g, all); return e === g.end ? g : { ...g, end: e, _cut: 1 }; });
+  // same result as gfxEnd() for each one, without comparing every pair (a long podcast has hundreds of name cards)
+  const names = all.filter(g => NAME_TPL.has(g.template)).map(g => g.start).sort((a, b) => a - b), turns = spkTurns(p);
+  const after = (arr, v, get) => { let lo = 0, hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; if (get(arr[m]) > v) hi = m; else lo = m + 1; } return lo; };
+  const byName = {}; for (const x of p.speakers) if (x.name) byName[x.name] ??= x.id;
+  return all.map(g => {
+    if (!NAME_TPL.has(g.template)) return g;
+    let e = g.end;
+    const k = after(names, g.start + 0.05, x => x); if (k < names.length && names[k] < e) e = names[k];
+    const sid = g.spk || byName[g.text];
+    if (sid) for (let i = after(turns, g.start + 0.5, x => x[1]); i < turns.length && turns[i][1] < e; i++) if (turns[i][0] !== sid) { e = turns[i][1]; break; }
+    e = Math.max(e, Math.min(g.end, g.start + 0.5));
+    return e === g.end ? g : { ...g, end: e, _cut: 1 };
+  });
 }
 /* the strip under the graphics preview: the whole video with every graphic on it, click or drag to go there */
 function gfxScrub() {
