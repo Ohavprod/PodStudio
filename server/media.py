@@ -151,6 +151,83 @@ def run_ffmpeg(args, duration=None, progress=None, cwd=None, cancel=None):
         raise RuntimeError("ffmpeg נכשל:\n" + "".join(err[-12:]))
 
 
+# ---- video encoder: the graphics card when there is one (much faster), else x264 ----
+HW_ORDER = {"win32": ["h264_nvenc", "h264_qsv", "h264_amf"], "darwin": ["h264_videotoolbox"]}
+_hw = {}
+import threading as _th
+_hw_lock = _th.Lock()
+
+
+def hw_args(name, crf=19, speed="auto"):
+    q = int(crf) + 2  # hardware quality scales run a little "hotter" than x264 crf for the same look
+    fast = speed == "fast"
+    if name == "h264_nvenc":
+        return ["-c:v", name, "-preset", "p2" if fast else "p5", "-tune", "hq", "-rc", "vbr", "-cq", str(q),
+                "-b:v", "0", "-maxrate", "60M", "-bufsize", "120M", "-pix_fmt", "yuv420p"]
+    if name == "h264_qsv":
+        return ["-c:v", name, "-preset", "veryfast" if fast else "medium", "-global_quality", str(q),
+                "-pix_fmt", "nv12"]
+    if name == "h264_amf":
+        return ["-c:v", name, "-quality", "speed" if fast else "balanced", "-rc", "cqp",
+                "-qp_i", str(q), "-qp_p", str(q + 2), "-qp_b", str(q + 4), "-pix_fmt", "nv12"]
+    if name == "h264_videotoolbox":
+        return ["-c:v", name, "-b:v", "14M", "-maxrate", "24M", "-allow_sw", "1", "-pix_fmt", "yuv420p"]
+    raise ValueError(name)
+
+
+def hw_encoder():
+    """The first hardware H.264 encoder that really works on this computer (tested once), or None."""
+    with _hw_lock:
+        if "v" not in _hw:
+            _hw["v"] = _detect_hw()
+    return _hw["v"]
+
+
+def _detect_hw():
+    _hw["v"] = None
+    if os.environ.get("PODSTUDIO_NO_HW"):
+        return None
+    try:
+        have = subprocess.run([ffbin(), "-hide_banner", "-encoders"], capture_output=True, text=True,
+                              encoding="utf-8", errors="ignore", timeout=20, **NOWIN).stdout
+    except Exception:
+        return None
+    for name in HW_ORDER.get(sys.platform, ["h264_nvenc"]):
+        if name not in have:
+            continue
+        try:
+            r = subprocess.run([ffbin(), "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=0.5",
+                                *hw_args(name), "-f", "null", "-"], capture_output=True, timeout=30, **NOWIN)
+            if r.returncode == 0:
+                _hw["v"] = name
+                break
+        except Exception:
+            pass
+    return _hw["v"]
+
+
+def venc(speed="auto", crf=19):
+    """Encoder args for a finished video. speed: auto (graphics card if any), fast (draft), best (x264 medium)."""
+    if speed in ("auto", "fast", None, ""):
+        hw = hw_encoder()
+        if hw:
+            return hw_args(hw, crf, speed or "auto")
+    preset = {"fast": "ultrafast", "best": "medium"}.get(speed, "veryfast")
+    return ["-c:v", "libx264", "-preset", preset, "-crf", str(crf + (1 if speed == "fast" else 0)), "-pix_fmt", "yuv420p"]
+
+
+def encode(pre, post, speed="auto", crf=19, duration=None, progress=None, cwd=None, cancel=None):
+    """run_ffmpeg(pre + encoder + post); if the graphics card fails, turn it off and redo it with x264."""
+    args = venc(speed, crf)
+    try:
+        run_ffmpeg(pre + args + post, duration, progress, cwd=cwd, cancel=cancel)
+    except RuntimeError as e:
+        if args[1] == "libx264" or "בוטל" in str(e):
+            raise
+        _hw["v"] = None
+        run_ffmpeg(pre + venc("best" if speed == "best" else "x264", crf) + post, duration, progress, cwd=cwd, cancel=cancel)
+
+
 def make_proxy(src, dst, duration, progress=None):
     """Small h264 proxy for smooth browser preview."""
     run_ffmpeg(["-i", str(src), "-vf", "scale=-2:'min(640,ih)'", "-c:v", "libx264", "-preset", "veryfast",

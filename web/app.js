@@ -4189,7 +4189,8 @@ async function exportTab() {
   const p = S.p, set = p.settings;
   if (!p.sync && !tlDur(p)) return needSync('ייצוא');
   const total = tlCustom(p) || !p.sync ? tlDur(p) : p.sync.duration;
-  const [ex, yt] = await Promise.all([api(`/api/projects/${p.id}/exports`), api('/api/youtube').catch(() => ({}))]);
+  const [ex, yt, enc] = await Promise.all([api(`/api/projects/${p.id}/exports`), api('/api/youtube').catch(() => ({})), api('/api/encoder').catch(() => ({}))]);
+  const HWN = { h264_nvenc: 'NVIDIA', h264_qsv: 'Intel', h264_amf: 'AMD', h264_videotoolbox: 'Apple' }[enc.hw];
   const hasRange = S.inT != null || S.outT != null;
   const st = { format: set.format, short: 1080, range: hasRange ? 'io' : 'all', pre: null };
   const nCh = (p.chapters || []).length;
@@ -4205,6 +4206,8 @@ async function exportTab() {
         <label class="chkl"><input type="checkbox" id="xsrt" checked> קובץ SRT נלווה</label>
         <label class="chkl"><input type="checkbox" id="xintro" ${set.intro_file ? 'checked' : 'disabled'}> פתיח בתחילת הסרטון</label>
         <label class="chkl" title="${nCh ? 'הפרקים נכנסים לקובץ (נראים בנגנים) ונשמר לידו קובץ טקסט עם שורות הזמן לתיאור ביוטיוב' : 'מוסיפים פרקים בלשונית טקסט'}"><input type="checkbox" id="xch" ${nCh ? 'checked' : 'disabled'}> פרקים בתוך הקובץ${nCh ? ` (${nCh})` : ''} + טקסט לתיאור ביוטיוב</label></div>
+      <div class="fld"><label>מהירות רינדור</label><div class="segc" id="xspeed">${[['fast', 'טיוטה מהירה'], ['auto', 'רגיל'], ['best', 'איכות מקסימלית']].map(([v, l]) => `<button data-v="${v}" class="${(set.render_speed || 'auto') === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+        <div class="dim" style="font-size:calc(11px*var(--fk));margin-top:4px">${HWN ? `${ICON.check} מקודד בכרטיס המסך (${HWN}): הרבה יותר מהר. "איכות מקסימלית" מקודד במעבד, לאט יותר.` : 'אין כרטיס מסך שמקודד וידאו, הרינדור במעבד. "טיוטה מהירה" לבדיקות, הקובץ גדול יותר.'}</div></div>
       <div class="fld"><label>עוצמת שמע</label><select id="xloud">${loudOpts(set.loudnorm ? (set.loud_target || 'streaming') : '')}</select></div>
       <div class="fld"><label>פתיח</label><div class="row dropzone" id="introDrop" data-kind="intro" style="border:1px dashed var(--line2);border-radius:4px;padding:6px 8px;min-height:34px">
         ${set.intro_file ? `<span class="tag ok" style="max-width:220px;overflow:hidden;text-overflow:ellipsis">${esc(set.intro_file.split('/').pop())}</span><span class="spacer"></span><button class="btn sm ghost danger" id="rmIntro">${ICON.x}</button>` : `<span class="dim">גוררים לכאן סרטון פתיח, או</span><button class="btn sm" id="pickIntro">בחר…</button>`}</div></div>
@@ -4278,13 +4281,14 @@ async function exportTab() {
   });
   bindSettings();
   $('#xgo').onclick = async () => {
-    const body = { format: st.format, short: st.short, subs: $('#xsubs').checked, srt: $('#xsrt').checked, intro: $('#xintro').checked, chapters: $('#xch').checked, name: $('#xname').value };
+    const body = { speed: set.render_speed || 'auto', format: st.format, short: st.short, subs: $('#xsubs').checked, srt: $('#xsrt').checked, intro: $('#xintro').checked, chapters: $('#xch').checked, name: $('#xname').value };
     if (st.pre) body.name += ' – ' + PRESETS.find(o => o.id === st.pre).name;
     if (st.range === 'io') { body.t0 = S.inT ?? 0; body.t1 = S.outT ?? total; if (body.t1 <= body.t0) return toast('נקודת ה-Out לפני ה-In'); }
     if ($('#xyt')?.checked) body.youtube = { title: body.name, privacy: $('#xytPriv').value };
     try { await ensureMasks(); await api(`/api/projects/${p.id}/export`, 'POST', body); toast(body.youtube ? 'הרינדור התחיל. בסיום הסרטון יעלה ליוטיוב' : 'הרינדור התחיל'); pollJobs(); } catch (e) { toast(e.message); }
   };
   $('#openF').onclick = () => api(`/api/projects/${p.id}/open_folder`, 'POST');
+  $$('#xspeed button').forEach(b => b.onclick = () => { saveSet({ render_speed: b.dataset.v }); $$('#xspeed button').forEach(x => x.classList.toggle('on', x === b)); });
   $('#ytSet').onclick = () => ytSetup(exportTab);
   if ($('#xyt')) { $('#xyt').onchange = () => { $('#xytOpts').hidden = !$('#xyt').checked; }; $('#xytPriv').onchange = e => { localStorage.ytPriv = e.target.value; }; }
   $$('[data-yt]').forEach(b => b.onclick = () => yt.connected ? ytUpload(p, b.dataset.yt) : ytSetup(exportTab));
