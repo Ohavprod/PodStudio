@@ -884,6 +884,10 @@ function clipBox(W, H, c, it) {
   if (c.fit === 'fill') { bw = W * s; bh = H * s; } else { const k = Math.min(W / iw, H / ih) * s; bw = iw * k; bh = ih * k; }
   return [bw, bh, (c.x ?? 0.5) * W - bw / 2, (c.y ?? 0.5) * H - bh / 2];
 }
+/* the file a library clip plays from: the stabilized copy when it asks for one and it is ready */
+const stabK = v => Math.max(1, Math.min(10, Math.round((+v || 0) * 10)));
+function stabReady(it, c) { return !!(c?.stab && it?.stab?.includes(stabK(c.stab))); }
+function clipURL(p, c, it = libItem(p, c.src)) { return `/files/${p.id}/${stabReady(it, c) ? `cache/stab_${it.id}_${stabK(c.stab)}.mp4` : it.proxy || 'media:' + it.id}`; }
 function clipById(p, id) { return id ? tlOf(p).clips.find(c => c.id === id) : null; }
 const saveTL = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { timeline: S.p.timeline }).catch(e => toast('שמירה נכשלה: ' + e.message)), 300);
 
@@ -983,7 +987,7 @@ class Player {
   seqChanged() {
     if (!this.seq) return;
     const ids = new Set(tlOf(this.p).clips.map(c => c.id));
-    for (const [id, e] of Object.entries(this.ext)) if (!ids.has(id) || e.c !== clipById(this.p, id)) { e.media?.pause(); if (e.media) e.media.src = ''; e.box?.remove(); delete this.ext[id]; }
+    for (const [id, e] of Object.entries(this.ext)) if (!ids.has(id) || e.c !== clipById(this.p, id) || (e.url && e.it && e.url !== clipURL(this.p, e.c, e.it))) { e.media?.pause(); if (e.media) e.media.src = ''; e.box?.remove(); delete this.ext[id]; }
     this.dur = Math.max(0.1, tlDur(this.p)); if (this._T > this.dur) this._T = this.dur;
     this.lastKey = ''; this.syncSeq(true); this.frame(true);
   }
@@ -994,8 +998,8 @@ class Player {
       this.el.insertBefore(e.box, this.gfx); return (this.ext[c.id] = e);
     }
     const it = libItem(this.p, c.src); if (!it) return null;
-    const url = `/files/${this.p.id}/${it.proxy || 'media:' + it.id}`;
-    e = { c, it };
+    const url = clipURL(this.p, c, it);
+    e = { c, it, url };
     if (it.kind === 'audio') { e.media = new Audio(url); e.media.preload = 'auto'; }
     else {
       e.box = document.createElement('div'); e.box.className = 'clipl'; e.box.style.inset = 'auto';
@@ -2408,6 +2412,27 @@ function deleteClip() {
   const p = S.p, list = S.tl?.selList() || []; if (!list.length) return toast('לא נבחר קליפ');
   tlEdit(() => { tlOf(p).clips = tlOf(p).clips.filter(k => !list.includes(k)); S.tl.clipSel = null; S.tl.msel.clear(); });
 }
+/* stabilize a library video at the clip's strength (server job), then play/export from the stabilized copy */
+async function stabilizeClip(c, it) {
+  const p = S.p, k = stabK(c.stab), id = it.id + '_' + k; S.stabJobs ||= {};
+  if (S.stabJobs[id]) return;
+  const st = () => $('#cStabSt'), btn = $('#cStab'); if (btn) btn.disabled = true;
+  let j;
+  try { j = await api(`/api/projects/${p.id}/stabilize`, 'POST', { lid: it.id, s: c.stab }); } catch (e) { if (st()) st().textContent = 'הייצוב נכשל: ' + e.message; if (btn) btn.disabled = false; return; }
+  S.stabJobs[id] = j.id; pollJobs();
+  while (true) {
+    await new Promise(r => setTimeout(r, 800));
+    if (S.p !== p) return;
+    const jj = (await api('/api/jobs?project=' + p.id).catch(() => [])).find(x => x.id === j.id);
+    if (!jj) continue;
+    if (jj.status === 'running' || jj.status === 'queued') { if (st()) st().textContent = `${jj.step || 'מייצב'}… ${Math.round((jj.progress || 0) * 100)}%`; continue; }
+    delete S.stabJobs[id];
+    if (jj.status !== 'done') { if (st()) st().textContent = 'הייצוב נכשל: ' + (jj.error || ''); renderClipProps(); return; }
+    const q = await api('/api/projects/' + p.id); const o = libItem(p, it.id), n = (q.library || []).find(x => x.id === it.id);
+    if (o && n) o.stab = n.stab;
+    S.player?.seqChanged(); renderClipProps(); toast('הקליפ יוצב'); return;
+  }
+}
 /* copy / cut / paste / duplicate (Ctrl+C / X / V / D). Clips keep their spacing and tracks; the main track
    gets its pieces inserted at the playhead, upper tracks use the same track if free, else a new one */
 function copyClips(cut) {
@@ -2735,6 +2760,10 @@ function renderClipProps() {
       <div class="trg looks" id="cFxLooks">${FX_LOOKS.map(([k, l]) => `<button data-fxl="${k}" class="${(c.fx?.look || '') === k && (k || !fxOn(c)) ? 'on' : ''}">${l}</button>`).join('')}</div>
       ${FXK.map(([k, l]) => sl('fx.' + k, l, 0, 1, 0.01, c.fx?.[k] || 0, v => +v > 0.005 ? pct(v) : 'כבוי')).join('')}
       <div class="prop chk"><label>שחור-לבן</label><div><input type="checkbox" id="cFxBw" ${c.fx?.bw ? 'checked' : ''}></div></div>` : ''}
+    ${kind === 'video' && !c.frz ? `<div class="sublbl">ייצוב תמונה</div>
+      ${sl('stab', 'עוצמת ייצוב', 0, 1, 0.1, c.stab || 0, v => +v > 0 ? pct(v) : 'כבוי')}
+      <div class="row" style="gap:6px;margin:2px 0 4px" id="cStabRow" ${c.stab && !stabReady(it, c) ? '' : 'hidden'}><button class="btn sm" id="cStab">${ICON.wand} ייצוב הקליפ</button></div>
+      <div class="note" id="cStabSt" style="margin:2px 0 8px">${!c.stab ? 'מחליק צילום רועד (מצלמה ביד, טלפון). התמונה מוגדלת מעט כדי להסתיר את השוליים.' : stabReady(it, c) ? 'מיוצב ✓ התצוגה והייצוא משתמשים בגרסה המיוצבת.' : S.stabJobs?.[it.id + '_' + stabK(c.stab)] ? 'מייצב…' : 'לוחצים "ייצוב הקליפ". הניתוח נעשה פעם אחת לכל קובץ.'}</div>` : ''}
     ${c.frz ? `<div class="note" style="margin:2px 0 8px">פריים קפוא מ-<span dir="ltr">${tcs(c.in)}</span>. גוררים את הקצוות כדי לשנות את האורך.</div>` : ''}
     <div class="sublbl">הופעה והיעלמות</div>${sl('fi', 'הופעה הדרגתית', 0, Math.min(5, r4(clipLen(c) / 2)), 0.05, c.fi || 0, v => +v > 0 ? (+v).toFixed(2) + 's' : 'כבוי')}${sl('fo', 'היעלמות הדרגתית', 0, Math.min(5, r4(clipLen(c) / 2)), 0.05, c.fo || 0, v => +v > 0 ? (+v).toFixed(2) + 's' : 'כבוי')}
     ${aud && !c.frz ? sl('vol', 'עוצמה', 0, 1, 0.01, c.vol ?? 1, pct) + sl('vox', 'קול אולפן', 0, 1, 0.05, c.vox || 0, v => +v > 0 ? pct(v) : 'כבוי') : ''}
@@ -2752,6 +2781,7 @@ function renderClipProps() {
       if (k.startsWith('col.')) { const kk = k.slice(4); c.col = { ...(c.col || {}), [kk]: r4(+r.value) }; if (kk !== 'li') delete c.col.look; $(`[data-cpv="${k}"]`, box).textContent = kk === 'li' ? pct(+r.value) : Math.round(r.value * 100); $$('[data-look]', box).forEach(b => b.classList.toggle('on', (c.col.look || '') === b.dataset.look)); live(); return; }
       if (KFK.includes(k)) { setProp(c, k, +r.value); $(`[data-cpv="${k}"]`, box).textContent = pct(+r.value); live(); return; }
       if (k.startsWith('fx.')) { const kk = k.slice(3); c.fx = { ...(c.fx || {}), [kk]: +r.value > 0.005 ? r4(+r.value) : undefined, look: undefined }; if (!fxOn(c)) c.fx = undefined; $(`[data-cpv="${k}"]`, box).textContent = +r.value > 0.005 ? pct(+r.value) : 'כבוי'; $$('[data-fxl]', box).forEach(b => b.classList.toggle('on', !b.dataset.fxl && !fxOn(c))); live(); return; }
+      if (k === 'stab') { c.stab = +r.value > 0 ? r4(+r.value) : undefined; $('[data-cpv="stab"]', box).textContent = +r.value > 0 ? pct(+r.value) : 'כבוי'; saveTL(); S.player.seqChanged(); return; }
       if (k === 'ad') { c.ad = +r.value; $('[data-cpv="ad"]', box).textContent = (+r.value).toFixed(2) + 's'; live(); return; }
       if (k === 'fi' || k === 'fo') { c[k] = +r.value >= 0.05 ? +r.value : undefined; $(`[data-cpv="${k}"]`, box).textContent = +r.value >= 0.05 ? (+r.value).toFixed(2) + 's' : 'כבוי'; live(); return; }
       if (k === 'vox' || k === 'duck') { c[k] = +r.value > 0 ? +r.value : undefined; $(`[data-cpv="${k}"]`, box).textContent = +r.value > 0 ? (k === 'vox' ? pct(+r.value) : `−${r.value}dB`) : 'כבוי'; live(); return; }
@@ -2759,6 +2789,8 @@ function renderClipProps() {
       c[k] = +r.value; $(`[data-cpv="${k}"]`, box).textContent = k === 'size' || k === 'rad' ? Math.round(r.value) : pct(+r.value); live(); };
   });
   const dk = $('[data-cp="duck"]', box); if (dk) dk.onchange = () => renderClipProps();
+  const sb = $('[data-cp="stab"]', box); if (sb) sb.onchange = () => renderClipProps();
+  if ($('#cStab')) $('#cStab').onclick = () => stabilizeClip(c, it);
   $$('#cFit button').forEach(b => b.onclick = () => tlEdit(() => { c.fit = b.dataset.v; }));
   $$('[data-fxl]', box).forEach(b => b.onclick = () => tlEdit(() => { const L = FX_LOOKS.find(x => x[0] === b.dataset.fxl); c.fx = L[0] ? { ...L[2], look: L[0] } : undefined; }));
   if ($('#cFxBw')) $('#cFxBw').onchange = e => tlEdit(() => { c.fx = { ...(c.fx || {}), bw: e.target.checked ? 1 : undefined, look: undefined }; if (!fxOn(c)) c.fx = undefined; });

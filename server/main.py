@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import store, media, sync, speakers, edit, subtitles, render, podfile, update, loudness, graphics, shorts, fonts
-from . import timeline, color, matte, silence, voice, chapters
+from . import timeline, color, matte, silence, voice, chapters, stabilize
 from .recorder import REC
 
 from .appdirs import ROOT, FROZEN
@@ -204,6 +204,29 @@ def start_proxy(pid, item, key="cameras"):
                     c.update(upd)
         store.update(pid, done)
     submit(job, work)
+
+
+@app.post("/api/projects/{pid}/stabilize")
+async def stabilize_clip(pid: str, req: Request):
+    """Stabilized copy of a library video at a strength (0..1); the clip then plays and exports from it."""
+    b = await req.json()
+    p = store.load(pid)
+    it = next((x for x in p.get("library") or [] if x["id"] == b.get("lid")), None)
+    if not it or it.get("kind") != "video":
+        raise HTTPException(400, "ייצוב עובד על סרטונים")
+    s, k = float(b.get("s") or 0.5), stabilize.key(b.get("s") or 0.5)
+
+    def work(j):
+        j.step = "ניתוח תנועה" if stabilize.has_vidstab() else "ייצוב"
+        stabilize.run(store.load(pid), it, s, lambda f: (setattr(j, "progress", f), setattr(j, "step", "ייצוב" if f >= 0.6 or not stabilize.has_vidstab() else "ניתוח תנועה")), lambda: j.cancelled)
+
+        def done(q):
+            for x in q.get("library") or []:
+                if x["id"] == it["id"]:
+                    x["stab"] = sorted(set(x.get("stab") or []) | {k})
+        store.update(pid, done)
+        return {"lid": it["id"], "k": k}
+    return submit(Job(pid, "stab", f"ייצוב – {it['name']}"), work)
 
 
 @app.post("/api/projects/{pid}/upload")
