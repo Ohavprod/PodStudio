@@ -39,7 +39,9 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 ChangesAssociations=yes
-CloseApplications=force
+; Restart Manager off: it also picks up antivirus processes that scan our files (e.g. McAfee Framework
+; Host), which it can't close, and the silent update then hangs. We close PodStudio ourselves below.
+CloseApplications=no
 RestartApplications=no
 ShowLanguageDialog=no
 
@@ -81,6 +83,16 @@ Filename: "{app}\PodStudio.exe"; Parameters: "--no-browser"; Flags: nowait runas
 Type: filesandordirs; Name: "{localappdata}\PodStudio"
 
 [Code]
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  rc: Integer;
+begin
+  // close a running PodStudio (only our own exe), then give it a moment to let go of its files
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM PodStudio.exe', '', SW_HIDE, ewWaitUntilTerminated, rc);
+  Sleep(1500);
+  Result := '';
+end;
+
 function IsAppUpdate: Boolean;
 begin
   Result := WizardSilent and (ExpandConstant('{param:UPDATE|0}') = '1');

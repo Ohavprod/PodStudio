@@ -126,7 +126,7 @@ def _apply_release(log=print):
         logf.parent.mkdir(parents=True, exist_ok=True)
     except Exception:
         pass
-    args = ["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/UPDATE=1", f"/LOG={logf}"]
+    args = ["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/NOCLOSEAPPLICATIONS", "/UPDATE=1", f"/LOG={logf}"]
     if _can_write(Path(sys.executable).parent):
         subprocess.Popen([str(dst)] + args,
                          close_fds=True, creationflags=0x00000008 | 0x00000200)  # DETACHED_PROCESS | NEW_PROCESS_GROUP
