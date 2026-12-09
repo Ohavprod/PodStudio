@@ -1,7 +1,7 @@
 """Who is talking when.
 
 Mode "channels": each speaker has a dedicated mic channel (from a recorder / sound card) -> level dominance.
-Mode "cluster":  one mixed track -> voice clustering (MFCC + pitch, k-means) on speech windows.
+Mode "cluster":  one track holding everybody -> speech segments, k-means first guess, then GMM re-segmentation.
 Output: labels every HOP seconds: speaker id, "both" or "".
 """
 import numpy as np
@@ -141,63 +141,163 @@ def kmeans(X, k, iters=60, inits=8, seed=0):
     return best
 
 
+def _segments(speech, min_gap=25, max_len=300):
+    """Speech runs (10 ms frames) bridged over pauses < min_gap, long runs cut to max_len."""
+    idx = np.flatnonzero(speech)
+    if not len(idx):
+        return []
+    cut = np.flatnonzero(np.diff(idx) > min_gap)
+    starts = np.r_[idx[0], idx[cut + 1]]
+    ends = np.r_[idx[cut] + 1, idx[-1] + 1]
+    out = []
+    for a, b in zip(starts, ends):
+        n = max(1, int(np.ceil((b - a) / max_len)))
+        e = np.linspace(a, b, n + 1).astype(int)
+        out += [(int(e[j]), int(e[j + 1])) for j in range(n)]
+    return out
+
+
+def _ll(X, mu, var, w):
+    """log(w_m N(x | mu_m, var_m)) per frame and component (diagonal), in chunks to keep memory low."""
+    out = np.empty((len(X), len(w)))
+    c = -0.5 * np.log(var).sum(1) + np.log(w)
+    iv = 1 / var
+    for s in range(0, len(X), 20000):
+        x = X[s: s + 20000]
+        out[s: s + 20000] = -0.5 * ((x ** 2) @ iv.T - 2 * x @ (mu * iv).T + (mu ** 2 * iv).sum(1)) + c
+    return out
+
+
+def _gmm(X, m=8, iters=12, seed=0):
+    rng = np.random.default_rng(seed)
+    if len(X) > 60000:
+        X = X[rng.choice(len(X), 60000, replace=False)]
+    m = m if len(X) >= m * 20 else 1
+    mu = X[rng.choice(len(X), m, replace=False)]
+    var = np.tile(X.var(0) + 1e-3, (m, 1))
+    w = np.ones(m) / m
+    for _ in range(iters):
+        ll = _ll(X, mu, var, w)
+        r = np.exp(ll - ll.max(1, keepdims=True))
+        r /= r.sum(1, keepdims=True)
+        nk = r.sum(0) + 1e-6
+        mu = (r.T @ X) / nk[:, None]
+        var = np.maximum((r.T @ X ** 2) / nk[:, None] - mu ** 2, 1e-3)
+        w = nk / nk.sum()
+    return mu, var, w
+
+
+def _score(X, g):
+    ll = _ll(X, *g)
+    mx = ll.max(1, keepdims=True)
+    return float((mx[:, 0] + np.log(np.exp(ll - mx).sum(1))).mean())
+
+
+def diarize(x, k, sr=8000, progress=lambda f: None):
+    """One mixed track -> (segments [(a, b)] in 10 ms frames, cluster per segment, speech mask, energy, pitch).
+
+    1. speech runs split at pauses (and every 3 s), one feature vector each (MFCC mean/std + median pitch)
+    2. k-means over those vectors for a first guess
+    3. re-segmentation: a GMM per speaker on frame MFCC + deltas, every segment goes to the speaker whose
+       model explains its frames best, repeated until stable. Far more robust than per-window k-means for
+       voices of the same gender."""
+    mf, e, f0 = features(x, sr)
+    n = min(len(mf), len(e), len(f0))
+    mf, e, f0 = mf[:n], e[:n], f0[:n]
+    floor, loud = np.percentile(e, 20), np.percentile(e, 97)
+    speech = e > floor + max(9, 0.35 * (loud - floor))
+    segs = _segments(speech)
+    if not speech.any() or k < 2:
+        return segs, np.zeros(len(segs), int), speech, e, f0
+    mfn = (mf - mf[speech].mean(0)) / (mf[speech].std(0) + 1e-9)
+    d = np.zeros_like(mfn)
+    d[2:-2] = (mfn[4:] - mfn[:-4] + 2 * (mfn[3:-1] - mfn[1:-3])) / 10
+    FX = np.hstack([mfn, d])
+    lp = np.where(f0 > 0, np.log(np.maximum(f0, 1)), np.nan)
+    big = [i for i, (a, b) in enumerate(segs) if b - a >= 15]
+    if len(big) < k * 3:
+        return segs, np.zeros(len(segs), int), speech, e, f0
+    F = []
+    for i in big:
+        a, b = segs[i]
+        sp = speech[a:b]
+        v = lp[a:b][sp]
+        v = v[~np.isnan(v)]
+        m = mfn[a:b][sp]
+        F.append(np.concatenate([m.mean(0), m.std(0), [np.median(v) if len(v) > 5 else np.nan]]))
+    F = np.array(F)
+    col = F[:, -1]
+    col[np.isnan(col)] = np.nanmean(col) if not np.isnan(col).all() else 0
+    Z = (F - F.mean(0)) / (F.std(0) + 1e-9)
+    Z[:, -1] *= 3.0  # pitch is a strong cue between two people
+    lab, _ = kmeans(Z, k)
+    progress(0.4)
+    frames = [np.arange(a, b)[speech[a:b]] for a, b in segs]
+    for it in range(6):
+        models = []
+        for j in range(k):
+            fr = [frames[i] for i, l in zip(big, lab) if l == j]
+            fr = np.concatenate(fr) if fr else np.array([], int)
+            if len(fr) < 50:
+                break
+            models.append(_gmm(FX[fr]))
+        if len(models) < k:
+            break
+        new = np.array([np.argmax([_score(FX[frames[i]], g) for g in models]) for i in big])
+        progress(0.4 + 0.08 * (it + 1))
+        if (new == lab).all():
+            break
+        lab = new
+    out = np.full(len(segs), -1)
+    out[big] = lab
+    if len(models) == k:  # short bits (a quick "yes") go to the closest voice too
+        for i, (a, b) in enumerate(segs):
+            if out[i] < 0 and len(frames[i]):
+                out[i] = int(np.argmax([_score(FX[frames[i]], g) for g in models]))
+    return segs, out, speech, e, f0
+
+
 def from_cluster(p, progress):
+    """Voice-based speaker detection on one track holding everybody: the file marked 'mixed' in the media
+    tab, else the sync reference (e.g. a camera's own sound)."""
     ids = [s["id"] for s in p["speakers"]]
     k = max(1, len(ids))
-    ref = next((x for x in p["audio"] + p["cameras"] if x["id"] == p["sync"]["reference"]), None)
-    x = sync._mono(p, ref)
-    progress(0.2)
-    mf, e, f0 = features(x)
-    progress(0.6)
-    floor = np.percentile(e, 20)
-    loud = np.percentile(e, 97)
-    speech = e > floor + max(9, 0.35 * (loud - floor))
-    # windows of 0.6s every 0.1s (in 10ms frames)
-    W, H = 60, 10
-    feats, centers = [], []
-    for s in range(0, len(e) - W, H):
-        sp = speech[s: s + W]
-        if sp.mean() < 0.5:
-            continue
-        m = mf[s: s + W][sp[: len(mf[s: s + W])]]
-        v = f0[s: s + W][sp]
-        v = v[v > 0]
-        pitch = np.log(np.median(v)) if len(v) > 5 else np.nan
-        feats.append(np.concatenate([m.mean(0), m.std(0), [pitch]]))
-        centers.append(s + W // 2)
+    pool = p["audio"] + p["cameras"]
+    src = next((a for a in p["audio"] if a.get("mixed") and not a.get("muted")), None) or \
+        next((x for x in pool if x["id"] == p["sync"]["reference"]), None)
+    st = (p["sync"].get("sources") or {}).get(src["id"], {}) if src else {}
+    start, drift = float(st.get("start") or 0), float(st.get("drift") or 0)
+    x = sync._mono(p, src)
+    progress(0.1)
     dur = p["sync"]["duration"]
     n = int(dur / HOP) + 1
     labels = [""] * n
-    if len(feats) < k * 3:
-        return {"mode": "cluster", "hop": HOP, "labels": labels, "levels": {}}
-    X = np.array(feats)
-    # fill unknown pitch with mean
-    col = X[:, -1]
-    col[np.isnan(col)] = np.nanmean(col)
-    X = (X - X.mean(0)) / (X.std(0) + 1e-9)
-    X[:, -1] *= 3.0  # pitch is the strongest cue between two people
-    lab, C = kmeans(X, k)
-    progress(0.85)
+    segs, lab, speech, e, f0 = diarize(x, k, progress=lambda f: progress(0.1 + 0.8 * f))
+    if not segs or (lab < 0).all():
+        return {"mode": "cluster", "hop": HOP, "labels": labels, "levels": {}, "source": src["id"] if src else None}
     # order clusters by pitch (high first) -> speakers in project order (user can swap)
-    raw_pitch = np.array(feats)[:, -1]
-    order = np.argsort([-np.nanmean(raw_pitch[lab == j]) if (lab == j).any() else 0 for j in range(k)])
+    pitch = []
+    for j in range(k):
+        v = np.concatenate([f0[a:b] for (a, b), l in zip(segs, lab) if l == j] or [np.zeros(0)])
+        v = v[v > 0]
+        pitch.append(np.median(v) if len(v) else 0)
+    order = np.argsort([-x for x in pitch])
     cmap = {int(c): ids[i] for i, c in enumerate(order)}
-    votes = np.zeros((n, k))
-    for c, l in zip(centers, lab):
-        i = int(round(c * 0.01 / HOP))
-        if i < n:
-            votes[max(0, i - 2): i + 3, l] += 1
-    sp_frames = np.zeros(n, bool)
-    sidx = np.flatnonzero(speech)
-    sp_frames[np.clip((sidx * 0.01 / HOP).astype(int), 0, n - 1)] = True
-    for i in range(n):
-        if votes[i].sum() > 0 and sp_frames[i]:
-            labels[i] = cmap[int(np.argmax(votes[i]))]
-    # level curve (mixed) for display
+    to_master = lambda fr: (start + (1 + drift) * fr * 0.01) / HOP  # 10 ms source frame -> master label index
+    for (a, b), l in zip(segs, lab):
+        if l < 0:
+            continue
+        i0, i1 = max(0, int(to_master(a))), min(n, int(np.ceil(to_master(b))))
+        for i in range(i0, i1):
+            labels[i] = cmap[int(l)]
+    # level curve (mixed) for display, on the master timeline
+    floor, loud = np.percentile(e, 20), np.percentile(e, 97)
     lv = np.clip((e - floor) / max(1, loud - floor) * 100, 0, 100)
-    lv10 = lv[: len(lv) // 10 * 10].reshape(-1, 10).max(1).astype(int).tolist()
+    lv10 = lv[: len(lv) // 10 * 10].reshape(-1, 10).max(1)
+    lv10 = np.clip(_resample_to_master(lv10, HOP, start, drift, n), 0, 100).astype(int).tolist()
     sm = _smooth(labels)
-    return {"mode": "cluster", "hop": HOP, "labels": sm, "levels": {"mix": lv10},
+    progress(1.0)
+    return {"mode": "cluster", "hop": HOP, "labels": sm, "levels": {"mix": lv10}, "source": src["id"],
             "gates": {"*": "".join("1" if l else "0" for l in sm)},
             "pitch_order": [cmap[int(c)] for c in order]}
 
@@ -216,7 +316,8 @@ def _smooth(labels, k=5):
 
 
 def run(p, progress=lambda x: None):
-    has_channels = any(any(a.get("channel_map") or []) for a in p["audio"])
+    mixed = any(a.get("mixed") and not a.get("muted") for a in p["audio"])
+    has_channels = not mixed and any(any(a.get("channel_map") or []) for a in p["audio"])
     return from_channels(p, progress) if has_channels else from_cluster(p, progress)
 
 

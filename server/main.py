@@ -199,7 +199,7 @@ async def pick_dir(req: Request):
 
 EDITABLE_TOP = ("name", "speakers", "segments", "subtitles", "graphics", "timeline", "chapters", "markers")
 CAM_FIELDS = ("speaker", "name", "fx", "fy", "cz", "face", "manual_offset")
-AUD_FIELDS = ("channel_map", "name", "gain_db", "muted", "manual_offset", "ch_muted")
+AUD_FIELDS = ("channel_map", "name", "gain_db", "muted", "manual_offset", "ch_muted", "mixed")
 
 
 @app.patch("/api/projects/{pid}")
@@ -223,6 +223,10 @@ async def patch(pid: str, req: Request):
                         for f in fields:
                             if f in upd:
                                 it[f] = upd[f]
+                        if key == "audio" and upd.get("mixed"):  # everybody in one file: no channel per speaker
+                            it["channel_map"] = [None] * len(it.get("channel_map") or [])
+                        elif key == "audio" and any(upd.get("channel_map") or []):
+                            it["mixed"] = False
     return store.update(pid, fn)
 
 
@@ -230,6 +234,19 @@ async def patch(pid: str, req: Request):
 def delete(pid: str):
     store.delete_project(pid)
     return {"ok": True}
+
+
+def _same_lr(path):
+    """True when both channels of a stereo file hold (almost) the same signal, e.g. a recorder's mixed track."""
+    import numpy as np
+    try:
+        x = media.read_audio(path, 8000, 2, dur=180)
+        a, b = x[:, 0].astype(np.float64), x[:, 1].astype(np.float64)
+        if a.std() < 1e-4 or b.std() < 1e-4:
+            return False
+        return float(np.corrcoef(a, b)[0, 1]) > 0.97
+    except Exception:
+        return False
 
 
 def _add_media(pid, kind, rel_or_abs, name):
@@ -261,6 +278,8 @@ def _add_media(pid, kind, rel_or_abs, name):
     else:
         item["channels"] = info["audio"]["channels"]
         item["channel_map"] = [None] * item["channels"]
+        if item["channels"] == 2 and _same_lr(store.media_path({"id": pid}, item)):
+            item["mixed"] = True  # L and R carry the same sound: a stereo recording of everybody
 
     def fn(p):
         if kind == "camera":
@@ -269,6 +288,8 @@ def _add_media(pid, kind, rel_or_abs, name):
             item["speaker"] = sp
             p["cameras"].append(item)
         else:
+            if item.get("mixed") and any(a.get("mixed") or any(a.get("channel_map") or []) for a in p["audio"]):
+                item["mixed"] = False  # the project already has its own speaker setup
             if item["channels"] <= 8:
                 # guess: mono/stereo file per speaker -> leave unmapped; multichannel: map first channels
                 if item["channels"] >= 2 and len(p["speakers"]) >= 2 and item["channels"] > 2:
@@ -618,7 +639,7 @@ def do_steps(pid, steps, j):
         elif st == "speakers":
             act = speakers.run(p, prog)
             store.update(pid, lambda p: p.update(activity=act))
-            j.say(f"  שיטה: {'ערוץ מיקרופון לכל דובר' if act['mode'] == 'channels' else 'זיהוי קול (קובץ מיקס אחד)'}")
+            j.say(f"  שיטה: {'ערוץ מיקרופון לכל דובר' if act['mode'] == 'channels' else 'זיהוי לפי הקול (כל הדוברים בקובץ אחד)'}")
             if act["mode"] == "cluster":
                 j.say("  ⓘ אם הדוברים יצאו הפוכים: 'החלף בין הדוברים' בעריכה")
         elif st == "edit":

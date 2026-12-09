@@ -591,3 +591,8 @@ tr.miss .thumb{display:grid;place-items:center;color:#ff8a8d;background:#e5484d1
 .tbl.stor td{vertical-align:middle}
 .tbl.stor .mono{white-space:nowrap}
 .modal.storm{width:min(820px,94vw);max-width:none}
+
+.mixt{display:flex;align-items:center;gap:6px;font-size:calc(12px*var(--fk));color:var(--mute);cursor:pointer;margin-bottom:4px;white-space:nowrap}
+.mixt input{accent-color:var(--acc);margin:0}
+.mixn{display:flex;align-items:center;gap:5px;font-size:calc(11.5px*var(--fk))}
+.mixn .icon{width:13px;height:13px}
