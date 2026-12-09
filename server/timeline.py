@@ -40,8 +40,47 @@ def lib_item(p, src):
     return next((x for x in p.get("library") or [] if x["id"] == src), None)
 
 
+def speed(c):
+    """Playback speed of a clip (1 = normal). Freeze frames, pictures and text have none."""
+    if c.get("frz") or c["src"] == "text":
+        return 1.0
+    return max(0.1, min(10.0, float(c.get("sp") or 1)))
+
+
 def clip_len(c):
-    return max(0.0, float(c["out"]) - float(c["in"]))
+    """Length on the timeline. in/out are source times; a freeze frame shows the frame at `in` for out - in."""
+    return max(0.0, float(c["out"]) - float(c["in"])) / speed(c)
+
+
+def src_at(c, T):
+    """Source time shown at timeline time T."""
+    if c.get("frz"):
+        return float(c["in"])
+    return float(c["in"]) + (T - float(c["start"])) * speed(c)
+
+
+def _atempo(sp):
+    """atempo chain for a speed (each atempo step takes 0.5..2 so the sound keeps its pitch cleanly)."""
+    out = []
+    while sp > 2.0:
+        out.append("atempo=2.0")
+        sp /= 2.0
+    while sp < 0.5:
+        out.append("atempo=0.5")
+        sp /= 0.5
+    if abs(sp - 1) > 1e-4:
+        out.append(f"atempo={sp:.5f}")
+    return ",".join(out)
+
+
+def _tchain(c, length):
+    """Video time filters for a clip piece of `length` timeline seconds: speed or freeze ('' = none)."""
+    if c.get("frz"):
+        return f"trim=end_frame=1,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration={length + 0.1:.4f},"
+    sp = speed(c)
+    if abs(sp - 1) > 1e-4:
+        return f"setpts=(PTS-STARTPTS)/{sp:.5f},"
+    return ""
 
 
 def get(p):
@@ -65,12 +104,16 @@ def get(p):
             if pd <= 0:
                 continue
             c["in"] = max(0.0, min(float(c["in"]), pd))
-            c["out"] = max(c["in"], min(float(c["out"]), pd))
+            if not c.get("frz"):
+                c["out"] = max(c["in"], min(float(c["out"]), pd))
         else:
             it = lib_item(p, c["src"])
             if not it:
                 continue
-            if it["kind"] != "image" and it.get("duration"):
+            if it["kind"] == "image":
+                c.pop("frz", None)
+                c.pop("sp", None)
+            elif it.get("duration") and not c.get("frz"):
                 c["out"] = min(float(c["out"]), float(it["duration"]))
         if clip_len(c) < 0.02:
             continue
@@ -89,7 +132,8 @@ def is_trivial(p):
     if len(tl["clips"]) != 1:
         return not tl["clips"] and pod_duration(p) > 0
     c = tl["clips"][0]
-    return c["src"] == "pod" and c["in"] <= 0.01 and abs(c["out"] - pod_duration(p)) < 0.01
+    return (c["src"] == "pod" and c["in"] <= 0.01 and abs(c["out"] - pod_duration(p)) < 0.01
+            and not c.get("frz") and abs(speed(c) - 1) < 1e-4)
 
 
 def duration(p, tl=None):
@@ -104,8 +148,8 @@ def main_pieces(tl):
 def m2T(tl, t):
     """Podcast (master) time -> timeline time, or None when that moment was cut out."""
     for c in main_pieces(tl):
-        if c["src"] == "pod" and c["in"] <= t < c["out"]:
-            return c["start"] + t - c["in"]
+        if c["src"] == "pod" and not c.get("frz") and c["in"] <= t < c["out"]:
+            return c["start"] + (t - c["in"]) / speed(c)
     return None
 
 
@@ -113,14 +157,14 @@ def mapped_subs(p, tl, T0, T1):
     """Subtitles in timeline time (for the SRT next to a timeline export)."""
     out = []
     for c in main_pieces(tl):
-        if c["src"] != "pod":
+        if c["src"] != "pod" or c.get("frz"):
             continue
-        off = c["start"] - c["in"]
+        sp = speed(c)
         for s in p.get("subtitles") or []:
             a, b = max(s["start"], c["in"]), min(s["end"], c["out"])
             if b - a < 0.05:
                 continue
-            a, b = a + off, b + off
+            a, b = c["start"] + (a - c["in"]) / sp, c["start"] + (b - c["in"]) / sp
             if b <= T0 or a >= T1:
                 continue
             out.append({**s, "start": max(a, T0), "end": min(b, T1)})
@@ -133,7 +177,7 @@ def _cut(c, T0, T1):
     a, b = max(T0, c["start"]), min(T1, c["start"] + clip_len(c))
     if b - a < 0.02:
         return None
-    return a - T0, c["in"] + (a - c["start"]), b - a
+    return a - T0, src_at(c, a), b - a
 
 
 def tf(c):
@@ -228,7 +272,9 @@ def _input(p, c, src_in, length):
     path = str(store.media_path(p, it))
     if it["kind"] == "image":
         return ["-loop", "1", "-framerate", "30", "-t", f"{length:.4f}", "-i", path], it
-    return ["-ss", f"{src_in:.4f}", "-t", f"{length:.4f}", "-i", path], it
+    if c.get("frz"):
+        return ["-ss", f"{src_in:.4f}", "-t", "0.5", "-i", path], it
+    return ["-ss", f"{src_in:.4f}", "-t", f"{length * speed(c):.4f}", "-i", path], it
 
 
 # ---------------- audio ----------------
@@ -249,19 +295,22 @@ def build_audio(p, out_wav, T0=0.0, T1=None, progress=lambda f: None, cancel=Non
         if not part:
             continue
         rel, src_in, length = part
-        if c["src"] == "text":
+        if c["src"] == "text" or c.get("frz"):  # a freeze frame is silent
             continue
+        sp = speed(c)
         if c["src"] == "pod":
             if not mix.exists():
                 continue
-            args += ["-ss", f"{src_in:.4f}", "-t", f"{length:.4f}", "-i", str(mix)]
+            args += ["-ss", f"{src_in:.4f}", "-t", f"{length * sp:.4f}", "-i", str(mix)]
         else:
             it = lib_item(p, c["src"])
             if it["kind"] == "image" or not it.get("has_audio", it["kind"] == "audio"):
                 continue
-            args += ["-ss", f"{src_in:.4f}", "-t", f"{length:.4f}", "-i", str(store.media_path(p, it))]
+            args += ["-ss", f"{src_in:.4f}", "-t", f"{length * sp:.4f}", "-i", str(store.media_path(p, it))]
         i = len(labels)
         f = f"[{i}:a]aformat=sample_fmts=fltp:channel_layouts=stereo,aresample=48000,asetpts=PTS-STARTPTS"
+        if _atempo(sp):
+            f += "," + _atempo(sp) + f",atrim=0:{length:.4f}"
         v = float(c.get("vol", 1))
         if abs(v - 1) > 1e-3:
             f += f",volume={v:.3f}"
@@ -323,7 +372,12 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
                 continue
             f = cache / f"piece_{tag}_{len(pod_files)}.mp4"
             temps.append(f)
-            R.render(p, f, src_in, src_in + length, with_subs=with_subs, with_intro=False, progress=sub_prog,
+            if c.get("frz"):  # a short piece; its first frame is held
+                a0 = max(0.0, min(src_in, pod_duration(p) - 0.3))
+                a1 = a0 + 0.3
+            else:
+                a0, a1 = src_in, min(pod_duration(p), src_in + length * speed(c))
+            R.render(p, f, a0, a1, with_subs=with_subs, with_intro=False, progress=sub_prog,
                      cancel=cancel, short=short, audio=False, logo=False, crf=14, preset="ultrafast")
             pod_files[c["id"]] = f
             done[0] += 1
@@ -349,13 +403,13 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
                 fc.append(f"[{i}:v]format=yuv420p,setsar=1[{lab}]")
             elif c["src"] == "pod":
                 i = add(["-i", str(pod_files[c["id"]])])
-                fc.append(f"[{i}:v]setpts=PTS-STARTPTS,fps={fps},format=yuv420p,setsar=1,"
-                          f"tpad=stop_mode=clone:stop_duration=1,trim=0:{length:.4f}[{lab}]")
+                fc.append(f"[{i}:v]setpts=PTS-STARTPTS,{_tchain(c, length)}fps={fps},format=yuv420p,setsar=1,"
+                          f"tpad=stop_mode=clone:stop_duration={length + 1:.4f},trim=0:{length:.4f}[{lab}]")
             else:
                 a, it = _input(p, c, src_in, length)
                 i = add(a)
                 vf, X, Y = _visual(W, H, c, it)
-                fc.append(f"[{i}:v]{vf},fps={fps},setpts=PTS-STARTPTS,"
+                fc.append(f"[{i}:v]{_tchain(c, length)}{vf},fps={fps},setpts=PTS-STARTPTS,"
                           f"tpad=stop_mode=clone:stop_duration={length:.4f}[{lab}l]")
                 fc.append(f"color=c=black:s={W}x{H}:r={fps}:d={length:.4f}[{lab}b]")
                 fc.append(f"[{lab}b][{lab}l]overlay=x={X}:y={Y}:eof_action=repeat:format=auto,"
@@ -384,7 +438,7 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
                 a, it = _input(p, c, src_in, length)
                 i = add(a)
                 vf, X, Y = _visual(W, H, c, it)
-                fc.append(f"[{i}:v]{vf},fps={fps},setpts=PTS-STARTPTS+{rel:.4f}/TB[ov{k}]")
+                fc.append(f"[{i}:v]{_tchain(c, length)}{vf},fps={fps},setpts=PTS-STARTPTS+{rel:.4f}/TB[ov{k}]")
                 fc.append(f"[{vlast}][ov{k}]overlay=x={X}:y={Y}:eof_action=pass:format=auto:"
                           f"enable='between(t,{rel:.4f},{rel + length:.4f})'[vo{k}]")
                 vlast = f"vo{k}"

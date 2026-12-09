@@ -79,6 +79,8 @@ const ICON = {
   full: I('<path d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4"/>'),
   news: I('<path d="M16 6h3a1 1 0 0 1 1 1v11a2 2 0 0 1-4 0V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v12a3 3 0 0 0 3 3h11M8 8h4M8 12h4M8 16h4"/>'),
   exit: I('<path d="M14 8V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2v-2M9 12h12l-3-3m0 6 3-3"/>'),
+  gauge: I('<path d="M4.5 17a8.5 8.5 0 1 1 15 0"/><path d="m12 13 4-5"/><circle cx="12" cy="13" r="1.2"/>'),
+  snow: I('<path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/><path d="m9.5 4.5 2.5 2 2.5-2M9.5 19.5l2.5-2 2.5 2"/>'),
   type: I('<path d="M4 20h3M14 20h7M6.9 15h6.9M10.2 6.3 16 20M5 20l6-16h2l7 16"/>'),
   photo: I('<path d="M15 8h.01"/><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m3 16 5-5c.9-.9 2.1-.9 3 0l5 5M14 14l1-1c.9-.9 2.1-.9 3 0l3 3"/>'),
   copy: I('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>'),
@@ -310,7 +312,7 @@ async function showNews() {
   infoModal('מה חדש', `<div style="max-height:52vh;overflow:auto">${html || 'אין מידע'}</div>`, true);
 }
 function showKeys() {
-  const K = [['Space', 'ניגון / עצירה'], ['J K L', 'אחורה · עצירה · קדימה'], ['← →', 'פריים (Shift: 5 שנ׳)'], ['1–9', 'החלפת מצלמה'], ['S', 'חיתוך מצלמה'], ['Z', 'תקריב'], ['B / Ctrl+B', 'פיצול קליפ'], ['Del', 'מחיקת הקליפ הנבחר (או חיתוך)'],
+  const K = [['Space', 'ניגון / עצירה'], ['J K L', 'אחורה · עצירה · קדימה'], ['← →', 'פריים (Shift: 5 שנ׳)'], ['1–9', 'החלפת מצלמה'], ['S', 'חיתוך מצלמה'], ['Z', 'תקריב'], ['B / Ctrl+B', 'פיצול קליפ'], ['F', 'הקפאת פריים'], ['Del', 'מחיקת הקליפ הנבחר (או חיתוך)'],
     ['I / O', 'נקודות In / Out'], ['[ / ]', 'התחלה / סוף הכתובית בנקודת הניגון'], ['+ / −', 'זום בציר הזמן'], ['Ctrl+Z', 'ביטול'], ['Ctrl+Y', 'ביצוע מחדש'], ['Ctrl+S', 'שמירה'], ['Ctrl+Shift+S', 'שמירה בשם'], ['Ctrl+O', 'פתיחת קובץ'], ['Alt+1–6', 'מעבר בין המסכים']];
   infoModal('קיצורי מקלדת', `<div class="keys2">${K.map(([k, l]) => `${kb(k)}<span>${l}</span>`).join('')}</div>`);
 }
@@ -621,7 +623,10 @@ async function miniPlayer(a, ch = 'all') {
 const IMG_LEN = 5;
 const newId = () => 'k' + Math.random().toString(36).slice(2, 9);
 const r4 = v => Math.round(v * 10000) / 10000;
-const clipLen = c => Math.max(0, c.out - c.in);
+/* speed (sp) plays a clip faster or slower; a freeze frame (frz) holds the frame at `in` for out - in seconds */
+const clipSp = c => c.frz || c.src === 'text' ? 1 : Math.max(0.1, Math.min(10, c.sp || 1));
+const clipLen = c => Math.max(0, c.out - c.in) / clipSp(c);
+const srcAt = (c, T) => c.frz ? c.in : c.in + (T - c.start) * clipSp(c);
 const podDur = p => p.sync?.duration || 0;
 const libItem = (p, id) => (p.library || []).find(x => x.id === id);
 function tlDefault(p) {
@@ -635,7 +640,7 @@ function tlDur(p) { return Math.max(0, ...tlOf(p).clips.map(c => c.start + clipL
 function tlNorm(p) {
   const t = tlOf(p), ids = new Set(t.tracks.map(x => x.id)), pd = podDur(p);
   t.clips = t.clips.filter(c => ids.has(c.track) && (c.src === 'pod' ? pd > 0 : c.src === 'text' ? c.track !== 'V1' : libItem(p, c.src)));
-  for (const c of t.clips) if (c.src === 'pod') { c.in = Math.max(0, Math.min(c.in, pd)); c.out = Math.max(c.in, Math.min(c.out, pd)); }
+  for (const c of t.clips) if (c.src === 'pod') { c.in = Math.max(0, Math.min(c.in, pd)); if (!c.frz) c.out = Math.max(c.in, Math.min(c.out, pd)); }
   t.clips = t.clips.filter(c => clipLen(c) >= 0.02);
   let T = 0; for (const c of tlV1(p)) { c.start = r4(T); T += clipLen(c); }
 }
@@ -643,9 +648,12 @@ function tlNorm(p) {
 function tlCustom(p) {
   const t = p.timeline; if (!t) return false;
   if (t.clips.length !== 1) return t.clips.length > 0 || podDur(p) <= 0;
-  const c = t.clips[0]; return !(c.src === 'pod' && c.in <= 0.01 && Math.abs(c.out - podDur(p)) < 0.01);
+  const c = t.clips[0]; return !(c.src === 'pod' && c.in <= 0.01 && Math.abs(c.out - podDur(p)) < 0.01 && !c.frz && clipSp(c) === 1);
 }
-function m2T(p, t) { for (const c of tlV1(p)) if (c.src === 'pod' && t >= c.in && t < c.out) return c.start + t - c.in; return null; }
+function m2T(p, t) { for (const c of tlV1(p)) if (c.src === 'pod' && !c.frz && t >= c.in && t < c.out) return c.start + (t - c.in) / clipSp(c); return null; }
+/* how a podcast piece maps podcast time into timeline time (Timeline.tToX / xToT) */
+const pmap = c => ({ s: c.start, i: c.in, k: clipSp(c) });
+const spLabel = c => clipSp(c) === 1 ? '' : (+clipSp(c).toFixed(2)) + '×';
 function clipAt(p, track, T) { return tlOf(p).clips.find(c => c.track === track && T >= c.start && T < c.start + clipLen(c)); }
 function trackOf(p, id) { return tlOf(p).tracks.find(t => t.id === id); }
 /* what a clip is: pod | text | video | image | audio, its display name and library file */
@@ -706,7 +714,7 @@ class Player {
   /* In/Out points are kept in timeline time */
   get ioT() { return this.seq ? this._T : (m2T(this.p, this.t) ?? this.t); }
   get playing() { return this.seq ? this._playing : !this.audio.paused; }
-  masterAt(T) { const c = clipAt(this.p, 'V1', T); if (c && c.src === 'pod') this._lastM = c.in + T - c.start; return this._lastM; }
+  masterAt(T) { const c = clipAt(this.p, 'V1', T); if (c && c.src === 'pod') this._lastM = srcAt(c, T); return this._lastM; }
   inPod() { if (!this.seq) return true; const c = clipAt(this.p, 'V1', this._T); return !!c && c.src === 'pod'; }
   seek(t) {
     if (this.seq) return this.seekT(m2T(this.p, t) ?? this._T);
@@ -749,9 +757,10 @@ class Player {
     if (tt < 0 || tt > s.c.duration) { s.slot.style.opacity = 0; if (!s.v.paused) s.v.pause(); return; }
     s.slot.style.opacity = 1;
     const d = s.v.currentTime - tt;
-    if (hard || Math.abs(d) > 0.25) { s.v.currentTime = tt; s.v.playbackRate = 1; }
-    else if (this.playing) s.v.playbackRate = Math.abs(d) > 0.04 ? (d > 0 ? 0.96 : 1.04) : 1;
-    if (this.playing && s.v.paused) s.v.play().catch(() => { });
+    const R = this.rate || 1;
+    if (hard || Math.abs(d) > 0.25) { s.v.currentTime = tt; s.v.playbackRate = R; }
+    else if (this.playing) s.v.playbackRate = R * (Math.abs(d) > 0.04 * R ? (d > 0 ? 0.96 : 1.04) : 1);
+    if (this.playing && !this.frozen && s.v.paused) s.v.play().catch(() => { });
   }
   /* the timeline changed (edit, undo): drop players of deleted clips, new length */
   seqChanged() {
@@ -784,10 +793,10 @@ class Player {
     const now = performance.now(), [n0, T0] = this._clk || [now, this._T];
     let T = T0 + (now - n0) / 1000;
     const c = clipAt(this.p, 'V1', this._T);
-    const prim = !c ? null : c.src === 'pod' ? (this.hasPod ? this.audio : null) : this.ext[c.id]?.media;
+    const prim = !c || c.frz ? null : c.src === 'pod' ? (this.hasPod ? this.audio : null) : this.ext[c.id]?.media;
     if (prim && !prim.error && !prim.ended) {
       if (prim.readyState < 3 || prim.seeking || prim.paused) { T = this._T; }
-      else { const Tp = c.start + prim.currentTime - c.in; if (Math.abs(Tp - T) < 0.5) T = Tp; }
+      else { const Tp = c.start + (prim.currentTime - c.in) / clipSp(c); if (Math.abs(Tp - T) < 0.5) T = Tp; }
     }
     this._clk = [now, T];
     if (T >= this.dur) { this._T = this.dur; this.pause(); return; }
@@ -798,12 +807,14 @@ class Player {
     const c1 = clipAt(p, 'V1', T), inPod = !!c1 && c1.src === 'pod', v1 = trackOf(p, 'V1');
     if (this.hasPod) {
       if (inPod) {
-        const mt = c1.in + T - c1.start;
-        if (hard || !this._wasPod || Math.abs(this.audio.currentTime - mt) > 0.3) this.audio.currentTime = mt;
+        const mt = srcAt(c1, T), fz = !!c1.frz, R = clipSp(c1), changed = this._podClip !== c1;
+        this._podClip = c1; this.rate = R; this.frozen = fz;
+        if (hard || !this._wasPod || changed || (!fz && Math.abs(this.audio.currentTime - mt) > 0.3 * R)) this.audio.currentTime = mt;
+        this.audio.playbackRate = R; this.audio.preservesPitch = true;
         this.audio.volume = Math.max(0, Math.min(1, c1.vol ?? 1)); this.audio.muted = !!v1?.muted;
-        if (playing && this.audio.paused) this.audio.play().catch(() => { });
-        if (!playing && !this.audio.paused) this.audio.pause();
-        if (!this.audioOnly && (hard || !this._wasPod)) for (const s of Object.values(this.slots)) this.syncVid(s, mt, true);
+        if (playing && !fz && this.audio.paused) this.audio.play().catch(() => { });
+        if ((!playing || fz) && !this.audio.paused) this.audio.pause();
+        if (!this.audioOnly && (hard || !this._wasPod || changed)) for (const s of Object.values(this.slots)) { this.syncVid(s, mt, true); if (fz) s.v.pause(); }
       } else {
         if (!this.audio.paused) this.audio.pause();
         for (const s of Object.values(this.slots)) if (!s.v.paused) s.v.pause();
@@ -817,12 +828,13 @@ class Player {
       if (!on && !soon) continue;
       const e = this.extEl(c); if (!e) continue;
       live.add(c.id);
-      const tr = trackOf(p, c.track), src = c.in + (on ? T - c.start : 0);
+      const tr = trackOf(p, c.track), src = on ? srcAt(c, T) : c.in, R = clipSp(c);
       if (e.media) {
-        if ((hard || !on || Math.abs(e.media.currentTime - src) > 0.3) && Math.abs(e.media.currentTime - src) > 0.04) e.media.currentTime = src;
+        if ((hard || !on || c.frz || Math.abs(e.media.currentTime - src) > 0.3 * R) && Math.abs(e.media.currentTime - src) > 0.04) e.media.currentTime = src;
+        if (e.media.playbackRate !== R) { e.media.playbackRate = R; e.media.preservesPitch = true; }
         e.media.volume = Math.max(0, Math.min(1, c.vol ?? 1)); e.media.muted = !!tr?.muted;
-        if (on && playing && e.media.paused) e.media.play().catch(() => { });
-        if ((!on || !playing) && !e.media.paused) e.media.pause();
+        if (on && playing && !c.frz && e.media.paused) e.media.play().catch(() => { });
+        if ((!on || !playing || c.frz) && !e.media.paused) e.media.pause();
       }
       if (e.box) {
         const vis = on && !tr?.hidden && !(c.track === 'V1' && set.video_off) && !this.audioOnly;
@@ -1167,10 +1179,10 @@ function audTracks(p) {
 const CLIPCOL = { video: '#3c5f8f', image: '#7a5aa6', audio: '#2f8a7e', text: '#9a6b1f' };
 const cssv = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 /* Two time spaces: X()/Tx() are timeline time (ruler, clips, playhead). tToX()/xToT() are podcast time inside the
-   podcast piece being drawn or edited (this.off = piece start - piece in), so the classic lanes work unchanged. */
+   podcast piece being drawn or edited (this.map = that piece's start, in and speed), so the classic lanes work unchanged. */
 class Timeline {
   constructor(host, player) {
-    this.player = player; this.p = S.p; this.off = 0;
+    this.player = player; this.p = S.p; this.map = null;
     tlLayout(this.p);
     host.innerHTML = `<div class="tl"><div class="tlh"></div>
       <div class="tlscroll"><div class="sp"></div><canvas></canvas></div></div>`;
@@ -1291,12 +1303,12 @@ class Timeline {
   }
   X(T) { return T * this.pps - this.sc.scrollLeft; }
   Tx(x) { return (x + this.sc.scrollLeft) / this.pps; }
-  xToT(x) { return this.Tx(x) - this.off; }
-  tToX(t) { return this.X(t + this.off); }
+  xToT(x) { const m = this.map, T = this.Tx(x); return m ? m.i + (T - m.s) * m.k : T; }
+  tToX(t) { const m = this.map; return this.X(m ? m.s + (t - m.i) / m.k : t); }
   follow(T) { if (!this.player.playing) return; const x = this.X(T); if (x > this.W * 0.9 || x < 0) this.sc.scrollLeft = T * this.pps - this.W * 0.1; }
-  podAtX(x) { const c = clipAt(this.p, 'V1', this.Tx(x)); return c && c.src === 'pod' ? c : null; }
+  podAtX(x) { const c = clipAt(this.p, 'V1', this.Tx(x)); return c && c.src === 'pod' && !c.frz ? c : null; }
   /* run fn with the podcast-time mapping of the piece under x (nothing when x is not over the podcast) */
-  withPod(x, fn) { const c = this.podAtX(x); if (!c) return false; this.off = c.start - c.in; try { return fn(); } finally { this.off = 0; } }
+  withPod(x, fn) { const c = this.podAtX(x); if (!c) return false; this.map = pmap(c); try { return fn(); } finally { this.map = null; } }
   rowAt(y) { return TL.rows.find(r => y >= r.y - 4 && y <= r.y + r.h + 4); }
   inShots(y) { return y >= TL.shotY && y <= TL.shotY + TL.shotH; }
   boundaryAt(x) { const s = this.p.segments; for (let i = 1; i < s.length; i++) if (Math.abs(this.tToX(s[i].start) - x) < 5) return i; return -1; }
@@ -1442,7 +1454,8 @@ class Timeline {
   }
   dragTrim(c, side, e) {
     const r0 = this.cv.getBoundingClientRect(), T0 = this.Tx(e.clientX - r0.left), o = { ...c }, it = libItem(this.p, c.src);
-    const stretch = c.src === 'text' || it?.kind === 'image';  // pictures and text: any length, both ways
+    const stretch = c.src === 'text' || it?.kind === 'image' || !!c.frz;  // pictures, text, freeze frames: any length, both ways
+    const k = stretch ? 1 : clipSp(c);  // timeline seconds -> source seconds
     const maxSrc = c.src === 'pod' ? podDur(this.p) : stretch ? 36000 : it.duration;
     const nb = tlOf(this.p).clips.filter(k => k.track === c.track && k.id !== c.id);
     const prevEnd = c.track === 'V1' ? 0 : Math.max(0, ...nb.filter(k => k.start + clipLen(k) <= o.start + 1e-4).map(k => k.start + clipLen(k)));
@@ -1456,14 +1469,14 @@ class Timeline {
       if (!moved) { pushUndo(); moved = true; }
       if (side === 'out') {
         if (c.track !== 'V1') d = this.snapT(o.start + clipLen(o) + d, c.id) - (o.start + clipLen(o));
-        c.out = r4(Math.max(o.in + 0.1, Math.min(maxSrc, o.out + d, o.in + (nextStart - o.start))));
+        c.out = r4(Math.max(o.in + 0.1 * k, Math.min(maxSrc, o.out + d * k, o.in + (nextStart - o.start) * k)));
         this.player.seekT(c.start + clipLen(c) - 0.04);
       } else {
         if (c.track !== 'V1') d = this.snapT(o.start + d, c.id) - o.start;
-        if (!stretch) d = Math.max(d, -o.in);
+        if (!stretch) d = Math.max(d, -o.in / k);
         if (c.track !== 'V1') d = Math.max(d, prevEnd - o.start);
         d = Math.min(d, clipLen(o) - 0.1);
-        if (stretch) c.out = r4(o.out - d); else c.in = r4(o.in + d);
+        if (stretch) c.out = r4(o.out - d); else c.in = r4(o.in + d * k);
         if (c.track !== 'V1') c.start = r4(o.start + d);
         tlNorm(this.p); this.player.seekT(c.start);
       }
@@ -1486,7 +1499,7 @@ class Timeline {
       const edge = this.edgeHit(row.id, x);
       if (edge) { e.preventDefault(); this.sel = -1; return this.dragTrim(edge[0], edge[1], e); }
       const c = clipAt(this.p, row.id, T);
-      if (c && (c.src !== 'pod' || y < row.y + 17)) { e.preventDefault(); return this.dragClip(c, e); }
+      if (c && (c.src !== 'pod' || c.frz || y < row.y + 17)) { e.preventDefault(); return this.dragClip(c, e); }
       if (c && c.src === 'pod') return this.podDown(e, c);
       this.selClip(null); this.sel = -1; this.subSel = -1; refreshShotRows();
       return this.scrub(e);
@@ -1498,9 +1511,9 @@ class Timeline {
   }
   /* the classic podcast editing (camera cuts, subtitles, speakers) inside one podcast piece */
   podDown(e, pod) {
-    const y = e.offsetY, x = e.offsetX, segs = this.p.segments, off = pod.start - pod.in;
-    const loc = ev => { const r = this.cv.getBoundingClientRect(); return this.Tx(ev.clientX - r.left) - off; };
-    this.off = off;
+    const y = e.offsetY, x = e.offsetX, segs = this.p.segments, m = pmap(pod);
+    const loc = ev => { const r = this.cv.getBoundingClientRect(); return m.i + (this.Tx(ev.clientX - r.left) - m.s) * m.k; };
+    this.map = m;
     try {
       if (this.inSubs(y)) { const h = this.subHit(x); if (h) { e.preventDefault(); return this.dragSub(h[0], h[1], e, loc); } }
       if (this.inAct(y)) { const k = this.actBoundary(x); if (k > 0) { e.preventDefault(); return this.dragAct(k, e, loc); } }
@@ -1513,7 +1526,7 @@ class Timeline {
       }
       const t = this.xToT(x);
       this.sel = this.inShots(y) ? segIndex(t) : -1; this.subSel = -1; this.selClip(null); refreshShotRows();
-    } finally { this.off = 0; }
+    } finally { this.map = null; }
     this.scrub(e);
   }
   /* a file from the media bin, or files from the computer, dropped on the timeline */
@@ -1556,21 +1569,22 @@ class Timeline {
     }
     // podcast pieces: the classic lanes, mapped into timeline time
     for (const pc of tlV1(p)) {
-      if (pc.src !== 'pod') continue;
+      if (pc.src !== 'pod' || pc.frz) continue;
       const xa = this.X(pc.start), xb = this.X(pc.start + clipLen(pc));
       if (xb < 0 || xa > W) continue;
-      this.off = pc.start - pc.in;
+      this.map = pmap(pc);
       c.save(); c.beginPath(); c.rect(xa, 0, xb - xa, this.H); c.clip();
       this.drawPod(pc, COL, AT);
-      c.restore(); this.off = 0;
+      c.restore(); this.map = null;
     }
     // clips of the free timeline
-    for (const r of TL.rows) for (const k of tlOf(p).clips) if (k.track === r.id && k.src !== 'pod') this.drawClip(k, r, COL);
+    for (const r of TL.rows) for (const k of tlOf(p).clips) if (k.track === r.id && (k.src !== 'pod' || k.frz)) this.drawClip(k, r, COL);
     // separators between V1 pieces + selection of a podcast piece
     for (const k of tlV1(p)) {
       const xa = this.X(k.start), xb = this.X(k.start + clipLen(k));
       if (xb < -4 || xa > W + 4) continue;
-      if (k.src === 'pod') {
+      if (k.src === 'pod' && !k.frz) {
+        if (clipSp(k) !== 1 && xb - xa > 40) { c.fillStyle = COL.acc; c.font = '800 10.5px Heebo'; c.textAlign = 'left'; c.fillText(spLabel(k), xa + 6, TL.shotY - 4); }
         c.save(); rr(c, xa + 1, TL.shotY, xb - xa - 2, 16, 8); c.clip(); c.fillStyle = '#00000045'; c.fillRect(xa, TL.shotY, xb - xa, 16); c.restore();
         if (k.id === this.clipSel) { c.strokeStyle = COL.acc; c.lineWidth = 2.5; rr(c, xa + 1.25, TL.shotY + 1.25, xb - xa - 2.5, TL.shotH - 2.5, 7); c.stroke(); }
       }
@@ -1589,7 +1603,7 @@ class Timeline {
     if (x + w < 0 || x > this.W) return;
     const tr = trackOf(this.p, k.track), dimmed = tr?.hidden || tr?.muted || (k.track === 'V1' && this.p.settings.video_off);
     c.globalAlpha = dimmed ? 0.35 : 1;
-    c.fillStyle = CLIPCOL[it.kind]; rr(c, x, y, w, h, 8); c.fill();
+    c.fillStyle = k.frz ? '#3d6f8f' : CLIPCOL[it.kind] || CLIPCOL.video; rr(c, x, y, w, h, 8); c.fill();
     c.save(); rr(c, x, y, w, h, 8); c.clip();
     const im = it.kind !== 'audio' && this.thumb(it);
     if (im) {
@@ -1598,12 +1612,12 @@ class Timeline {
       for (let q = Math.max(x, x + Math.floor((0 - x) / tw) * tw); q < Math.min(x + w, this.W); q += tw) c.drawImage(im, q, y + 16, tw, th);
       c.globalAlpha = dimmed ? 0.35 : 1;
     }
-    const wv = it.has_audio && this.waves?.['lib:' + it.id];
+    const wv = !k.frz && it.has_audio && this.waves?.['lib:' + it.id], ksp = clipSp(k);
     if (wv && wv.peaks.length && (it.kind === 'audio' || !im || h > 50)) {
       const pk = wv.peaks, rate = wv.rate, mid = it.kind === 'audio' ? y + h / 2 + 6 : y + h - 8, amp = it.kind === 'audio' ? (h - 18) / 2 : 6;
       c.fillStyle = '#ffffffb0';
       for (let px = Math.floor(Math.max(x, 0)); px < Math.min(x + w, this.W); px++) {
-        const sa = k.in + (this.Tx(px) - k.start), sb = k.in + (this.Tx(px + 1) - k.start);
+        const sa = k.in + (this.Tx(px) - k.start) * ksp, sb = k.in + (this.Tx(px + 1) - k.start) * ksp;
         let i0 = Math.floor(sa * rate), i1 = Math.max(i0 + 1, Math.ceil(sb * rate)), m = 0;
         for (let i = Math.max(0, i0); i < Math.min(pk.length, i1); i++) if (pk[i] > m) m = pk[i];
         const hh = Math.max(0.5, m / 255 * amp * (k.vol ?? 1)); c.fillRect(px, mid - hh, 1, hh * 2);
@@ -1611,14 +1625,14 @@ class Timeline {
     }
     c.fillStyle = '#00000045'; c.fillRect(x, y, w, 16);
     if (kind === 'text' && w > 20) { c.fillStyle = '#fff'; c.font = '800 13px Heebo'; c.textAlign = 'left'; c.direction = 'rtl'; c.fillText('T  ' + (k.text || '').replace(/\n/g, ' '), x + 8, y + 16 + (h - 16) / 2); c.direction = 'ltr'; }
-    if (w > 30) { c.fillStyle = '#fff'; c.font = '600 10.5px Heebo'; c.textAlign = 'left'; c.direction = 'rtl'; c.fillText(`${kind === 'text' ? 'טקסט' : name} · ${tcs(clipLen(k))}`, x + 8, y + 8.5); c.direction = 'ltr'; }
+    if (w > 30) { c.fillStyle = '#fff'; c.font = '600 10.5px Heebo'; c.textAlign = 'left'; c.direction = 'rtl'; c.fillText(`${k.frz ? '❄ הקפאה' : kind === 'text' ? 'טקסט' : name} · ${tcs(clipLen(k))}${spLabel(k) ? ' · ' + spLabel(k) : ''}`, x + 8, y + 8.5); c.direction = 'ltr'; }
     c.restore();
     if (k.id === this.clipSel) { c.strokeStyle = COL.acc; c.lineWidth = 2.5; rr(c, x + 1.25, y + 1.25, w - 2.5, h - 2.5, 7); c.stroke(); c.fillStyle = COL.acc; rr(c, x + 3, y + h / 2 - 8, 3, 16, 1.5); c.fill(); rr(c, x + w - 6, y + h / 2 - 8, 3, 16, 1.5); c.fill(); }
     c.globalAlpha = 1;
   }
-  /* the classic lanes of one podcast piece (this.off is set; drawing is clipped to the piece) */
+  /* the classic lanes of one podcast piece (this.map is set; drawing is clipped to the piece) */
   drawPod(pc, COL, AT) {
-    const c = this.ctx, W = this.W, p = this.p, pps = this.pps;
+    const c = this.ctx, W = this.W, p = this.p, pps = this.pps / (this.map?.k || 1);
     const t0 = Math.max(pc.in, this.xToT(0)), t1 = Math.min(pc.out, this.xToT(W));
     // graphics (dragged cards + speaker name cards)
     c.globalAlpha = p.settings.gfx_off ? 0.3 : 1; c.font = '600 10.5px Heebo';
@@ -1749,6 +1763,7 @@ document.addEventListener('keydown', e => {
   if (k === 'KeyB' || (k === 'KeyS' && !P.inPod())) return splitClip();  // B: split the clip (S: camera cut inside the podcast)
   if (k === 'KeyS') return cutHere();
   if (k === 'KeyZ') return toggleZoom();
+  if (k === 'KeyF') return freezeFrame();
   if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); return S.tl.clipSel ? deleteClip() : removeCut(); }
   if (k === 'Equal' || k === 'NumpadAdd') return S.tl.setZoom(S.tl.zoom * 1.5);
   if (k === 'Minus' || k === 'NumpadSubtract') return S.tl.setZoom(S.tl.zoom / 1.5);
@@ -1795,8 +1810,41 @@ function splitClip() {
   if (!inside(c)) c = clipAt(p, 'V1', T);
   if (!inside(c)) return toast('אין כאן קליפ לפיצול');
   tlEdit(() => {
-    const cut = r4(c.in + (T - c.start)), n = { ...c, id: newId(), start: r4(T), in: cut };
+    if (c.frz) { const a = T - c.start, n = { ...c, id: newId(), start: r4(T), out: r4(c.in + clipLen(c) - a) }; c.out = r4(c.in + a); tlOf(p).clips.push(n); tl.clipSel = n.id; return; }
+    const cut = r4(srcAt(c, T)), n = { ...c, id: newId(), start: r4(T), in: cut };
     c.out = cut; tlOf(p).clips.push(n); tl.clipSel = n.id;
+  });
+}
+/* speed of a clip: the timeline length follows; on an upper track it stops before the next clip */
+function setSpeed(c, v) {
+  v = Math.max(0.1, Math.min(10, +v || 1));
+  const len = (c.out - c.in) / v;
+  if (c.track !== 'V1') {
+    const nx = Math.min(1e9, ...tlOf(S.p).clips.filter(k => k.track === c.track && k !== c && k.start >= c.start + 1e-4).map(k => k.start));
+    if (c.start + len > nx) c.out = r4(c.in + (nx - c.start) * v);
+  }
+  c.sp = Math.abs(v - 1) < 1e-4 ? undefined : r4(v);
+}
+/* F: hold the frame at the playhead for 2 seconds (the clip is split there and the rest moves on) */
+function freezeFrame(len = 2) {
+  const p = S.p, tl = S.tl; if (!tl) return;
+  const T = S.player.T, on = k => k && !k.frz && T >= k.start - 1e-4 && T < k.start + clipLen(k) && (k.src === 'pod' || clipInfo(p, k).kind === 'video');
+  let c = clipById(p, tl.clipSel);
+  if (!on(c)) c = clipAt(p, 'V1', T);
+  if (!on(c)) return toast('מעמידים את נקודת הניגון על סרטון כדי להקפיא פריים');
+  tlEdit(() => {
+    const t = tlOf(p), at = Math.min(Math.max(T, c.start), c.start + clipLen(c) - 0.02), src = r4(srcAt(c, at));
+    const fz = { ...c, id: newId(), in: src, out: r4(src + len), frz: 1, start: r4(at), sp: undefined };
+    if (c.track !== 'V1') for (const k of t.clips) if (k.track === c.track && k !== c && k.start >= at - 1e-4) k.start = r4(k.start + len);
+    if (at > c.start + 0.03) {
+      const rest = { ...c, id: newId(), start: r4(at + (c.track === 'V1' ? 2e-4 : len)), in: src };
+      c.out = src;
+      if (rest.out - rest.in > 0.02) t.clips.push(rest);
+    } else {
+      c.start = r4(c.track === 'V1' ? at + 2e-4 : at + len);
+      fz.start = r4(at - (c.track === 'V1' ? 1e-4 : 0));
+    }
+    t.clips.push(fz); tl.clipSel = fz.id;
   });
 }
 function deleteClip() {
@@ -1815,9 +1863,15 @@ function deleteRange() {
       if (e <= a + 1e-4) return true;
       if (s >= b - 1e-4) { c.start = r4(s - L); return true; }
       if (s >= a && e <= b) return false;
-      if (s < a && e > b) { add.push({ ...c, id: newId(), in: r4(c.in + (b - s)), start: r4(a + 1e-4) }); c.out = r4(c.in + (a - s)); return true; }
-      if (s < a) { c.out = r4(c.in + (a - s)); return true; }
-      c.in = r4(c.in + (b - s)); c.start = r4(a); return true;
+      const k = c.frz ? 0 : clipSp(c);  // timeline seconds -> source seconds (a freeze frame keeps its frame)
+      if (s < a && e > b) {
+        const n = { ...c, id: newId(), in: r4(c.in + (b - s) * k), start: r4(a + 1e-4) };
+        if (c.frz) n.out = r4(c.in + (e - b));
+        add.push(n); c.out = r4(c.in + (a - s) * (k || 1)); return true;
+      }
+      if (s < a) { c.out = r4(c.in + (a - s) * (k || 1)); return true; }
+      if (c.frz) c.out = r4(c.in + (e - b)); else c.in = r4(c.in + (b - s) * k);
+      c.start = r4(a); return true;
     });
     t.clips.push(...add);
     S.inT = S.outT = null; S.tl.clipSel = null;
@@ -1836,9 +1890,10 @@ function renderClipProps() {
   $('#clipSec').hidden = !c;
   if (!c) { box.innerHTML = ''; return; }
   const { kind, name, it } = clipInfo(p, c), pod = kind === 'pod', aud = pod || it?.has_audio, layer = kind === 'video' || kind === 'image';
+  const canSp = !c.frz && (pod || kind === 'video' || kind === 'audio');
   const sl = (id, label, min, max, step, val, fmt) => `<div class="prop"><label>${label}</label><input type="range" min="${min}" max="${max}" step="${step}" value="${val}" data-cp="${id}"><span class="v" data-cpv="${id}">${fmt(val)}</span></div>`;
   const pct = v => Math.round(v * 100) + '%';
-  box.innerHTML = `<div class="clipname">${kind === 'audio' ? ICON.wave : kind === 'image' ? ICON.photo : kind === 'text' ? ICON.type : ICON.film}<b dir="auto">${esc(name)}</b><span class="dim mono">${tcs(clipLen(c))}</span></div>
+  box.innerHTML = `<div class="clipname">${kind === 'audio' ? ICON.wave : kind === 'image' ? ICON.photo : kind === 'text' ? ICON.type : ICON.film}<b dir="auto">${esc(name)}</b><span class="dim mono">${spLabel(c) ? `<span dir="ltr">${spLabel(c)}</span> · ` : ''}${tcs(clipLen(c))}</span></div>
     <div class="dim" style="font-size:calc(11.5px*var(--fk));margin:2px 0 8px">ערוץ ${c.track} · מ-<span dir="ltr">${tc(c.start)}</span>${pod ? ` · מקטע <span dir="ltr">${tcs(c.in)}–${tcs(c.out)}</span>` : ''}</div>
     ${kind === 'text' ? `<textarea id="cText" dir="auto" rows="3" class="ctext">${esc(c.text || '')}</textarea>
       <div class="prop"><label>גופן</label><select id="cFont" style="grid-column:2/-1">${fontOpts(c.font || 'Heebo Black')}</select></div>
@@ -1851,12 +1906,18 @@ function renderClipProps() {
         <button data-pos="ts" title="למעלה מימין">↗</button><button data-pos="te" title="למעלה משמאל">↖</button><button data-pos="c" title="${layer ? 'מסך מלא' : 'במרכז'}">${layer ? 'מלא' : 'מרכז'}</button><button data-pos="bs" title="למטה מימין">↘</button><button data-pos="be" title="למטה משמאל">↙</button></div></div>
       ${sl('op', 'שקיפות', 0.05, 1, 0.01, c.op ?? 1, pct)}${layer ? sl('rad', 'עיגול פינות', 0, 120, 1, c.rad || 0, v => Math.round(v)) : ''}
       <div class="note" style="margin:2px 0 6px">גוררים את השכבה על התצוגה כדי להזיז אותה, ואת הפינה כדי לשנות גודל.</div>` : ''}
-    ${aud ? sl('vol', 'עוצמה', 0, 1, 0.01, c.vol ?? 1, pct) : ''}
-    <div class="row" style="margin-top:10px;gap:6px"><button class="btn sm" id="cSplit">${ICON.cut} פיצול<kbd>B</kbd></button><button class="btn sm" id="cDel">${ICON.trash} מחיקה<kbd>Del</kbd></button></div>`;
+    ${canSp ? `<div class="prop"><label>מהירות ×</label><div class="segc spd" id="cSp" dir="ltr" style="grid-column:2/-1">${[0.25, 0.5, 1, 2, 4].map(v => `<button data-sp="${v}" class="${Math.abs(clipSp(c) - v) < 1e-3 ? 'on' : ''}">${v}</button>`).join('')}</div></div>
+      ${sl('sp', 'מותאם', 0.1, 4, 0.05, clipSp(c), v => (+v).toFixed(2) + '×')}` : ''}
+    ${c.frz ? `<div class="note" style="margin:2px 0 8px">פריים קפוא מ-<span dir="ltr">${tcs(c.in)}</span>. גוררים את הקצוות כדי לשנות את האורך.</div>` : ''}
+    ${aud && !c.frz ? sl('vol', 'עוצמה', 0, 1, 0.01, c.vol ?? 1, pct) : ''}
+    <div class="row" style="margin-top:10px;gap:6px;flex-wrap:wrap"><button class="btn sm" id="cSplit">${ICON.cut} פיצול<kbd>B</kbd></button><button class="btn sm" id="cDel">${ICON.trash} מחיקה<kbd>Del</kbd></button>${canSp && kind !== 'audio' ? `<button class="btn sm" id="cFrz">${ICON.snow} הקפאה<kbd>F</kbd></button>` : ''}</div>`;
   const live = () => { saveTL(); S.player.syncSeq(false); S.player.frame(true); S.tl.draw(); };
   $$('[data-cp]', box).forEach(r => {
     r.onpointerdown = () => pushUndo();
-    r.oninput = () => { const k = r.dataset.cp; c[k] = +r.value; $(`[data-cpv="${k}"]`, box).textContent = k === 'size' || k === 'rad' ? Math.round(r.value) : pct(+r.value); live(); };
+    r.oninput = () => {
+      const k = r.dataset.cp;
+      if (k === 'sp') { setSpeed(c, +r.value); tlNorm(p); S.player.seqChanged(); S.tl.resize(); updTlInfo(); $('[data-cpv="sp"]', box).textContent = spLabel(c) || '1×'; $$('#cSp button').forEach(b => b.classList.toggle('on', Math.abs(clipSp(c) - b.dataset.sp) < 1e-3)); saveTL(); return; }
+      c[k] = +r.value; $(`[data-cpv="${k}"]`, box).textContent = k === 'size' || k === 'rad' ? Math.round(r.value) : pct(+r.value); live(); };
   });
   $$('#cFit button').forEach(b => b.onclick = () => tlEdit(() => { c.fit = b.dataset.v; }));
   $$('#cPos button').forEach(b => b.onclick = () => tlEdit(() => placeClip(c, b.dataset.pos)));
@@ -1867,6 +1928,9 @@ function renderClipProps() {
     bindFontSelect($('#cFont'), f => tlEdit(() => { c.font = f; }));
     bindColors(box, (k, v) => tlEdit(() => { c[k] = v; }));
   }
+  $$('#cSp button').forEach(b => b.onclick = () => tlEdit(() => setSpeed(c, +b.dataset.sp)));
+  const sr = $('[data-cp="sp"]', box); if (sr) sr.onchange = () => renderClipProps();
+  if ($('#cFrz')) $('#cFrz').onclick = () => freezeFrame();
   $('#cSplit').onclick = splitClip; $('#cDel').onclick = deleteClip;
 }
 /* quick places for a layer: corners (picture in picture) or full screen / centre */
@@ -1997,7 +2061,7 @@ function editTab() {
     <div class="tlp"><div class="ph"><span class="t">ציר זמן</span><span class="dim" id="tlinfo"></span>
       <span class="tltools"><button class="btn sm ghost" id="tSplit" title="פיצול הקליפ בנקודת הניגון (B)">${ICON.cut} פיצול</button><button class="btn sm ghost" id="tDel" title="מחיקת הקליפ הנבחר (Del)">${ICON.trash} מחיקה</button><button class="btn sm ghost" id="tRange" title="מוחק את הקטע שבין In ל-Out מכל הערוצים וסוגר את הרווח">${ICON.join} מחיקת In–Out</button>
       <span class="sep"></span><button class="btn sm ghost" id="tAddV" title="ערוץ וידאו חדש: מה שבו מכסה את מה שמתחתיו">${ICON.plus} ערוץ וידאו</button><button class="btn sm ghost" id="tAddA" title="ערוץ אודיו חדש: מוזיקה, אפקטים, קריינות">${ICON.plus} ערוץ אודיו</button>
-      <span class="sep"></span><button class="btn sm ghost" id="tAddT" title="שכבת טקסט חופשי בנקודת הניגון">${ICON.type} טקסט</button></span>
+      <span class="sep"></span><button class="btn sm ghost" id="tAddT" title="שכבת טקסט חופשי בנקודת הניגון">${ICON.type} טקסט</button><button class="btn sm ghost" id="tFrz" title="מקפיא את הפריים שבנקודת הניגון לשתי שניות (F)">${ICON.snow} הקפאה</button></span>
       <span class="spacer"></span><button class="btn sm" id="spkApply" hidden title="בונה מחדש את חיתוכי המצלמות לפי הדוברים שתיקנת">${ICON.wand} עדכן מצלמות לפי הדוברים</button><span class="dim tlhelp" title="גוררים כתובית כדי להזיז אותה, ואת הקצוות שלה כדי למתוח. גוררים גבול בין דוברים כדי להזיז אותו. קליק ימני על דובר מחליף אותו. דאבל־קליק על כתובית עורך את הטקסט.">${ICON.info}</span>${ICON.search}<input type="range" id="tlzoom" dir="ltr" min="0" max="100" value="0" style="width:140px"></div><div id="tl" style="flex:1;min-height:0;display:flex;flex-direction:column"></div></div>
   </div>`;
   S.player = new Player($('#stage'), p, true);
@@ -2008,7 +2072,7 @@ function editTab() {
   renderLib(); renderClipProps(); updTlInfo();
   $('#libSec').ontoggle = e => { S.libOpen = e.target.open; };
   $('#tSplit').onclick = splitClip; $('#tDel').onclick = deleteClip; $('#tRange').onclick = deleteRange;
-  $('#tAddV').onclick = () => addTrack('video'); $('#tAddA').onclick = () => addTrack('audio'); $('#tAddT').onclick = addText;
+  $('#tAddV').onclick = () => addTrack('video'); $('#tAddA').onclick = () => addTrack('audio'); $('#tAddT').onclick = addText; $('#tFrz').onclick = () => freezeFrame();
   const info = () => { const g = segAt(p.segments, S.player.t); $('#vinfo').textContent = g ? '· ' + shotName(g.shot) + (g.zoom ? ' · תקריב' : '') : ''; };
   let lastSeg = null;
   S.player.cbs.push(t => { const g = segAt(p.segments, t); if (g !== lastSeg) { lastSeg = g; info(); refreshShotRows(); } });

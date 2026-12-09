@@ -473,4 +473,5 @@ body.popout #view{padding:0}
 .ctext{width:100%;resize:vertical;background:var(--bg0);border:1px solid var(--line2);border-radius:10px;padding:6px 10px;color:var(--text);margin-bottom:8px;font-weight:600}
 .ctext:focus{outline:none;border-color:var(--acc)}
 .segc.pos5 button{padding:0;min-width:0}
+.segc.spd button{padding:0 2px;min-width:0;font-size:calc(11px*var(--fk))}
 .colctl .sw[data-c=""]{background:linear-gradient(135deg,transparent 45%,#ff6b4a 45% 55%,transparent 55%),var(--bg0)!important;border:1px solid var(--line2)}
