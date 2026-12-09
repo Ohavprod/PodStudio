@@ -1878,10 +1878,11 @@ class Timeline {
     if (TL.pod) h += row(TL.gfxY, TL.gfxH, ICON.type, 'גרפיקה', 'G', btn('gfx', !set.gfx_off, ICON.eye, ICON.eyeoff, set.gfx_off ? 'הצגת הגרפיקה' : 'הסתרת הגרפיקה') + btn('gfxdel', true, ICON.trash, ICON.trash, 'מחיקת כל הגרפיקה', 1))
       + row(TL.actY, TL.actH, ICON.users, 'דוברים', 'SP', '')
       + row(TL.subY, TL.subH, ICON.cc, 'כתוביות', 'ST', btn('subs', !!set.sub_enabled, ICON.eye, ICON.eyeoff, set.sub_enabled ? 'הסתרת הכתוביות' : 'הצגת הכתוביות') + btn('subdel', true, ICON.trash, ICON.trash, 'מחיקת כל הכתוביות', 1))
-      + audTracks(p).map((r, k) => row(TL.audY + k * TL.audGap, TL.audH, `<i class="tdot" style="background:${r.color}"></i>`, esc(r.name) + (r.sub ? `<small>${r.sub}</small>` : ''), 'M' + (k + 1), btn('micedit:' + k, true, ICON.cut, ICON.cut, 'עריכת האודיו של המיקרופון (פיצול, חיתוך, פיצול סטריאו)') + btn('mute:' + r.key, !r.muted, ICON.vol, ICON.voloff, r.muted ? 'החזרת הסאונד של המיקרופון' : 'השתקת המיקרופון'))).join('');
+      + audTracks(p).map((r, k) => row(TL.audY + k * TL.audGap, TL.audH, `<i class="tdot" style="background:${r.color}"></i>`, esc(r.name) + (r.sub ? `<small>${r.sub}</small>` : ''), 'M' + (k + 1), btn('micedit:' + k, true, ICON.cut, ICON.cut, 'עריכת האודיו של המיקרופון (פיצול, חיתוך, פיצול סטריאו)') + btn('mute:' + r.key, !r.muted, ICON.vol, ICON.voloff, r.muted ? 'החזרת הסאונד של המיקרופון' : 'השתקת המיקרופון') + btn('micdel:' + k, true, ICON.trash, ICON.trash, 'מחיקת ערוץ האודיו', 1))).join('');
     this.hd.innerHTML = h;
     this.loadWaves();
     $$('[data-tr]', this.hd).forEach(b => b.onclick = e => {
+      if (b.dataset.tr.startsWith('micdel:')) { const r = audTracks(p)[+b.dataset.tr.slice(7)]; return r && micDelete(r); }
       if (b.dataset.tr.startsWith('micedit:')) { const r = audTracks(p)[+b.dataset.tr.slice(8)], q = b.getBoundingClientRect(); return r && micMenu(r, q.left, q.bottom + 4); }
       this.trackAct(b.dataset.tr);
     });
@@ -3056,6 +3057,20 @@ async function micSplit(r) {
   runSteps(['speakers', 'mix']);
   toast(`פוצל ל-${n} ערוצי מונו: ${map.map((sid, i) => `ערוץ ${i + 1} = ${spkName(sid)}`).join(', ')}. משנים את השיוך במסך המדיה`, 7000);
 }
+/* delete a microphone row: one channel of a multichannel file stops being used, a whole file leaves the project
+   (the file on the computer stays) */
+async function micDelete(r) {
+  const p = S.p, a = r.a, mapped = (a.channel_map || []).filter(Boolean).length;
+  const chOnly = r.ch >= 0 && mapped > 1;
+  if (!await ask('מחיקת ערוץ אודיו', chOnly ? `ערוץ ${r.ch + 1} של "${a.name}" (${r.name}) יוצא מהמיקס ומציר הזמן.` : `"${a.name}" יוסר מהפרויקט ומהמיקס. הקובץ עצמו במחשב לא נמחק.`, 'מחיקה', true)) return;
+  try {
+    if (chOnly) { a.channel_map[r.ch] = null; await api('/api/projects/' + p.id, 'PATCH', { audio: [{ id: a.id, channel_map: a.channel_map }] }); }
+    else S.p = await api(`/api/projects/${p.id}/media/${a.id}`, 'DELETE');
+    if (S.p.audio.length || S.p.cameras.length) { await api(`/api/projects/${S.p.id}/run`, 'POST', { steps: ['mix'] }); pollJobs(); }
+  } catch (e) { return toast(e.message); }
+  toast('הערוץ נמחק. מעדכן את הסאונד…');
+  if (chOnly) { S.tl.waves = {}; S.tl.relayout(); S.tl.draw(); } else route();  // a file left the project: rebuild the screen
+}
 function micMenu(r, x, y) {
   const mapped = r.ch >= 0, n = r.a.channels || 1;
   const it = (act, icon, label) => `<button data-m="${act}">${icon}<span>${label}</span></button>`;
@@ -3063,10 +3078,10 @@ function micMenu(r, x, y) {
   const m = document.createElement('div'); m.className = 'menu float cmenu';
   m.style.cssText = `display:block;position:fixed;left:${x}px;top:${y}px`;
   m.innerHTML = it('free', ICON.cut, 'עריכת האודיו: פיצול, חיתוך והזזה') + (!mapped && n >= 2 ? it('split', ICON.wave, `פיצול הסטריאו ל-${n} ערוצי מונו (דובר בכל ערוץ)`) : '')
-    + it('mute', r.muted ? ICON.vol : ICON.voloff, r.muted ? 'החזרת הסאונד' : 'השתקה');
+    + it('mute', r.muted ? ICON.vol : ICON.voloff, r.muted ? 'החזרת הסאונד' : 'השתקה') + it('del', ICON.trash, 'מחיקת הערוץ');
   document.body.appendChild(m);
   const b = m.getBoundingClientRect(); if (b.bottom > innerHeight - 8) m.style.top = Math.max(8, y - b.height) + 'px'; if (b.right > innerWidth - 8) m.style.left = Math.max(8, x - b.width) + 'px';
-  m.onclick = ev => { const q = ev.target.closest('[data-m]'); if (!q) return; closeFloat(); ({ free: () => micToClips(r), split: () => micSplit(r), mute: () => S.tl.trackAct('mute:' + r.key) })[q.dataset.m](); };
+  m.onclick = ev => { const q = ev.target.closest('[data-m]'); if (!q) return; closeFloat(); ({ free: () => micToClips(r), split: () => micSplit(r), mute: () => S.tl.trackAct('mute:' + r.key), del: () => micDelete(r) })[q.dataset.m](); };
 }
 function duplicateClips() {
   const list = S.tl.selList(); if (!list.length) return toast('בוחרים קודם קליפ');

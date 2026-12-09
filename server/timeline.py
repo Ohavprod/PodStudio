@@ -682,6 +682,12 @@ def _input(p, c, src_in, length):
     return ["-ss", f"{src_in:.4f}", "-t", f"{src_span(c, src_in, length):.4f}", "-i", path], it
 
 
+def _layer_fmt(it):
+    """A picture layer goes on the video as YUV with alpha: a picture file (RGB) converted with the BT.709
+    colours the browser shows, a video kept as it is (see media.RGB709)."""
+    return media.RGB709 if it.get("kind") == "image" else media.YUVA
+
+
 def _src(p, c, it, a, L, add, fc, cache, lab):
     """Start of a library clip's picture chain: its input, speed/freeze and, with smart background removal,
     the person mask as alpha; then the key and colour filters. Returns the chain's head to continue with
@@ -908,8 +914,8 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
                 a, it = _input(p, c, a0, L - pre)
                 vf, X, Y = _visual(W, H, c, it, h0 - pre, h0, a0)
                 fc.append(f"{_src(p, c, it, a, L, add, fc, cache, lab)}{vf},fps={fps},setpts=PTS-STARTPTS,"
-                          f"tpad=start_mode=clone:start_duration={pre:.4f}:stop_mode=clone:stop_duration={L:.4f}[{lab}l]")
-                fc.append(f"color=c=black:s={W}x{H}:r={fps}:d={L:.4f}[{lab}b]")
+                          f"tpad=start_mode=clone:start_duration={pre:.4f}:stop_mode=clone:stop_duration={L:.4f},{_layer_fmt(it)}[{lab}l]")
+                fc.append(f"color=c=black:s={W}x{H}:r={fps}:d={L:.4f},format=yuv420p[{lab}b]")
                 fc.append(f"[{lab}b][{lab}l]overlay=x={X}:y={Y}:eof_action=repeat:format=auto,"
                           f"format=yuv420p,setsar=1,trim=0:{L:.4f},setpts=PTS-STARTPTS,"
                           f"{fade_black(c, T0 + rel - h0 - float(c['start']))}settb=AVTB[{lab}]")
@@ -951,7 +957,7 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
                     head_ = (f"[{i}:v]setpts=PTS-STARTPTS,{_tchain(c, length)}{color.filt(p, c, cache)}"
                              f"{pod_zoom(c, W, H, 0.0)}{effects.filt(c)}")
                     fc.append(f"{head_}{vf},fps={fps}"
-                              f"{fade_alpha(c, T0 + rel - float(c['start']))},setpts=PTS-STARTPTS+{rel:.4f}/TB[ov{k}]")
+                              f"{fade_alpha(c, T0 + rel - float(c['start']))},{media.YUVA},setpts=PTS-STARTPTS+{rel:.4f}/TB[ov{k}]")
                     fc.append(f"[{vlast}][ov{k}]overlay=x={X}:y={Y}:eof_action=pass:format=auto:"
                               f"enable='between(t,{rel:.4f},{rel + length:.4f})'[vo{k}]")
                     vlast = f"vo{k}"
@@ -960,7 +966,7 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
                 a, it = _input(p, c, src_in, length)
                 vf, X, Y = _visual(W, H, c, it, 0.0, rel, src_in)
                 fc.append(f"{_src(p, c, it, a, length, add, fc, cache, f'o{k}')}{vf},fps={fps}"
-                          f"{fade_alpha(c, T0 + rel - float(c['start']))},setpts=PTS-STARTPTS+{rel:.4f}/TB[ov{k}]")
+                          f"{fade_alpha(c, T0 + rel - float(c['start']))},{_layer_fmt(it)},setpts=PTS-STARTPTS+{rel:.4f}/TB[ov{k}]")
                 fc.append(f"[{vlast}][ov{k}]overlay=x={X}:y={Y}:eof_action=pass:format=auto:"
                           f"enable='between(t,{rel:.4f},{rel + length:.4f})'[vo{k}]")
                 vlast = f"vo{k}"
@@ -977,7 +983,7 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
             af = cache / f"text_{tag}.ass"
             temps.append(af)
             af.write_text(ass, "utf-8")
-            fc.append(f"[{vlast}]ass={af.name}:fontsdir=fonts[vtx]")
+            fc.append(media.ass_layer(af.name, W, H, fps, D, vlast, "vtx"))
             vlast = "vtx"
         # logo on top of everything
         logo = s.get("logo_file")
