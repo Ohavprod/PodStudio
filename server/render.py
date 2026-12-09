@@ -320,12 +320,12 @@ def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progr
         fx, fy = float(c.get("fx", 0.5)), float(c.get("fy", 0.4))
         face = c.get("face") if isinstance(c.get("face"), list) and len(c["face"]) == 2 else None
         for k in uses:
-            z = float(s["zoom"]) if k[1] else 1.0
+            z = float(c.get("cz") or 1) * (float(s["zoom"]) if k[1] else 1.0)
             fc.append(f"[r_c{cid}_{k[1]}]{_fill(W, H, z, fx, fy, face)}[c{cid}_{k[1]}]")
         if n_split:
             n = len(split_cams)
             pw, ph = ((W, H // n // 2 * 2) if s["format"] == "9:16" else (W // n // 2 * 2, H))
-            fc.append(f"[r_c{cid}_sp]{_fill(pw, ph, 1.0, fx, fy, face)}[sp_{cid}]")
+            fc.append(f"[r_c{cid}_sp]{_fill(pw, ph, float(c.get('cz') or 1), fx, fy, face)}[sp_{cid}]")
     if ("split", 0) in needed:
         n = len(split_cams)
         stack = "vstack" if s["format"] == "9:16" else "hstack"
