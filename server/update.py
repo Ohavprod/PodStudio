@@ -97,6 +97,17 @@ def _download(url, dst, timeout=60):
                 PROGRESS["pct"] = min(100, int(PROGRESS["done"] * 100 / total))
 
 
+def _can_write(d):
+    """Can this (non-admin) process replace files in the install folder?"""
+    try:
+        t = Path(d) / f".write-test-{os.getpid()}"
+        t.write_bytes(b"")
+        t.unlink()
+        return True
+    except Exception:
+        return False
+
+
 def _apply_release(log=print):
     import tempfile
     rel = _latest_release()
@@ -115,9 +126,21 @@ def _apply_release(log=print):
         logf.parent.mkdir(parents=True, exist_ok=True)
     except Exception:
         pass
-    subprocess.Popen([str(dst), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/UPDATE=1",
-                      f"/LOG={logf}"],
-                     close_fds=True, creationflags=0x00000008 | 0x00000200)  # DETACHED_PROCESS | NEW_PROCESS_GROUP
+    args = ["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/UPDATE=1", f"/LOG={logf}"]
+    if _can_write(Path(sys.executable).parent):
+        subprocess.Popen([str(dst)] + args,
+                         close_fds=True, creationflags=0x00000008 | 0x00000200)  # DETACHED_PROCESS | NEW_PROCESS_GROUP
+    else:
+        # installed in a protected folder (e.g. C:\Program Files): only the installer runs as administrator,
+        # Windows asks once (UAC). The app itself keeps normal rights (installer.iss: runasoriginaluser).
+        PROGRESS.update(stage="admin")
+        import ctypes
+        params = subprocess.list2cmdline(args)
+        rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", str(dst), params, None, 1)
+        if rc <= 32:  # declined or failed: keep running this version
+            PROGRESS.update(stage="install")
+            raise RuntimeError("העדכון צריך אישור של Windows (הרשאות מנהל). אפשר לנסות שוב ולאשר בחלון שנפתח")
+        PROGRESS.update(stage="install")
     log(f"מתקין גרסה {rel['version']}…")
     return rel["version"]
 

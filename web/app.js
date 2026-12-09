@@ -432,6 +432,7 @@ async function checkUpdate(manual) {
       for (; ;) {
         let g; try { g = await (await fetch('/api/update/progress', { cache: 'no-store' })).json(); } catch (e) { break; }  // server already closed: installing
         if (g.stage === 'error') return fail(g.error || '');
+        if (g.stage === 'admin') { $('#updMsg').textContent = 'Windows מבקש אישור להתקנה: לחץ "כן" בחלון שנפתח'; $('#updNum').textContent = ''; await new Promise(r => setTimeout(r, 500)); continue; }
         if (g.stage !== 'download') break;
         $('#updNum').textContent = g.total ? `${g.pct}%  ·  ${mb(g.done)} / ${mb(g.total)} MB` : `${mb(g.done)} MB`;
         bar(g.pct * 0.4);

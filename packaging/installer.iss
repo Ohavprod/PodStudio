@@ -72,9 +72,9 @@ Root: HKA; Subkey: "Software\Classes\PodStudio.Project\DefaultIcon"; ValueType: 
 Root: HKA; Subkey: "Software\Classes\PodStudio.Project\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\PodStudio.exe"" ""%1"""
 
 [Run]
-Filename: "{app}\PodStudio.exe"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\PodStudio.exe"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 ; after an in-app update: start again quietly, the open window reconnects by itself
-Filename: "{app}\PodStudio.exe"; Parameters: "--no-browser"; Flags: nowait; Check: IsAppUpdate
+Filename: "{app}\PodStudio.exe"; Parameters: "--no-browser"; Flags: nowait runasoriginaluser; Check: IsAppUpdate
 
 [UninstallDelete]
 ; logs and the app window's browser profile (never the user's projects)
