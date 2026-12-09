@@ -634,7 +634,7 @@ function tlV1(p) { return tlOf(p).clips.filter(c => c.track === 'V1').sort((a, b
 function tlDur(p) { return Math.max(0, ...tlOf(p).clips.map(c => c.start + clipLen(c))); }
 function tlNorm(p) {
   const t = tlOf(p), ids = new Set(t.tracks.map(x => x.id)), pd = podDur(p);
-  t.clips = t.clips.filter(c => ids.has(c.track) && (c.src === 'pod' ? pd > 0 : libItem(p, c.src)));
+  t.clips = t.clips.filter(c => ids.has(c.track) && (c.src === 'pod' ? pd > 0 : c.src === 'text' ? c.track !== 'V1' : libItem(p, c.src)));
   for (const c of t.clips) if (c.src === 'pod') { c.in = Math.max(0, Math.min(c.in, pd)); c.out = Math.max(c.in, Math.min(c.out, pd)); }
   t.clips = t.clips.filter(c => clipLen(c) >= 0.02);
   let T = 0; for (const c of tlV1(p)) { c.start = r4(T); T += clipLen(c); }
@@ -648,6 +648,19 @@ function tlCustom(p) {
 function m2T(p, t) { for (const c of tlV1(p)) if (c.src === 'pod' && t >= c.in && t < c.out) return c.start + t - c.in; return null; }
 function clipAt(p, track, T) { return tlOf(p).clips.find(c => c.track === track && T >= c.start && T < c.start + clipLen(c)); }
 function trackOf(p, id) { return tlOf(p).tracks.find(t => t.id === id); }
+/* what a clip is: pod | text | video | image | audio, its display name and library file */
+function clipInfo(p, c) {
+  if (c.src === 'pod') return { kind: 'pod', name: 'פודקאסט', it: null };
+  if (c.src === 'text') return { kind: 'text', name: (c.text || '').split('\n')[0] || 'טקסט', it: null };
+  const it = libItem(p, c.src); return { kind: it?.kind || 'video', name: it?.name || '?', it };
+}
+/* box of a picture layer in a W x H frame: [w, h, left, top] (same as timeline.box on the server) */
+function clipBox(W, H, c, it) {
+  const s = Math.max(0.02, c.s ?? 1), iw = it?.width || W, ih = it?.height || H;
+  let bw, bh;
+  if (c.fit === 'fill') { bw = W * s; bh = H * s; } else { const k = Math.min(W / iw, H / ih) * s; bw = iw * k; bh = ih * k; }
+  return [bw, bh, (c.x ?? 0.5) * W - bw / 2, (c.y ?? 0.5) * H - bh / 2];
+}
 function clipById(p, id) { return id ? tlOf(p).clips.find(c => c.id === id) : null; }
 const saveTL = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { timeline: S.p.timeline }).catch(e => toast('שמירה נכשלה: ' + e.message)), 300);
 
@@ -750,12 +763,16 @@ class Player {
   }
   extEl(c) {
     let e = this.ext[c.id]; if (e) return e;
+    if (c.src === 'text') {
+      e = { c, it: null, box: document.createElement('div') }; e.box.className = 'cliptx'; e.box.innerHTML = '<div><span></span></div>';
+      this.el.insertBefore(e.box, this.gfx); return (this.ext[c.id] = e);
+    }
     const it = libItem(this.p, c.src); if (!it) return null;
     const url = `/files/${this.p.id}/${it.proxy || 'media:' + it.id}`;
     e = { c, it };
     if (it.kind === 'audio') { e.media = new Audio(url); e.media.preload = 'auto'; }
     else {
-      e.box = document.createElement('div'); e.box.className = 'clipl';
+      e.box = document.createElement('div'); e.box.className = 'clipl'; e.box.style.inset = 'auto';
       if (it.kind === 'video') { e.media = document.createElement('video'); e.media.preload = 'auto'; e.media.playsInline = true; e.media.src = url; e.box.appendChild(e.media); }
       else { const img = document.createElement('img'); img.src = `/files/${this.p.id}/media:${it.id}`; img.draggable = false; e.box.appendChild(img); }
       this.el.insertBefore(e.box, this.gfx);
@@ -811,10 +828,76 @@ class Player {
         const vis = on && !tr?.hidden && !(c.track === 'V1' && set.video_off) && !this.audioOnly;
         e.box.style.display = vis ? 'block' : 'none';
         e.box.style.zIndex = 1 + Math.max(0, order.indexOf(c.track));
-        e.box.firstChild.style.objectFit = c.fit === 'fill' ? 'cover' : 'contain';
+        if (vis) this.styleLayer(e);
       }
     }
     for (const [id, e] of Object.entries(this.ext)) if (!live.has(id)) { if (e.media && !e.media.paused) e.media.pause(); if (e.box) e.box.style.display = 'none'; }
+  }
+  /* place a picture / text layer like the export does (timeline.box / text_ass) */
+  styleLayer(e) {
+    const c = e.c, sc = Math.min(this.w, this.h) / 1080;
+    const key = JSON.stringify([c.x, c.y, c.s, c.op, c.rad, c.fit, c.text, c.font, c.size, c.color, c.bg, this.w]);
+    if (key === e.key) return; e.key = key;
+    if (c.src === 'text') {
+      const inner = e.box.firstChild, sp = inner.firstChild, size = (c.size || 90) * sc, f = fontCSS(c.font || 'Heebo Black');
+      Object.assign(e.box.style, { left: (c.x ?? 0.5) * this.w + 'px', top: (c.y ?? 0.5) * this.h + 'px', opacity: c.op ?? 1 });
+      Object.assign(inner.style, { fontFamily: f.fontFamily, fontWeight: f.fontWeight, fontSize: size + 'px', color: c.color || '#fff' });
+      const pad = Math.max(2, size * 0.25), bord = Math.max(1, size * 0.05);
+      Object.assign(sp.style, c.bg ? { background: c.bg, padding: `${pad * 0.35}px ${pad}px`, webkitTextStroke: '0', textShadow: 'none' }
+        : { background: 'none', padding: '0', webkitTextStroke: `${bord * 2}px #000`, textShadow: 'none' });
+      sp.textContent = c.text || '';
+      return;
+    }
+    const [bw, bh, l, t] = clipBox(this.w, this.h, c, e.it);
+    Object.assign(e.box.style, { left: l + 'px', top: t + 'px', width: bw + 'px', height: bh + 'px', opacity: c.op ?? 1, borderRadius: (c.rad || 0) * sc + 'px' });
+    e.box.firstChild.style.objectFit = 'cover';
+  }
+  /* the selected layer gets a frame on the preview: drag to move, corner to resize */
+  updHandle() {
+    if (!this.seq) return;
+    if (!this.hand) {
+      this.hand = document.createElement('div'); this.hand.className = 'tfh'; this.hand.innerHTML = '<i class="hz"></i>'; this.el.appendChild(this.hand);
+      this.el.addEventListener('mousedown', ev => this.stageDown(ev));
+    }
+    const c = clipById(this.p, S.tl?.clipSel), e = c && this.ext[c.id];
+    const show = e && e.box && e.box.style.display === 'block' && (c.src === 'text' || c.track !== 'V1' || (c.s ?? 1) !== 1 || c.x != null);
+    this.hand.style.display = show ? 'block' : 'none';
+    if (!show) return;
+    const r0 = this.el.getBoundingClientRect(), r = (c.src === 'text' ? e.box.firstChild : e.box).getBoundingClientRect();
+    Object.assign(this.hand.style, { left: r.left - r0.left + 'px', top: r.top - r0.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+  }
+  /* click on the preview: pick the top layer under the mouse and drag it */
+  stageDown(ev) {
+    if (!S.tl || ev.button !== 0) return;
+    const r0 = this.el.getBoundingClientRect(), px = ev.clientX, py = ev.clientY;
+    let c = clipById(this.p, S.tl.clipSel);
+    const inside = e => { const r = (e.c.src === 'text' ? e.box.firstChild : e.box).getBoundingClientRect(); return px >= r.left && px <= r.right && py >= r.top && py <= r.bottom; };
+    const corner = ev.target.classList.contains('hz');
+    if (!corner) {
+      const hits = Object.values(this.ext).filter(e => e.box && e.box.style.display === 'block' && inside(e)).sort((a, b) => (+b.box.style.zIndex + (b.c.src === 'text' ? 100 : 0)) - (+a.box.style.zIndex + (a.c.src === 'text' ? 100 : 0)));
+      if (!(c && hits.some(e => e.c === c))) c = hits[0]?.c;
+      if (!c || (c.track === 'V1' && c.src !== 'text' && (c.s ?? 1) === 1 && c.x == null)) { if (S.tl.clipSel && !c) S.tl.selClip(null); return; }
+      if (S.tl.clipSel !== c.id) S.tl.selClip(c.id);
+    }
+    if (!c) return;
+    ev.preventDefault();
+    const o = { x: c.x ?? 0.5, y: c.y ?? 0.5, s: c.s ?? 1, size: c.size || 90 };
+    const cx = r0.left + o.x * this.w, cy = r0.top + o.y * this.h, d0 = Math.hypot(px - cx, py - cy) || 1;
+    let moved = false;
+    const move = e2 => {
+      if (!moved) { if (Math.hypot(e2.clientX - px, e2.clientY - py) < 3) return; pushUndo(); moved = true; }
+      if (corner) {
+        const k = Math.max(0.05, Math.hypot(e2.clientX - cx, e2.clientY - cy) / d0);
+        if (c.src === 'text') c.size = Math.round(Math.max(12, Math.min(400, o.size * k))); else c.s = r4(Math.max(0.05, Math.min(3, o.s * k)));
+      } else {
+        let x = o.x + (e2.clientX - px) / this.w, y = o.y + (e2.clientY - py) / this.h;
+        if (Math.abs(x - 0.5) < 0.012) x = 0.5; if (Math.abs(y - 0.5) < 0.012) y = 0.5;
+        c.x = r4(Math.max(-0.5, Math.min(1.5, x))); c.y = r4(Math.max(-0.5, Math.min(1.5, y)));
+      }
+      this.syncSeq(false); this.updHandle();
+    };
+    const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); if (moved) { saveTL(); renderClipProps(); } };
+    addEventListener('mousemove', move); addEventListener('mouseup', up);
   }
   layoutShot(seg) {
     const p = this.p, set = p.settings;
@@ -839,6 +922,7 @@ class Player {
     if (force || key !== this.lastKey) { this.layoutShot(seg); this.lastKey = key; }
     if (this.playing && !this.audioOnly && pod && now - this.lastHeavy > 250) { this.lastHeavy = now; for (const s of Object.values(this.slots)) this.syncVid(s, t); }
     if (this.seq && this._playing) this.syncSeq(false);
+    if (this.seq) this.updHandle();
     this.drawSub(pod ? t : -1);
     this.drawGfx(t, pod);
     for (const cb of this.cbs) cb(t);
@@ -1080,7 +1164,7 @@ function audTracks(p) {
   }
   return out;
 }
-const CLIPCOL = { video: '#3c5f8f', image: '#7a5aa6', audio: '#2f8a7e' };
+const CLIPCOL = { video: '#3c5f8f', image: '#7a5aa6', audio: '#2f8a7e', text: '#9a6b1f' };
 const cssv = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 /* Two time spaces: X()/Tx() are timeline time (ruler, clips, playhead). tToX()/xToT() are podcast time inside the
    podcast piece being drawn or edited (this.off = piece start - piece in), so the classic lanes work unchanged. */
@@ -1332,7 +1416,7 @@ class Timeline {
   }
   dragClip(c, e) {
     const r0 = this.cv.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY, T0 = this.Tx(e.clientX - r0.left);
-    const grab = T0 - c.start, isAud = libItem(this.p, c.src)?.kind === 'audio';
+    const grab = T0 - c.start, isAud = clipInfo(this.p, c).kind === 'audio', isText = c.src === 'text';
     let moved = false;
     this._fixDur = this.dur;
     this.selClip(c.id); this.sel = -1; this.subSel = -1; refreshShotRows();
@@ -1341,7 +1425,7 @@ class Timeline {
       if (!moved && Math.abs(ev.clientX - x0) < 4 && Math.abs(ev.clientY - y0) < 6) return;
       if (!moved) { pushUndo(); moved = true; this.cv.style.cursor = 'grabbing'; }
       const row = this.rowAt(y);
-      const target = row && (row.kind === 'audio') === isAud && (c.src !== 'pod' || row.main) ? row.id : c.track;
+      const target = row && (row.kind === 'audio') === isAud && (c.src !== 'pod' || row.main) && !(isText && row.main) ? row.id : c.track;
       if (target === 'V1') this.insertV1(c, T);
       else {
         const len = clipLen(c);
@@ -1358,7 +1442,8 @@ class Timeline {
   }
   dragTrim(c, side, e) {
     const r0 = this.cv.getBoundingClientRect(), T0 = this.Tx(e.clientX - r0.left), o = { ...c }, it = libItem(this.p, c.src);
-    const maxSrc = c.src === 'pod' ? podDur(this.p) : it.kind === 'image' ? 36000 : it.duration;
+    const stretch = c.src === 'text' || it?.kind === 'image';  // pictures and text: any length, both ways
+    const maxSrc = c.src === 'pod' ? podDur(this.p) : stretch ? 36000 : it.duration;
     const nb = tlOf(this.p).clips.filter(k => k.track === c.track && k.id !== c.id);
     const prevEnd = c.track === 'V1' ? 0 : Math.max(0, ...nb.filter(k => k.start + clipLen(k) <= o.start + 1e-4).map(k => k.start + clipLen(k)));
     const nextStart = c.track === 'V1' ? 1e9 : Math.min(1e9, ...nb.filter(k => k.start >= o.start + clipLen(o) - 1e-4).map(k => k.start));
@@ -1375,10 +1460,10 @@ class Timeline {
         this.player.seekT(c.start + clipLen(c) - 0.04);
       } else {
         if (c.track !== 'V1') d = this.snapT(o.start + d, c.id) - o.start;
-        if (it?.kind !== 'image') d = Math.max(d, -o.in);  // a picture can be stretched both ways
+        if (!stretch) d = Math.max(d, -o.in);
         if (c.track !== 'V1') d = Math.max(d, prevEnd - o.start);
         d = Math.min(d, clipLen(o) - 0.1);
-        if (it?.kind === 'image') c.out = r4(o.out - d); else c.in = r4(o.in + d);
+        if (stretch) c.out = r4(o.out - d); else c.in = r4(o.in + d);
         if (c.track !== 'V1') c.start = r4(o.start + d);
         tlNorm(this.p); this.player.seekT(c.start);
       }
@@ -1499,7 +1584,7 @@ class Timeline {
     rr(c, px - 5, 2, 11, 13, 4); c.fill();
   }
   drawClip(k, r, COL) {
-    const c = this.ctx, it = libItem(this.p, k.src); if (!it) return;
+    const c = this.ctx, { kind, name } = clipInfo(this.p, k), it = libItem(this.p, k.src) || { kind, name };
     const x = this.X(k.start), w = Math.max(2, clipLen(k) * this.pps - 1), y = r.y, h = r.h;
     if (x + w < 0 || x > this.W) return;
     const tr = trackOf(this.p, k.track), dimmed = tr?.hidden || tr?.muted || (k.track === 'V1' && this.p.settings.video_off);
@@ -1525,7 +1610,8 @@ class Timeline {
       }
     }
     c.fillStyle = '#00000045'; c.fillRect(x, y, w, 16);
-    if (w > 30) { c.fillStyle = '#fff'; c.font = '600 10.5px Heebo'; c.textAlign = 'left'; c.direction = 'rtl'; c.fillText(`${it.name} · ${tcs(clipLen(k))}`, x + 8, y + 8.5); c.direction = 'ltr'; }
+    if (kind === 'text' && w > 20) { c.fillStyle = '#fff'; c.font = '800 13px Heebo'; c.textAlign = 'left'; c.direction = 'rtl'; c.fillText('T  ' + (k.text || '').replace(/\n/g, ' '), x + 8, y + 16 + (h - 16) / 2); c.direction = 'ltr'; }
+    if (w > 30) { c.fillStyle = '#fff'; c.font = '600 10.5px Heebo'; c.textAlign = 'left'; c.direction = 'rtl'; c.fillText(`${kind === 'text' ? 'טקסט' : name} · ${tcs(clipLen(k))}`, x + 8, y + 8.5); c.direction = 'ltr'; }
     c.restore();
     if (k.id === this.clipSel) { c.strokeStyle = COL.acc; c.lineWidth = 2.5; rr(c, x + 1.25, y + 1.25, w - 2.5, h - 2.5, 7); c.stroke(); c.fillStyle = COL.acc; rr(c, x + 3, y + h / 2 - 8, 3, 16, 1.5); c.fill(); rr(c, x + w - 6, y + h / 2 - 8, 3, 16, 1.5); c.fill(); }
     c.globalAlpha = 1;
@@ -1749,16 +1835,60 @@ function renderClipProps() {
   const p = S.p, c = clipById(p, S.tl?.clipSel);
   $('#clipSec').hidden = !c;
   if (!c) { box.innerHTML = ''; return; }
-  const it = libItem(p, c.src), pod = c.src === 'pod', kind = pod ? 'video' : it.kind, aud = pod || it.has_audio;
-  box.innerHTML = `<div class="clipname">${kind === 'audio' ? ICON.wave : kind === 'image' ? ICON.photo : ICON.film}<b dir="auto">${esc(pod ? 'פודקאסט' : it.name)}</b><span class="dim mono">${tcs(clipLen(c))}</span></div>
+  const { kind, name, it } = clipInfo(p, c), pod = kind === 'pod', aud = pod || it?.has_audio, layer = kind === 'video' || kind === 'image';
+  const sl = (id, label, min, max, step, val, fmt) => `<div class="prop"><label>${label}</label><input type="range" min="${min}" max="${max}" step="${step}" value="${val}" data-cp="${id}"><span class="v" data-cpv="${id}">${fmt(val)}</span></div>`;
+  const pct = v => Math.round(v * 100) + '%';
+  box.innerHTML = `<div class="clipname">${kind === 'audio' ? ICON.wave : kind === 'image' ? ICON.photo : kind === 'text' ? ICON.type : ICON.film}<b dir="auto">${esc(name)}</b><span class="dim mono">${tcs(clipLen(c))}</span></div>
     <div class="dim" style="font-size:calc(11.5px*var(--fk));margin:2px 0 8px">ערוץ ${c.track} · מ-<span dir="ltr">${tc(c.start)}</span>${pod ? ` · מקטע <span dir="ltr">${tcs(c.in)}–${tcs(c.out)}</span>` : ''}</div>
-    ${aud ? `<div class="prop"><label>עוצמה</label><input type="range" min="0" max="1" step="0.01" value="${c.vol ?? 1}" id="cVol"><span class="v" id="cVolV">${Math.round((c.vol ?? 1) * 100)}%</span></div>` : ''}
-    ${!pod && kind !== 'audio' ? `<div class="prop"><label>במסך</label><div class="segc" id="cFit" style="grid-column:2/-1"><button data-v="fit" class="${c.fit !== 'fill' ? 'on' : ''}">התאמה</button><button data-v="fill" class="${c.fit === 'fill' ? 'on' : ''}">מילוי</button></div></div>` : ''}
+    ${kind === 'text' ? `<textarea id="cText" dir="auto" rows="3" class="ctext">${esc(c.text || '')}</textarea>
+      <div class="prop"><label>גופן</label><select id="cFont" style="grid-column:2/-1">${fontOpts(c.font || 'Heebo Black')}</select></div>
+      ${sl('size', 'גודל', 20, 260, 1, c.size || 90, v => Math.round(v))}
+      <div class="prop chk"><label>צבע</label>${colorCtl('color', c.color || '#ffffff')}</div>
+      <div class="prop chk"><label>רקע</label>${colorCtl('bg', c.bg || '', ['', '#000000', '#16223d', '#FFFFFF', '#c6f432', '#FFD84D', '#FF6B4A'])}</div>` : ''}
+    ${layer ? `<div class="prop"><label>במסך</label><div class="segc" id="cFit" style="grid-column:2/-1"><button data-v="fit" class="${c.fit !== 'fill' ? 'on' : ''}">התאמה</button><button data-v="fill" class="${c.fit === 'fill' ? 'on' : ''}">מילוי</button></div></div>
+      ${sl('s', 'גודל', 0.1, 1.5, 0.01, c.s ?? 1, pct)}` : ''}
+    ${layer || kind === 'text' ? `<div class="prop"><label>מיקום</label><div class="segc pos5" id="cPos" style="grid-column:2/-1" title="מקום מהיר. אפשר גם לגרור על התצוגה">
+        <button data-pos="ts" title="למעלה מימין">↗</button><button data-pos="te" title="למעלה משמאל">↖</button><button data-pos="c" title="${layer ? 'מסך מלא' : 'במרכז'}">${layer ? 'מלא' : 'מרכז'}</button><button data-pos="bs" title="למטה מימין">↘</button><button data-pos="be" title="למטה משמאל">↙</button></div></div>
+      ${sl('op', 'שקיפות', 0.05, 1, 0.01, c.op ?? 1, pct)}${layer ? sl('rad', 'עיגול פינות', 0, 120, 1, c.rad || 0, v => Math.round(v)) : ''}
+      <div class="note" style="margin:2px 0 6px">גוררים את השכבה על התצוגה כדי להזיז אותה, ואת הפינה כדי לשנות גודל.</div>` : ''}
+    ${aud ? sl('vol', 'עוצמה', 0, 1, 0.01, c.vol ?? 1, pct) : ''}
     <div class="row" style="margin-top:10px;gap:6px"><button class="btn sm" id="cSplit">${ICON.cut} פיצול<kbd>B</kbd></button><button class="btn sm" id="cDel">${ICON.trash} מחיקה<kbd>Del</kbd></button></div>`;
-  const vol = $('#cVol');
-  if (vol) { vol.onpointerdown = () => pushUndo(); vol.oninput = () => { c.vol = +vol.value; $('#cVolV').textContent = Math.round(c.vol * 100) + '%'; saveTL(); S.player.syncSeq(false); S.tl.draw(); }; }
+  const live = () => { saveTL(); S.player.syncSeq(false); S.player.frame(true); S.tl.draw(); };
+  $$('[data-cp]', box).forEach(r => {
+    r.onpointerdown = () => pushUndo();
+    r.oninput = () => { const k = r.dataset.cp; c[k] = +r.value; $(`[data-cpv="${k}"]`, box).textContent = k === 'size' || k === 'rad' ? Math.round(r.value) : pct(+r.value); live(); };
+  });
   $$('#cFit button').forEach(b => b.onclick = () => tlEdit(() => { c.fit = b.dataset.v; }));
+  $$('#cPos button').forEach(b => b.onclick = () => tlEdit(() => placeClip(c, b.dataset.pos)));
+  if (kind === 'text') {
+    const ta = $('#cText');
+    ta.onfocus = () => pushUndo();
+    ta.oninput = () => { c.text = ta.value; live(); };
+    bindFontSelect($('#cFont'), f => tlEdit(() => { c.font = f; }));
+    bindColors(box, (k, v) => tlEdit(() => { c[k] = v; }));
+  }
   $('#cSplit').onclick = splitClip; $('#cDel').onclick = deleteClip;
+}
+/* quick places for a layer: corners (picture in picture) or full screen / centre */
+function placeClip(c, pos) {
+  const P = S.player, { kind, it } = clipInfo(S.p, c), m = 0.04;
+  if (pos === 'c') { c.x = 0.5; c.y = 0.5; if (kind !== 'text') c.s = 1; return; }
+  if (kind !== 'text' && (c.s ?? 1) > 0.6) c.s = 0.38;
+  let fw, fh;
+  if (kind === 'text') { const r = P.ext[c.id]?.box?.firstChild?.getBoundingClientRect(); fw = r ? r.width / P.w : 0.5; fh = r ? r.height / P.h : 0.1; }
+  else { const [bw, bh] = clipBox(P.w, P.h, c, it); fw = bw / P.w; fh = bh / P.h; }
+  const mx = m, my = m * P.w / P.h;
+  c.x = r4(pos.endsWith('s') ? 1 - mx - fw / 2 : mx + fw / 2);
+  c.y = r4(pos.startsWith('t') ? my + fh / 2 : 1 - my - fh / 2);
+}
+function addText() {
+  const p = S.p, T = S.player.T, len = 4;
+  tlEdit(() => {
+    const c = { id: newId(), track: '', src: 'text', start: r4(T), in: 0, out: len, text: 'טקסט חדש', font: 'Heebo Black', size: 90, color: '#ffffff', bg: '', x: 0.5, y: 0.5 };
+    c.track = tlOf(p).tracks.filter(x => x.kind === 'video' && x.id !== 'V1').reverse().find(x => S.tl.fits(x.id, T, len, c.id) === T)?.id || newTrack('video');
+    tlOf(p).clips.push(c); S.tl.clipSel = c.id;
+  });
+  setTimeout(() => { const ta = $('#cText'); if (ta) { ta.focus(); ta.select(); } }, 50);
 }
 /* the media bin: files for the free timeline */
 function renderLib() {
@@ -1866,7 +1996,8 @@ function editTab() {
     <div class="gutter" style="grid-column:1/-1"></div>
     <div class="tlp"><div class="ph"><span class="t">ציר זמן</span><span class="dim" id="tlinfo"></span>
       <span class="tltools"><button class="btn sm ghost" id="tSplit" title="פיצול הקליפ בנקודת הניגון (B)">${ICON.cut} פיצול</button><button class="btn sm ghost" id="tDel" title="מחיקת הקליפ הנבחר (Del)">${ICON.trash} מחיקה</button><button class="btn sm ghost" id="tRange" title="מוחק את הקטע שבין In ל-Out מכל הערוצים וסוגר את הרווח">${ICON.join} מחיקת In–Out</button>
-      <span class="sep"></span><button class="btn sm ghost" id="tAddV" title="ערוץ וידאו חדש: מה שבו מכסה את מה שמתחתיו">${ICON.plus} ערוץ וידאו</button><button class="btn sm ghost" id="tAddA" title="ערוץ אודיו חדש: מוזיקה, אפקטים, קריינות">${ICON.plus} ערוץ אודיו</button></span>
+      <span class="sep"></span><button class="btn sm ghost" id="tAddV" title="ערוץ וידאו חדש: מה שבו מכסה את מה שמתחתיו">${ICON.plus} ערוץ וידאו</button><button class="btn sm ghost" id="tAddA" title="ערוץ אודיו חדש: מוזיקה, אפקטים, קריינות">${ICON.plus} ערוץ אודיו</button>
+      <span class="sep"></span><button class="btn sm ghost" id="tAddT" title="שכבת טקסט חופשי בנקודת הניגון">${ICON.type} טקסט</button></span>
       <span class="spacer"></span><button class="btn sm" id="spkApply" hidden title="בונה מחדש את חיתוכי המצלמות לפי הדוברים שתיקנת">${ICON.wand} עדכן מצלמות לפי הדוברים</button><span class="dim tlhelp" title="גוררים כתובית כדי להזיז אותה, ואת הקצוות שלה כדי למתוח. גוררים גבול בין דוברים כדי להזיז אותו. קליק ימני על דובר מחליף אותו. דאבל־קליק על כתובית עורך את הטקסט.">${ICON.info}</span>${ICON.search}<input type="range" id="tlzoom" dir="ltr" min="0" max="100" value="0" style="width:140px"></div><div id="tl" style="flex:1;min-height:0;display:flex;flex-direction:column"></div></div>
   </div>`;
   S.player = new Player($('#stage'), p, true);
@@ -1877,7 +2008,7 @@ function editTab() {
   renderLib(); renderClipProps(); updTlInfo();
   $('#libSec').ontoggle = e => { S.libOpen = e.target.open; };
   $('#tSplit').onclick = splitClip; $('#tDel').onclick = deleteClip; $('#tRange').onclick = deleteRange;
-  $('#tAddV').onclick = () => addTrack('video'); $('#tAddA').onclick = () => addTrack('audio');
+  $('#tAddV').onclick = () => addTrack('video'); $('#tAddA').onclick = () => addTrack('audio'); $('#tAddT').onclick = addText;
   const info = () => { const g = segAt(p.segments, S.player.t); $('#vinfo').textContent = g ? '· ' + shotName(g.shot) + (g.zoom ? ' · תקריב' : '') : ''; };
   let lastSeg = null;
   S.player.cbs.push(t => { const g = segAt(p.segments, t); if (g !== lastSeg) { lastSeg = g; info(); refreshShotRows(); } });
