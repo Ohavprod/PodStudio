@@ -80,6 +80,23 @@ def _check_release():
             "notes": rel["notes"]}
 
 
+PROGRESS = {"stage": "idle", "pct": 0, "done": 0, "total": 0, "error": None, "version": None}
+
+
+def _download(url, dst, timeout=60):
+    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r, open(dst, "wb") as f:
+        total = int(r.headers.get("Content-Length") or 0)
+        PROGRESS.update(total=total, done=0, pct=0)
+        while True:
+            b = r.read(1 << 20)
+            if not b:
+                break
+            f.write(b)
+            PROGRESS["done"] += len(b)
+            if total:
+                PROGRESS["pct"] = min(100, int(PROGRESS["done"] * 100 / total))
+
+
 def _apply_release(log=print):
     import tempfile
     rel = _latest_release()
@@ -87,8 +104,8 @@ def _apply_release(log=print):
         raise RuntimeError("לא נמצא קובץ התקנה בגרסה החדשה")
     log("מוריד עדכון…")
     dst = Path(tempfile.gettempdir()) / f"PodStudio-Setup-{rel['version']}.exe"
-    with urllib.request.urlopen(urllib.request.Request(rel["url"], headers=UA), timeout=60) as r, open(dst, "wb") as f:
-        shutil.copyfileobj(r, f, 1 << 20)
+    PROGRESS.update(stage="download", version=rel["version"])
+    _download(rel["url"], dst)
     if dst.stat().st_size < 5_000_000:
         raise RuntimeError("קובץ העדכון לא תקין")
     # the installer waits for PodStudio to close, installs over it and starts it again (see installer.iss)
@@ -128,9 +145,21 @@ def apply(log=print):
         return _apply_release(log)
     url = f"https://codeload.github.com/{REPO}/zip/refs/heads/{BRANCH}"
     log("מוריד עדכון…")
+    PROGRESS.update(stage="download")
+    buf = io.BytesIO()
     with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r:
-        data = r.read()
-    z = zipfile.ZipFile(io.BytesIO(data))
+        total = int(r.headers.get("Content-Length") or 0)
+        PROGRESS.update(total=total, done=0, pct=0)
+        while True:
+            b = r.read(1 << 18)
+            if not b:
+                break
+            buf.write(b)
+            PROGRESS["done"] += len(b)
+            if total:
+                PROGRESS["pct"] = min(100, int(PROGRESS["done"] * 100 / total))
+    PROGRESS.update(stage="install")
+    z = zipfile.ZipFile(buf)
     prefix = z.namelist()[0].split("/")[0] + "/"
     old_req = _sha(ROOT / "requirements.txt")
     staging = ROOT / ".update_tmp"

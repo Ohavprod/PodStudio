@@ -559,3 +559,7 @@ body.popout #view{padding:0}
 .stage.campan,.stage.campan *{cursor:grabbing!important}
 .stage.gfxedit .glogo{pointer-events:auto;cursor:move}
 .stage.gfxedit .glogo:hover{outline:1.5px dashed #ffffff80;outline-offset:4px}
+
+.updbar{height:8px;border-radius:6px;background:rgba(255,255,255,.08);margin-top:12px;overflow:hidden;min-width:340px}
+.updbar i{display:block;height:100%;width:2%;background:var(--acc,#c6f432);border-radius:6px;transition:width .6s ease}
+.modal .grow{flex:1}

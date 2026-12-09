@@ -898,12 +898,33 @@ def update_check():
 
 
 @app.post("/api/update/apply")
-def update_apply():
-    ver = update.apply()
+def update_apply(bg: int = 0):
+    """bg=1 (1.34.2+ windows): run in the background and report /api/update/progress. Older windows wait for the reply."""
     import threading
-    # source: PodStudio.bat restarts on exit code 3. Installed app: the installer closes and relaunches us.
-    threading.Timer(1.0, lambda: os._exit(0 if FROZEN else 3)).start()
-    return {"version": ver, "restarting": True}
+    if update.PROGRESS["stage"] in ("download", "install", "restart"):
+        return {"started": True}
+
+    def run():
+        try:
+            ver = update.apply()
+            update.PROGRESS.update(stage="restart", pct=100, version=ver)
+            # source: PodStudio.bat restarts on exit code 3. Installed app: the installer closes and relaunches us.
+            threading.Timer(2.5, lambda: os._exit(0 if FROZEN else 3)).start()
+        except Exception as e:
+            update.PROGRESS.update(stage="error", error=str(e))
+    update.PROGRESS.update(stage="download", pct=0, done=0, total=0, error=None)
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    if not bg:
+        t.join()
+        if update.PROGRESS["stage"] == "error":
+            raise HTTPException(500, update.PROGRESS["error"])
+    return {"started": True, "version": update.PROGRESS.get("version")}
+
+
+@app.get("/api/update/progress")
+def update_progress():
+    return update.PROGRESS
 
 
 # ---------------- app window lifetime (installed app) ----------------
