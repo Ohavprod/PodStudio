@@ -159,7 +159,8 @@ def is_trivial(p):
         return not tl["clips"] and pod_duration(p) > 0
     c = tl["clips"][0]
     return (c["src"] == "pod" and c["in"] <= 0.01 and abs(c["out"] - pod_duration(p)) < 0.01
-            and not c.get("frz") and abs(speed(c) - 1) < 1e-4 and not color.active(c.get("col")))
+            and not c.get("frz") and abs(speed(c) - 1) < 1e-4 and not color.active(c.get("col"))
+            and not pod_zoom(c))
 
 
 def duration(p, tl=None):
@@ -213,6 +214,52 @@ def tf(c):
             "op": max(0.0, min(1.0, float(c.get("op", 1)))), "rad": max(0.0, float(c.get("rad", 0)))}
 
 
+# ---------------- keyframes ----------------
+# c["kf"] = [{t, x, y, s, op}]: t in seconds from the clip's start on the timeline; values between two
+# keyframes are interpolated linearly (as in the preview, web/app.js kfAt), before the first / after the last
+# they hold.
+KF_DEF = {"x": 0.5, "y": 0.5, "s": 1.0, "op": 1.0}
+
+
+def kfs(c):
+    return sorted([k for k in c.get("kf") or [] if "t" in k], key=lambda k: float(k["t"]))
+
+
+def kexpr(c, key, var="t", off=0.0, default=None, lo=None):
+    """ffmpeg expression of a keyframed value over time `var` (clip time = var - off), or a constant."""
+    base = float(c.get(key, KF_DEF[key] if default is None else default))
+    pts = [(float(k["t"]), float(k.get(key, base))) for k in kfs(c)]
+    if lo is not None:
+        pts = [(t, max(lo, v)) for t, v in pts]
+        base = max(lo, base)
+    if not pts:
+        return f"{base:.5f}", False
+    if all(abs(v - pts[0][1]) < 1e-6 for _, v in pts):
+        return f"{pts[0][1]:.5f}", False
+    T = f"({var}-{off:.4f})" if off else var
+    e = f"{pts[-1][1]:.5f}"
+    for (t0, v0), (t1, v1) in reversed(list(zip(pts, pts[1:]))):
+        if t1 - t0 < 1e-4:
+            continue
+        e = f"if(lt({T},{t1:.4f}),{v0:.5f}+({v1 - v0:.5f})*({T}-{t0:.4f})/{t1 - t0:.4f},{e})"
+    return f"if(lt({T},{pts[0][0]:.4f}),{pts[0][1]:.5f},{e})", True
+
+
+def animated(c):
+    return any(kexpr(c, k)[1] for k in ("x", "y", "s", "op"))
+
+
+def pod_zoom(c, W=2, H=2, off=0.0):
+    """Zoom/pan of a podcast piece (s >= 1 zooms in around the point x, y): filters, or ''."""
+    S, sa = kexpr(c, "s", off=off, lo=1.0)
+    X, _ = kexpr(c, "x", off=off)
+    Y, _ = kexpr(c, "y", off=off)
+    if not sa and float(S) <= 1.0001:
+        return ""
+    return (f"scale=w='trunc(iw*{S}/2)*2':h='trunc(ih*{S}/2)*2':eval=frame,"
+            f"crop=w={W}:h={H}:x='({X})*(in_w-out_w)':y='({Y})*(in_h-out_h)',")
+
+
 def box(W, H, c, it):
     """(w, h, left, top) of a picture clip in a W x H frame. fit: the whole picture inside the box;
     fill: the box has the frame's shape and the picture covers it."""
@@ -227,9 +274,12 @@ def box(W, H, c, it):
     return bw, bh, int(round(t["x"] * W - bw / 2)), int(round(t["y"] * H - bh / 2))
 
 
-def _visual(W, H, c, it):
+def _visual(W, H, c, it, toff=0.0, ooff=0.0):
     """Filter chain that turns a picture clip into its layer (scaled, cropped, rounded, see-through) and
-    where to overlay it: (chain, left, top)."""
+    where to overlay it: (chain, left, top). With keyframes the size, place and opacity follow them: toff is
+    the clip start in the chain's own time, ooff in the overlay's time; left/top are then expressions."""
+    if animated(c):
+        return _visual_kf(W, H, c, it, toff, ooff)
     t = tf(c)
     bw, bh, X, Y = box(W, H, c, it)
     f = (f"scale={bw}:{bh}:force_original_aspect_ratio=increase:force_divisible_by=2,crop={bw}:{bh},"
@@ -242,6 +292,48 @@ def _visual(W, H, c, it):
     if t["op"] < 0.999:
         f += f",colorchannelmixer=aa={t['op']:.3f}"
     return f, X, Y
+
+
+def _visual_kf(W, H, c, it, toff, ooff):
+    t = tf(c)
+    smax = max([float(k.get("s", t["s"])) for k in kfs(c)] + [t["s"]])
+    bw, bh, _, _ = box(W, H, {**c, "s": smax}, it)
+    k1 = 1.0 / smax  # size at s = 1, relative to the scaled source
+    S, _ = kexpr(c, "s", off=toff)
+    f = (f"scale={bw}:{bh}:force_original_aspect_ratio=increase:force_divisible_by=2,crop={bw}:{bh},setsar=1,"
+         f"scale=w='max(2,trunc({bw * k1:.3f}*{S}/2)*2)':h='max(2,trunc({bh * k1:.3f}*{S}/2)*2)':eval=frame,"
+         f"format=rgba")
+    R = t["rad"] * min(W, H) / 1080
+    OP, opa = kexpr(c, "op", var="T", off=toff)
+    a = "alpha(X,Y)"
+    if R >= 1:
+        a = (f"if(gt(hypot(max(0,max({R:.1f}-X,X-W+1+{R:.1f})),max(0,max({R:.1f}-Y,Y-H+1+{R:.1f}))),{R:.1f}),0,"
+             f"alpha(X,Y))")
+    if R >= 1 or opa or float(OP) < 0.999:
+        f += f",geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='{a}*({OP})'"
+    X, _ = kexpr(c, "x", off=ooff)
+    Y, _ = kexpr(c, "y", off=ooff)
+    return f, f"'({X})*main_w-overlay_w/2'", f"'({Y})*main_h-overlay_h/2'"
+
+
+def kf_at(c, u):
+    """Values of x, y, s, op at clip time u."""
+    out = {}
+    for key in ("x", "y", "s", "op"):
+        base = float(c.get(key, KF_DEF[key]))
+        pts = [(float(k["t"]), float(k.get(key, base))) for k in kfs(c)]
+        if not pts:
+            out[key] = base
+        elif u <= pts[0][0]:
+            out[key] = pts[0][1]
+        elif u >= pts[-1][0]:
+            out[key] = pts[-1][1]
+        else:
+            for (t0, v0), (t1, v1) in zip(pts, pts[1:]):
+                if t0 <= u <= t1:
+                    out[key] = v0 + (v1 - v0) * (u - t0) / max(1e-6, t1 - t0)
+                    break
+    return out
 
 
 def _ass_c(hexc, alpha=0):
@@ -269,17 +361,35 @@ def text_ass(p, tl, W, H, T0, T1, hidden):
         txt = (chr(92) + "N").join(RLM + ln + RLM for ln in txt.split(chr(10)))
         bg = c.get("bg") or ""
         style = "TBox" if bg else "TPlain"
-        tags = (f"\\an5\\pos({x:.1f},{y:.1f})\\fn{font}\\fs{size * fonts.font_k(font):.1f}"
+        tags = (f"\\fn{font}\\fs{size * fonts.font_k(font):.1f}"
                 f"\\c{_ass_c(c.get('color') or '#ffffff')}")
         if bg:
             tags += f"\\3c{_ass_c(bg)}\\bord{max(2.0, size * 0.25):.1f}"
         else:
             tags += f"\\bord{max(1.0, size * 0.05):.1f}"
-        if t["op"] < 0.999:
-            a = f"{int(round((1 - t['op']) * 255)):02X}"
-            tags += f"\\1a&H{a}&\\3a&H{a}&"
-        a, b = subtitles._ts_ass(rel), subtitles._ts_ass(rel + length)
-        ev.append(f"Dialogue: 3,{a},{b},{style},,0,0,0,,{{{tags}\\fad(150,150)}}{txt}")
+        if not animated(c):
+            if t["op"] < 0.999:
+                a = f"{int(round((1 - t['op']) * 255)):02X}"
+                tags += f"\\1a&H{a}&\\3a&H{a}&"
+            a, b = subtitles._ts_ass(rel), subtitles._ts_ass(rel + length)
+            ev.append(f"Dialogue: 3,{a},{b},{style},,0,0,0,,{{\\an5\\pos({x:.1f},{y:.1f}){tags}\\fad(150,150)}}{txt}")
+            continue
+        # keyframes: the clip time of the part shown is [c0, c0 + length)
+        c0 = max(0.0, T0 - float(c["start"]))
+        pts = [0.0] + [float(k["t"]) for k in kfs(c)] + [clip_len(c)]
+        pts = sorted({min(max(v, c0), c0 + length) for v in pts})
+        al = lambda o: f"{int(round((1 - max(0.0, min(1.0, o))) * 255)):02X}"
+        for i, (u0, u1) in enumerate(zip(pts, pts[1:])):
+            if u1 - u0 < 0.01:
+                continue
+            v0, v1 = kf_at(c, u0), kf_at(c, u1)
+            d = int(round((u1 - u0) * 1000))
+            seg = (f"\\an5\\move({v0['x'] * W:.1f},{v0['y'] * H:.1f},{v1['x'] * W:.1f},{v1['y'] * H:.1f})"
+                   f"\\fscx{v0['s'] * 100:.1f}\\fscy{v0['s'] * 100:.1f}\\1a&H{al(v0['op'])}&\\3a&H{al(v0['op'])}&"
+                   f"{tags}\\t(0,{d},\\fscx{v1['s'] * 100:.1f}\\fscy{v1['s'] * 100:.1f}\\1a&H{al(v1['op'])}&"
+                   f"\\3a&H{al(v1['op'])}&)")
+            a, b = subtitles._ts_ass(rel + u0 - c0), subtitles._ts_ass(rel + u1 - c0)
+            ev.append(f"Dialogue: 3,{a},{b},{style},,0,0,0,,{{{seg}}}{txt}")
     if not ev:
         return None
     head = ("[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\n"
@@ -437,7 +547,7 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
             elif c["src"] == "pod":
                 i = add(["-i", str(pod_files[c["id"]])])
                 pre = pod_pre[c["id"]]
-                fc.append(f"[{i}:v]setpts=PTS-STARTPTS,{_tchain(c, L)}{color.filt(p, c, cache)}fps={fps},format=yuv420p,setsar=1,"
+                fc.append(f"[{i}:v]setpts=PTS-STARTPTS,{_tchain(c, L)}{color.filt(p, c, cache)}{pod_zoom(c, W, H, h0 - pre)}fps={fps},format=yuv420p,setsar=1,"
                           f"tpad=start_mode=clone:start_duration={pre:.4f}:stop_mode=clone:stop_duration={L + 1:.4f},"
                           f"trim=0:{L:.4f},setpts=PTS-STARTPTS,settb=AVTB[{lab}]")
             else:
@@ -450,8 +560,8 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
                     pre = 0.0 if it["kind"] == "image" or c.get("frz") else h0
                 a, it = _input(p, c, a0, L - pre)
                 i = add(a)
-                vf, X, Y = _visual(W, H, c, it)
-                fc.append(f"[{i}:v]{_tchain(c, L)}{color.filt(p, c, cache)}{vf},fps={fps},setpts=PTS-STARTPTS,"
+                vf, X, Y = _visual(W, H, c, it, h0 - pre, h0)
+                fc.append(f"[{i}:v]setpts=PTS-STARTPTS,{_tchain(c, L)}{color.filt(p, c, cache)}{vf},fps={fps},setpts=PTS-STARTPTS,"
                           f"tpad=start_mode=clone:start_duration={pre:.4f}:stop_mode=clone:stop_duration={L:.4f}[{lab}l]")
                 fc.append(f"color=c=black:s={W}x{H}:r={fps}:d={L:.4f}[{lab}b]")
                 fc.append(f"[{lab}b][{lab}l]overlay=x={X}:y={Y}:eof_action=repeat:format=auto,"
@@ -490,8 +600,8 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
                 rel, src_in, length = part
                 a, it = _input(p, c, src_in, length)
                 i = add(a)
-                vf, X, Y = _visual(W, H, c, it)
-                fc.append(f"[{i}:v]{_tchain(c, length)}{color.filt(p, c, cache)}{vf},fps={fps},setpts=PTS-STARTPTS+{rel:.4f}/TB[ov{k}]")
+                vf, X, Y = _visual(W, H, c, it, 0.0, rel)
+                fc.append(f"[{i}:v]setpts=PTS-STARTPTS,{_tchain(c, length)}{color.filt(p, c, cache)}{vf},fps={fps},setpts=PTS-STARTPTS+{rel:.4f}/TB[ov{k}]")
                 fc.append(f"[{vlast}][ov{k}]overlay=x={X}:y={Y}:eof_action=pass:format=auto:"
                           f"enable='between(t,{rel:.4f},{rel + length:.4f})'[vo{k}]")
                 vlast = f"vo{k}"
