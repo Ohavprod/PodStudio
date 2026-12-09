@@ -39,8 +39,10 @@ jobs:
           if [ "${{ github.ref }}" = "refs/heads/main" ] && [ -n "$GH_TOKEN" ]; then
             if ! gh release view "v$V" --repo "$RELEASES_REPO" >/dev/null 2>&1; then PUBLISH=true; fi
           fi
-          # after an auto-merge: at most one release per 12 hours (the nightly run publishes what waited)
-          if [ "$PUBLISH" = "true" ] && [ "${{ inputs.auto }}" = "true" ]; then
+          # after an auto-merge of a PRIVATE repo (Actions minutes are counted): at most one release per 12 hours,
+          # the nightly run publishes what waited. While the repo is public, minutes are free: publish every time.
+          PRIVATE=$(GH_TOKEN="${{ github.token }}" gh api "repos/${{ github.repository }}" --jq .private 2>/dev/null || echo true)
+          if [ "$PUBLISH" = "true" ] && [ "${{ inputs.auto }}" = "true" ] && [ "$PRIVATE" = "true" ]; then
             LAST=$(gh api "repos/$RELEASES_REPO/releases?per_page=1" --jq '.[0].created_at // empty' 2>/dev/null || true)
             if [ -n "$LAST" ] && [ $(( $(date +%s) - $(date -d "$LAST" +%s) )) -lt 43200 ]; then
               echo "last release $LAST is under 12h old: waiting for the nightly run"; PUBLISH=false
