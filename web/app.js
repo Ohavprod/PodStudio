@@ -216,6 +216,7 @@ function menus() {
       '-',
       ['out', 'ייצוא…', () => go('export'), 'Ctrl+E', !synced],
       ['folder', 'פתיחת תיקיית הייצוא', () => api(`/api/projects/${p.id}/open_folder`, 'POST'), '', !p],
+      ['folder', 'פינוי מקום בדיסק…', () => storageDlg(), ''],
       '-',
       ['exit', 'סגירת הפרויקט', () => { location.hash = '#/'; }, '', !p],
     ]],
@@ -502,6 +503,7 @@ async function projectPage(pid, tab) {
   if (tab === 'files') tab = 'media';
   if (!S.p || S.p.id !== pid) { S.inT = S.outT = null; S.undo = []; S.redo = []; }
   const p = await loadP(pid); S.lastPid = pid;
+  if (S.proxChecked !== pid) { S.proxChecked = pid; api(`/api/projects/${pid}/ensure_proxies`, 'POST').then(r => { if (r.started) pollJobs(); }).catch(() => { }); }
   renderRail();
   $('#crumb').innerHTML = `<a href="#/" class="muted">פרויקטים</a><span class="dim">/</span><input id="pname" value="${esc(p.name)}">
     ${p.pod_path ? `<span class="tag ok" title="${esc(p.pod_path)} · נשמר אוטומטית בכל שינוי">${ICON.check.replace('class="icon"', 'class="icon" style="width:11px;height:11px"')}<span dir="ltr">${esc(p.pod_path.split(/[\\/]/).pop())}</span></span>`
@@ -650,7 +652,7 @@ function mediaTab() {
   $$('[data-aud]').forEach(s => s.onchange = () => { const a = p.audio.find(a => a.id === s.dataset.aud); a.channel_map[+s.dataset.ch] = s.value || null; api('/api/projects/' + p.id, 'PATCH', { audio: [{ id: a.id, channel_map: a.channel_map }] }); });
   $$('[data-del]').forEach(b => b.onclick = async () => { if (!await ask('הסרת קובץ', 'להסיר את הקובץ מהפרויקט?', 'הסר', true)) return; S.p = await api(`/api/projects/${p.id}/media/${b.dataset.del}`, 'DELETE'); mediaTab(); renderStatus([]); });
   $('#lbtn').onclick = async () => { try { await api(`/api/projects/${p.id}/link`, 'POST', { path: $('#lpath').value, kind: $('#lkind').value }); await loadP(p.id); mediaTab(); pollJobs(); } catch (e) { toast(e.message); } };
-  const pick = kind => { const f = $('#fpick'); f.accept = kind === 'camera' ? 'video/*,.mov,.mts,.mxf' : 'audio/*,.wav,.mp3,.m4a,.aif,.aiff,.flac,video/*'; f.onchange = () => uploadFiles([...f.files], kind); f.click(); };
+  const pick = kind => nativeImport(kind, null, () => { const f = $('#fpick'); f.accept = kind === 'camera' ? 'video/*,.mov,.mts,.mxf' : 'audio/*,.wav,.mp3,.m4a,.aif,.aiff,.flac,video/*'; f.onchange = () => uploadFiles([...f.files], kind); f.click(); });
   $$('[data-imp]').forEach(b => b.onclick = () => pick(b.dataset.imp));
   $$('[data-listen]').forEach(b => b.onclick = () => miniPlayer(p.audio.find(a => a.id === b.dataset.listen)));
   $$('[data-relink]').forEach(b => b.onclick = () => relinkMedia(b.dataset.relink));
@@ -3414,7 +3416,7 @@ function renderLib() {
   const p = S.p, L = p.library || [];
   const used = new Set(L.map(x => x.file));
   const podSrc = [...p.cameras.map(c => ({ ...c, kind: 'video' })), ...p.audio.map(a => ({ ...a, kind: 'audio' }))].filter(x => !used.has(x.file));
-  box.innerHTML = `<div class="libdrop" id="libDrop"><button class="btn sm" id="libPick">${ICON.imp} ייבוא</button><span class="dim">או גוררים לכאן סרטונים, תמונות ומוזיקה</span></div>
+  box.innerHTML = `<div class="libdrop" id="libDrop"><button class="btn sm" id="libPick">${ICON.imp} ייבוא</button><span class="dim" title="ייבוא דרך הכפתור משאיר את הקבצים במקומם. גרירה מעתיקה אותם לתיקיית הפרויקט">או גוררים לכאן סרטונים, תמונות ומוזיקה</span></div>
     ${L.length ? `<div class="libg">${L.map(it => `<div class="libi ${it.missing ? 'miss' : ''}" draggable="true" data-lib="${it.id}" title="${esc(it.name)} · ${it.missing ? 'הקובץ לא נמצא. לוחצים כדי לבחור אותו מחדש' : 'גוררים לציר הזמן, או +'}">
       <div class="th k-${it.kind}" ${it.thumb && !it.missing ? `style="background-image:url('/files/${p.id}/${encodeURI(it.thumb)}')"` : ''}>${it.missing ? `<button class="lmiss" data-librel="${it.id}">${ICON.alert}<span>חסר · בחירה מחדש</span></button>` : it.kind === 'audio' ? ICON.wave : it.thumb ? '' : '<span class="spin"></span>'}
         <span class="d">${it.kind === 'image' ? 'תמונה' : tcs(it.duration)}</span>
@@ -3440,9 +3442,54 @@ function renderLib() {
     p.library = p.library.filter(x => x !== it); tlOf(p).clips = tlOf(p).clips.filter(c => c.src !== it.id);
     S.undo = []; S.redo = []; histButtons(); tlNorm(p); S.player?.seqChanged(); S.tl?.draw(); renderLib(); renderClipProps(); updTlInfo();
   });
-  $('#libPick').onclick = () => $('#libFile').click();
+  $('#libPick').onclick = () => nativeImport('clip', () => { renderLib(); S.tl?.loadWaves(); }, () => $('#libFile').click());
   $('#libFile').onchange = async e => { await importClips([...e.target.files]); };
   bindDrop([$('#libDrop')], files => importClips(files));
+}
+/* import through the system file dialog: the files stay where they are (no copy on C:). Falls back to the
+   browser picker (which has to copy) where no native dialog can open. Returns the new editor files. */
+async function nativeImport(kind, after, fallback) {
+  const before = new Set((S.p.library || []).map(x => x.id));
+  let r; try { r = await api(`/api/projects/${S.p.id}/import_pick`, 'POST', { kind }); } catch (e) { toast(e.message, 6000); return []; }
+  if (r.error) { fallback?.(); return []; }
+  if (r.errors?.length) toast(r.errors.join(' · '), 8000);
+  if (!r.added?.length) return [];
+  if (kind === 'clip') { const q = await api('/api/projects/' + S.p.id); S.p.library = q.library || []; }
+  else await loadP(S.p.id);
+  toast(r.added.length === 1 ? 'הקובץ נוסף. הוא נשאר במקום שלו במחשב, בלי העתקה' : `${r.added.length} קבצים נוספו, בלי העתקה`, 4000);
+  (after || mediaTab)(); pollJobs();
+  return (S.p.library || []).filter(x => !before.has(x.id));
+}
+const bytes = n => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n >= 1e6 ? Math.round(n / 1e6) + ' MB' : n > 0 ? Math.max(1, Math.round(n / 1e3)) + ' KB' : '0';
+/* disk space: what each project keeps on C: and buttons to give it back */
+async function storageDlg() {
+  let st; try { st = await api('/api/storage'); } catch (e) { return toast(e.message); }
+  const rows = st.projects.filter(x => x.media + x.proxies + x.cache + x.exports > 0).sort((a, b) => (b.media + b.proxies + b.cache) - (a.media + a.proxies + a.cache));
+  const bg = dlg(`<div class="mh">${ICON.folder} פינוי מקום בדיסק</div><div class="mb">
+    <div class="note" style="margin-bottom:10px">ייבוא דרך כפתור "ייבוא" משאיר את הקבצים במקומם ולא מעתיק אותם. קבצים שנגררו או יובאו בגרסאות קודמות הועתקו לתיקיית הפרויקט, ואפשר להעביר אותם מכאן לכונן אחר.</div>
+    <table class="tbl stor"><thead><tr><th>פרויקט</th><th>מדיה שהועתקה</th><th>תצוגות מקדימות</th><th>קבצי עבודה</th><th></th></tr></thead><tbody>
+    ${rows.map(x => `<tr data-pid="${x.id}"><td><b dir="auto">${esc(x.name || x.id)}</b>${x.exports ? `<div class="dim" style="font-size:calc(11px*var(--fk))">ייצואים <span dir="ltr">${bytes(x.exports)}</span></div>` : ''}</td>
+      <td class="mono">${bytes(x.media)}</td><td class="mono">${bytes(x.proxies)}</td><td class="mono">${bytes(x.temp)}<span class="dim"> / ${bytes(x.cache)}</span></td>
+      <td><div class="row" style="gap:4px;justify-content:flex-end;flex-wrap:wrap">${x.media ? `<button class="btn sm" data-mv title="מעביר את קבצי המדיה לתיקייה שבוחרים, והפרויקט ממשיך לעבוד מהם">העברת המדיה…</button>` : ''}<button class="btn sm" data-cl title="מוחק קבצי עבודה זמניים ותצוגות מקדימות. התצוגות נבנות מחדש כשפותחים את הפרויקט">ניקוי</button></div></td></tr>`).join('') || '<tr><td colspan="5" class="dim">אין מה לנקות</td></tr>'}
+    </tbody></table><div class="dim" style="margin-top:8px;font-size:calc(11px*var(--fk))" dir="ltr">${esc(st.base)}</div></div>
+    <div class="mf"><button class="btn pri" data-x>סגירה</button></div>`, 'wide storm');
+  $('[data-x]', bg).onclick = () => bg.remove();
+  $$('[data-cl]', bg).forEach(b => b.onclick = async () => {
+    const pid = b.closest('tr').dataset.pid; b.disabled = true;
+    const r = await api('/api/storage/clean', 'POST', { pid, what: ['temp', 'proxies'] }).catch(e => ({ error: e.message }));
+    if (r.error) { toast(r.error); b.disabled = false; return; }
+    toast(`פונו ${bytes(r.freed)}`); bg.remove(); storageDlg();
+    if (S.p?.id === pid) { await loadP(pid); api(`/api/projects/${pid}/ensure_proxies`, 'POST').then(pollJobs).catch(() => { }); }
+  });
+  $$('[data-mv]', bg).forEach(b => b.onclick = async () => {
+    const pid = b.closest('tr').dataset.pid; b.disabled = true;
+    const r = await api('/api/storage/move_media', 'POST', { pid }).catch(e => ({ error: e.message }));
+    b.disabled = false;
+    if (r.error) return toast(r.error === 'no-dialog' ? 'לא הצלחתי לפתוח חלון בחירת תיקייה' : r.error, 6000);
+    if (!r.path) return;
+    toast(`${r.moved} קבצים הועברו ל-${r.path}. פונו ${bytes(r.freed)}`, 6000); bg.remove(); storageDlg();
+    if (S.p?.id === pid) { await loadP(pid); route(); }
+  });
 }
 async function importClips(files) {
   if (!files.length) return [];

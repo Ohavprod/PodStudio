@@ -415,9 +415,13 @@ def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progr
     amap = ["-map", f"[{aout}]", "-c:a", "aac", "-b:a", "192k"] if audio else ["-an"]
     pre = args + media.filter_script_args(script) + ["-map", f"[{vout}]"] + amap + ["-t", f"{D:.4f}"]
     post = ["-r", str(fps), "-movflags", "+faststart", str(out_path)]
-    if preset == "ultrafast":  # an intermediate piece of the timeline render: fast and near lossless
-        media.run_ffmpeg(pre + ["-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-pix_fmt", "yuv420p"] + post,
-                         D, progress, cwd=str(cache), cancel=cancel)
-    else:
-        media.encode(pre, post, s.get("render_speed") or "auto", crf, D, progress, cwd=str(cache), cancel=cancel)
+    try:
+        if preset == "ultrafast":  # an intermediate piece of the timeline render: fast and near lossless
+            media.run_ffmpeg(pre + ["-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-pix_fmt", "yuv420p"] + post,
+                             D, progress, cwd=str(cache), cancel=cancel)
+        else:
+            media.encode(pre, post, s.get("render_speed") or "auto", crf, D, progress, cwd=str(cache), cancel=cancel)
+    finally:  # the render's own script files: they piled up in the cache by the hundred
+        for f in (script, f"cmd_{tag}.txt", f"subs_{tag}.ass"):
+            (cache / f).unlink(missing_ok=True)
     return out_path
