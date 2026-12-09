@@ -200,8 +200,28 @@ _hw = {}
 import threading as _th
 _hw_lock = _th.Lock()
 
+# Colour: the browser (and YouTube, players) show HD video with the BT.709 matrix. ffmpeg turns RGB pictures
+# (subtitles and cards, logo, images) into YUV with BT.601 unless told otherwise, which shifts saturated colours
+# (lime came out a glowing green). RGB layers are converted explicitly, everything is tagged BT.709.
+# The layer is left untagged like the video under it, so no filter converts either of them again; an RGBA layer
+# on the overlay filter also made it convert the whole picture through RGB, which shifted the camera colours.
+RGB709 = "scale=out_color_matrix=bt709:out_range=tv,format=yuva420p,setparams=colorspace=unknown:color_primaries=unknown:color_trc=unknown:range=unknown"
+YUVA = "format=yuva420p"  # a video layer (already YUV): keep its numbers, just add alpha
+COLOR_ARGS = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
+
+
+def ass_layer(assfile, W, H, fps, D, base, out):
+    """Filter chain: subtitles / cards from an ASS file drawn on a transparent RGBA layer, converted to YUV
+    with BT.709 and laid over [base]. (Drawing straight onto the YUV video used BT.601 colours.)"""
+    return (f"color=c=black@0:s={W}x{H}:r={fps}:d={D + 0.5:.4f},format=rgba,ass={assfile}:fontsdir=fonts:alpha=1,"
+            f"{RGB709}[{out}_l];[{base}][{out}_l]overlay=0:0:eof_action=pass:format=auto[{out}]")
+
 
 def hw_args(name, crf=19, speed="auto"):
+    return _hw_args(name, crf, speed) + COLOR_ARGS
+
+
+def _hw_args(name, crf=19, speed="auto"):
     q = int(crf) + 2  # hardware quality scales run a little "hotter" than x264 crf for the same look
     fast = speed == "fast"
     if name == "h264_nvenc":
@@ -256,7 +276,7 @@ def venc(speed="auto", crf=19):
         if hw:
             return hw_args(hw, crf, speed or "auto")
     preset = {"fast": "ultrafast", "best": "medium"}.get(speed, "veryfast")
-    return ["-c:v", "libx264", "-preset", preset, "-crf", str(crf + (1 if speed == "fast" else 0)), "-pix_fmt", "yuv420p"]
+    return ["-c:v", "libx264", "-preset", preset, "-crf", str(crf + (1 if speed == "fast" else 0)), "-pix_fmt", "yuv420p"] + COLOR_ARGS
 
 
 def encode(pre, post, speed="auto", crf=19, duration=None, progress=None, cwd=None, cancel=None):

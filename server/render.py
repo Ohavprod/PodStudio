@@ -375,7 +375,7 @@ def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progr
         _fonts.copy_to(fdir)  # fonts the user installed (Google Fonts / own files)
         assfile = f"subs_{tag}.ass"
         (cache / assfile).write_text(subtitles.to_ass(p, W, H, t0, t1, include_subs=subs_on), "utf-8")
-        fc.append(f"[{vlast}]ass={assfile}:fontsdir=fonts[vs]")  # the ass filter reads the file as written (the subtitles filter re-wraps lines)
+        fc.append(media.ass_layer(assfile, W, H, fps, D, vlast, "vs"))  # the ass filter reads the file as written (the subtitles filter re-wraps lines)
         vlast = "vs"
     nxt = len(in_idx)
     if audio:
@@ -418,7 +418,7 @@ def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progr
     post = ["-r", str(fps), "-movflags", "+faststart", str(out_path)]
     try:
         if preset == "ultrafast":  # an intermediate piece of the timeline render: fast and near lossless
-            media.run_ffmpeg(pre + ["-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-pix_fmt", "yuv420p"] + post,
+            media.run_ffmpeg(pre + ["-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-pix_fmt", "yuv420p"] + media.COLOR_ARGS + post,
                              D, progress, cwd=str(cache), cancel=cancel)
         else:
             media.encode(pre, post, s.get("render_speed") or "auto", crf, D, progress, cwd=str(cache), cancel=cancel)
