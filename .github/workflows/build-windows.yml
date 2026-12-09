@@ -90,6 +90,12 @@ jobs:
         run: |
           V="${{ needs.plan.outputs.version }}"
           cp "build/PodStudio-Setup-$V.exe" build/PodStudio-Setup.exe
+          # a new, empty downloads repo can't hold releases: give it its download page first
+          if ! gh api "repos/$RELEASES_REPO/commits?per_page=1" >/dev/null 2>&1; then
+            gh api -X PUT "repos/$RELEASES_REPO/contents/README.md" -f message="Download page" \
+              -f content="$(base64 -w0 packaging/downloads-README.md)"
+          fi
+          gh release delete "v$V" --repo "$RELEASES_REPO" --yes --cleanup-tag 2>/dev/null || true  # leftover of a failed run
           # release notes: this version's section of CHANGELOG.md
           awk -v v="$V" '/^## /{p = index($0, v) > 0} p' CHANGELOG.md > notes.md
           [ -s notes.md ] || echo "PodStudio $V" > notes.md
