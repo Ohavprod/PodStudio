@@ -260,6 +260,79 @@ def pod_zoom(c, W=2, H=2, off=0.0):
             f"crop=w={W}:h={H}:x='({X})*(in_w-out_w)':y='({Y})*(in_h-out_h)',")
 
 
+# ---------------- text animations ----------------
+# c["ain"] / c["aout"]: fade, pop, slide, zoom, type; c["ad"]: seconds (default 0.5, typing ~ by length).
+# The preview has the same curves (web/app.js textAnim).
+ANIMS = ("fade", "pop", "slide", "zoom", "type")
+
+
+def _ass_text(raw, shown=None):
+    """Text for libass: lines kept RTL; with shown = n, only the first n characters are visible (typing)."""
+    raw = raw.replace("{", "(").replace("}", ")").replace(chr(92), "/")
+    out, k, hid = [], 0, False
+    for ln in raw.split(chr(10)):
+        cur = ""
+        for ch in ln:
+            if shown is not None and k == shown and not hid:
+                cur += "{\\alpha&HFF&}"
+                hid = True
+            cur += ch
+            k += 1
+        out.append(RLM + cur + RLM)
+    return (chr(92) + "N").join(out)
+
+
+def anim_d(c, which):
+    a = c.get(which)
+    if a == "type":
+        n = len(str(c.get("text") or "").replace(chr(10), ""))
+        return float(c.get("ad") or max(0.5, min(2.0, n * 0.045)))
+    return float(c.get("ad") or 0.5)
+
+
+def text_anim(c, x, y, H):
+    """[(u0, u1, position/animation tags, text)] in clip time for an animated text clip."""
+    L, raw = clip_len(c), str(c.get("text") or "")
+    ain = c.get("ain") if c.get("ain") in ANIMS else None
+    aout = c.get("aout") if c.get("aout") in ANIMS else None
+    di = min(anim_d(c, "ain"), L / 2) if ain else 0.0
+    do = min(anim_d(c, "aout"), L / 2) if aout else 0.0
+    pos, dy = f"\\pos({x:.1f},{y:.1f})", 0.06 * H
+    n = len(raw.replace(chr(10), ""))
+    ev = []
+
+    def phase(a, u0, D, out):
+        ms = int(round(D * 1000))
+        if a == "type":
+            steps = max(1, min(n, 30))
+            for i in range(steps):
+                f0, f1 = i / steps, (i + 1) / steps
+                k = int(round(n * ((1 - f0) if out else f1)))
+                ev.append((u0 + D * f0, u0 + D * f1, pos, _ass_text(raw, k if k < n else None)))
+            return
+        if a == "fade":
+            tg = pos + (f"\\fad(0,{ms})" if out else f"\\fad({ms},0)")
+        elif a == "pop":
+            tg = pos + (f"\\t(0,{ms},\\fscx40\\fscy40)\\fad(0,{ms})" if out else
+                        f"\\fscx40\\fscy40\\t(0,{int(ms * 0.6)},\\fscx110\\fscy110)\\t({int(ms * 0.6)},{ms},\\fscx100\\fscy100)"
+                        f"\\fad({int(ms * 0.3)},0)")
+        elif a == "slide":
+            tg = (f"\\move({x:.1f},{y:.1f},{x:.1f},{y - dy:.1f},0,{ms})\\fad(0,{ms})" if out else
+                  f"\\move({x:.1f},{y + dy:.1f},{x:.1f},{y:.1f},0,{ms})\\fad({ms},0)")
+        else:  # zoom
+            tg = pos + (f"\\t(0,{ms},2,\\fscx150\\fscy150)\\fad(0,{ms})" if out else
+                        f"\\fscx150\\fscy150\\t(0,{ms},0.5,\\fscx100\\fscy100)\\fad({ms},0)")
+        ev.append((u0, u0 + D, tg, _ass_text(raw)))
+
+    if ain:
+        phase(ain, 0.0, di, False)
+    if L - do - di > 0.005:
+        ev.append((di, L - do, pos, _ass_text(raw)))
+    if aout:
+        phase(aout, L - do, do, True)
+    return ev
+
+
 def fade_gain(c, off):
     """Fade in / out of a clip (c["fi"], c["fo"] seconds) as a 0..1 gain expression in t, for a chain whose
     t = 0 is the clip's own time `off`. None when the clip has no fades."""
@@ -434,6 +507,18 @@ def text_ass(p, tl, W, H, T0, T1, hidden):
             tags += f"\\3c{_ass_c(bg)}\\bord{max(2.0, size * 0.25):.1f}"
         else:
             tags += f"\\bord{max(1.0, size * 0.05):.1f}"
+        if not animated(c) and (c.get("ain") or c.get("aout")):
+            if t["op"] < 0.999:
+                a = f"{int(round((1 - t['op']) * 255)):02X}"
+                tags += f"\\1a&H{a}&\\3a&H{a}&"
+            c0 = max(0.0, T0 - float(c["start"]))
+            for u0, u1, tg, tx in text_anim(c, x, y, H):
+                v0, v1 = max(u0, c0), min(u1, c0 + length)
+                if v1 - v0 < 0.005:
+                    continue
+                a, b = subtitles._ts_ass(rel + v0 - c0), subtitles._ts_ass(rel + v1 - c0)
+                ev.append(f"Dialogue: 3,{a},{b},{style},,0,0,0,,{{\\an5{tg}{tags}}}{tx}")
+            continue
         if not animated(c):
             if t["op"] < 0.999:
                 a = f"{int(round((1 - t['op']) * 255)):02X}"
