@@ -13,7 +13,7 @@ graphics and cleaned mix. Everything else is a file from the library. Times are 
 """
 import uuid
 from pathlib import Path
-from . import store, media, loudness, subtitles, graphics, color, matte, effects
+from . import store, media, loudness, subtitles, graphics, color, matte, effects, stabilize
 
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
 IMAGE_LEN = 5.0
@@ -558,7 +558,7 @@ def text_ass(p, tl, W, H, T0, T1, hidden):
 
 def _input(p, c, src_in, length):
     it = lib_item(p, c["src"])
-    path = str(store.media_path(p, it))
+    path = str(stabilize.ready(p, c) or store.media_path(p, it))
     if it["kind"] == "image":
         return ["-loop", "1", "-framerate", "30", "-t", f"{length:.4f}", "-i", path], it
     if c.get("frz"):
