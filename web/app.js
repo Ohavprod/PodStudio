@@ -1025,7 +1025,7 @@ class Player {
         this._podClip = c1; this.rate = R; this.frozen = fz;
         if (hard || !this._wasPod || changed || (!fz && Math.abs(this.audio.currentTime - mt) > 0.3 * R)) this.audio.currentTime = mt;
         this.audio.playbackRate = R; this.audio.preservesPitch = true;
-        audOut(this.audio, (c1.vol ?? 1) * duckGain(c1, T), c1.vox); this.audio.muted = !!v1?.muted;
+        audOut(this.audio, (c1.vol ?? 1) * duckGain(c1, T) * fadeG(c1, T), c1.vox); this.audio.muted = !!v1?.muted;
         if (playing && !fz && this.audio.paused) this.audio.play().catch(() => { });
         if ((!playing || fz) && !this.audio.paused) this.audio.pause();
         if (!this.audioOnly && (hard || !this._wasPod || changed)) for (const s of Object.values(this.slots)) { this.syncVid(s, mt, true); if (fz) s.v.pause(); }
@@ -1036,6 +1036,8 @@ class Player {
     }
     this._wasPod = inPod;
     for (const s of Object.values(this.slots)) this.colorEl(s.slot, inPod ? c1 : null);
+    if (!this.veil) { this.veil = document.createElement('div'); Object.assign(this.veil.style, { position: 'absolute', inset: '0', background: '#000', zIndex: 3, pointerEvents: 'none', opacity: 0 }); this.el.appendChild(this.veil); }
+    const vg = 1 - fadeG(c1, T); if (this.veil.style.opacity !== String(vg)) this.veil.style.opacity = vg;
     const order = tl.tracks.filter(t => t.kind === 'video').map(t => t.id), live = new Set();
     for (const c of tl.clips) {
       if (c.src === 'pod') continue;
@@ -1047,14 +1049,14 @@ class Player {
       if (e.media) {
         if ((hard || !on || c.frz || Math.abs(e.media.currentTime - src) > 0.3 * R) && Math.abs(e.media.currentTime - src) > 0.04) e.media.currentTime = src;
         if (e.media.playbackRate !== R) { e.media.playbackRate = R; e.media.preservesPitch = true; }
-        audOut(e.media, (c.vol ?? 1) * duckGain(c, T), c.vox); e.media.muted = !!tr?.muted;
+        audOut(e.media, (c.vol ?? 1) * duckGain(c, T) * fadeG(c, T), c.vox); e.media.muted = !!tr?.muted;
         if (on && playing && !c.frz && e.media.paused) e.media.play().catch(() => { });
         if ((!on || !playing || c.frz) && !e.media.paused) e.media.pause();
       }
       if (e.box) {
         const vis = on && !tr?.hidden && !(c.track === 'V1' && set.video_off) && !this.audioOnly;
         e.box.style.display = vis ? 'block' : 'none';
-        e.box.style.zIndex = 1 + Math.max(0, order.indexOf(c.track));
+        e.box.style.zIndex = 2 + 2 * Math.max(0, order.indexOf(c.track));
         if (vis) { this.styleLayer(e); this.faceLayer(e, c, on ? srcAt(c, T) : c.in); }
       }
     }
@@ -1162,11 +1164,12 @@ class Player {
   /* place a picture / text layer like the export does (timeline.box / text_ass) */
   styleLayer(e) {
     const c0 = e.c, c = effC(c0, this._T), sc = Math.min(this.w, this.h) / 1080;
-    const key = JSON.stringify([c.x, c.y, c.s, c.op, c.rad, c.fit, c.text, c.font, c.size, c.color, c.bg, this.w, c.col, c.col && this.p.luts?.length]);
+    const fg = c0.track === 'V1' ? 1 : Math.round(fadeG(c0, this._T) * 50) / 50;
+    const key = JSON.stringify([c.x, c.y, c.s, c.op, c.rad, c.fit, c.text, c.font, c.size, c.color, c.bg, this.w, c.col, c.col && this.p.luts?.length, fg]);
     if (key === e.key) return; e.key = key;
     if (c.src === 'text') {
       const inner = e.box.firstChild, sp = inner.firstChild, size = (c.size || 90) * sc, f = fontCSS(c.font || 'Heebo Black');
-      Object.assign(e.box.style, { left: (c.x ?? 0.5) * this.w + 'px', top: (c.y ?? 0.5) * this.h + 'px', opacity: c.op ?? 1 });
+      Object.assign(e.box.style, { left: (c.x ?? 0.5) * this.w + 'px', top: (c.y ?? 0.5) * this.h + 'px', opacity: (c.op ?? 1) * fg });
       Object.assign(inner.style, { fontFamily: f.fontFamily, fontWeight: f.fontWeight, fontSize: size + 'px', color: c.color || '#fff', scale: c0.kf?.length ? String(c.s) : '' });
       const pad = Math.max(2, size * 0.25), bord = Math.max(1, size * 0.05);
       Object.assign(sp.style, c.bg ? { background: c.bg, padding: `${pad * 0.35}px ${pad}px`, webkitTextStroke: '0', textShadow: 'none' }
@@ -1176,7 +1179,7 @@ class Player {
     }
     this.colorEl(e.box, c);
     const [bw, bh, l, t] = clipBox(this.w, this.h, c, e.it);
-    Object.assign(e.box.style, { left: l + 'px', top: t + 'px', width: bw + 'px', height: bh + 'px', opacity: c.op ?? 1, borderRadius: (c.rad || 0) * sc + 'px' });
+    Object.assign(e.box.style, { left: l + 'px', top: t + 'px', width: bw + 'px', height: bh + 'px', opacity: (c.op ?? 1) * fg, borderRadius: (c.rad || 0) * sc + 'px' });
     for (const ch of e.box.children) if (ch.tagName !== 'CANVAS') ch.style.objectFit = 'cover';
   }
   faceLayer(e, c, t) {
@@ -1833,6 +1836,14 @@ class Timeline {
       const hit = tlTrans(this.p).find(t => Math.abs(x - this.X(t.at)) <= Math.max(9, t.d / 2 * this.pps));
       if (hit) { e.preventDefault(); this.selClip(hit.c.id); this.player.seekT(hit.at - hit.d / 2); setTimeout(() => $('#cTrSec')?.scrollIntoView({ block: 'nearest' }), 30); return; }
     }
+    if (row && this.clipSel) {
+      const k = clipById(this.p, this.clipSel);
+      if (k && k.track === row.id && Math.abs(y - (row.y + 5)) <= 7) {
+        const [[a], [b]] = this.fadeHandles(k);
+        if (Math.abs(x - a) <= 7) { e.preventDefault(); return this.dragFade(k, 'fi', e); }
+        if (Math.abs(x - b) <= 7) { e.preventDefault(); return this.dragFade(k, 'fo', e); }
+      }
+    }
     if (row) {
       const edge = this.edgeHit(row.id, x);
       if (edge) { e.preventDefault(); this.sel = -1; return this.dragTrim(edge[0], edge[1], e); }
@@ -1922,6 +1933,7 @@ class Timeline {
     }
     // clips of the free timeline
     for (const r of TL.rows) for (const k of tlOf(p).clips) if (k.track === r.id && (k.src !== 'pod' || k.frz)) this.drawClip(k, r, COL);
+    for (const r of TL.rows) for (const k of tlOf(p).clips) if (k.track === r.id) this.drawFade(k, r);
     // separators between V1 pieces + selection of a podcast piece
     for (const k of tlV1(p)) {
       const xa = this.X(k.start), xb = this.X(k.start + clipLen(k));
@@ -1964,6 +1976,32 @@ class Timeline {
     const px = Math.round(this.X(this.player.T)) + 0.5;
     c.fillStyle = '#fff'; c.fillRect(px - 0.5, 4, 1.5, this.H);
     rr(c, px - 5, 2, 11, 13, 4); c.fill();
+  }
+  /* fade ramps on a clip, and on the selected clip the two round handles to drag them (CapCut style) */
+  drawFade(k, r) {
+    const c = this.ctx, fi = k.fi || 0, fo = k.fo || 0, sel = k.id === this.clipSel;
+    if (!fi && !fo && !sel) return;
+    const x = this.X(k.start), w = clipLen(k) * this.pps, y = r.y, h = r.h;
+    if (x + w < 0 || x > this.W) return;
+    c.save(); rr(c, x, y, w, h, 8); c.clip();
+    c.fillStyle = '#00000070'; c.strokeStyle = '#ffffffc0'; c.lineWidth = 1.2;
+    if (fi) { const a = fi * this.pps; c.beginPath(); c.moveTo(x, y); c.lineTo(x + a, y); c.lineTo(x, y + h); c.fill(); c.beginPath(); c.moveTo(x, y + h); c.lineTo(x + a, y); c.stroke(); }
+    if (fo) { const a = fo * this.pps; c.beginPath(); c.moveTo(x + w, y); c.lineTo(x + w - a, y); c.lineTo(x + w, y + h); c.fill(); c.beginPath(); c.moveTo(x + w, y + h); c.lineTo(x + w - a, y); c.stroke(); }
+    c.restore();
+    if (sel && w > 26) for (const [hx, on] of this.fadeHandles(k)) { c.beginPath(); c.arc(hx, y + 5, 4.5, 0, 7); c.fillStyle = on ? '#fff' : '#ffffffa0'; c.fill(); c.strokeStyle = '#000'; c.lineWidth = 1.5; c.stroke(); }
+  }
+  fadeHandles(k) { const x = this.X(k.start), w = clipLen(k) * this.pps; return [[x + Math.max((k.fi || 0) * this.pps, 8), !!k.fi], [x + w - Math.max((k.fo || 0) * this.pps, 8), !!k.fo]]; }
+  dragFade(k, key, e) {
+    pushUndo();
+    const r0 = this.cv.getBoundingClientRect(), L = clipLen(k);
+    const move = ev => {
+      const T = this.Tx(ev.clientX - r0.left), d = key === 'fi' ? T - k.start : k.start + L - T;
+      const v = Math.round(Math.max(0, Math.min(L / 2, 10, d)) * 20) / 20;
+      k[key] = v >= 0.05 ? v : undefined; this.draw(); this.player.frame(true);
+      const el = $(`[data-cp="${key}"]`); if (el) { el.value = v; const o = $(`[data-cpv="${key}"]`); if (o) o.textContent = v >= 0.05 ? v.toFixed(2) + 's' : 'כבוי'; }
+    };
+    const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); saveTL(); renderClipProps(); };
+    addEventListener('mousemove', move); addEventListener('mouseup', up);
   }
   drawClip(k, r, COL) {
     const c = this.ctx, { kind, name } = clipInfo(this.p, k), it = libItem(this.p, k.src) || { kind, name };
@@ -2272,6 +2310,14 @@ function talkAt(T) {
   }
   return d;
 }
+/* fade in / out of a clip (c.fi, c.fo seconds): 0..1 at timeline time T (server: timeline.fade_gain) */
+function fadeG(c, T) {
+  if (!c || !(c.fi > 0 || c.fo > 0)) return 1;
+  const u = T - c.start, L = clipLen(c); let g = 1;
+  if (c.fi > 0) g *= Math.min(1, Math.max(0, u / c.fi));
+  if (c.fo > 0) g *= Math.min(1, Math.max(0, (L - u) / c.fo));
+  return g;
+}
 const duckGain = (c, T) => c.duck > 0 && S.voice ? 1 - (1 - Math.pow(10, -c.duck / 20)) * talkAt(T) : 1;
 /* studio voice: the same chain as the export (server/voice.py vox_filter), built with Web Audio on a media
    element the first time it is needed; volume then goes through the chain's gain */
@@ -2440,6 +2486,7 @@ function renderClipProps() {
       <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:4px"><button class="btn sm" id="cFace">${ICON.wand} ${c.face ? 'זיהוי מחדש' : 'מסגור לפי פנים'}</button>${c.face ? '<button class="btn sm ghost" id="cFaceOff">ביטול</button>' : ''}</div>
       <div class="note" id="cFaceSt" style="margin:2px 0 8px">${c.face ? (c.face.length > 1 ? `המסגרת עוקבת אחרי הפנים (${c.face.length} נקודות תנועה).` : 'המסגרת ממורכזת על הפנים.') : 'התמונה ממלאת את המסגרת והחיתוך זז כך שהפנים תמיד במרכז, גם כשהן זזות. שימושי במיוחד ב-9:16.'}</div></div>` : ''}
     ${c.frz ? `<div class="note" style="margin:2px 0 8px">פריים קפוא מ-<span dir="ltr">${tcs(c.in)}</span>. גוררים את הקצוות כדי לשנות את האורך.</div>` : ''}
+    <div class="sublbl">הופעה והיעלמות</div>${sl('fi', 'הופעה הדרגתית', 0, Math.min(5, r4(clipLen(c) / 2)), 0.05, c.fi || 0, v => +v > 0 ? (+v).toFixed(2) + 's' : 'כבוי')}${sl('fo', 'היעלמות הדרגתית', 0, Math.min(5, r4(clipLen(c) / 2)), 0.05, c.fo || 0, v => +v > 0 ? (+v).toFixed(2) + 's' : 'כבוי')}
     ${aud && !c.frz ? sl('vol', 'עוצמה', 0, 1, 0.01, c.vol ?? 1, pct) + sl('vox', 'קול אולפן', 0, 1, 0.05, c.vox || 0, v => +v > 0 ? pct(v) : 'כבוי') : ''}
     ${aud && !c.frz && c.track !== 'V1' ? sl('duck', 'הנמכה בדיבור', 0, 24, 1, c.duck || 0, v => +v > 0 ? `−${v}dB` : 'כבוי')
       + `<div class="note" style="margin:2px 0 6px">${c.duck > 0 ? `הקליפ יורד ב-${c.duck}dB כשמישהו מדבר (הקו הצהוב בציר הזמן), ועולה בחזרה בהפסקות.` : 'מפעילים כדי שהמוזיקה תרד לבד כשמישהו מדבר.'}</div>` : ''}
@@ -2454,6 +2501,7 @@ function renderClipProps() {
       if (k.startsWith('key.')) { c.key = { ...(c.key || {}), [k.slice(4)]: r4(+r.value) }; $(`[data-cpv="${k}"]`, box).textContent = pct(+r.value); live(); return; }
       if (k.startsWith('col.')) { const kk = k.slice(4); c.col = { ...(c.col || {}), [kk]: r4(+r.value) }; if (kk !== 'li') delete c.col.look; $(`[data-cpv="${k}"]`, box).textContent = kk === 'li' ? pct(+r.value) : Math.round(r.value * 100); $$('[data-look]', box).forEach(b => b.classList.toggle('on', (c.col.look || '') === b.dataset.look)); live(); return; }
       if (KFK.includes(k)) { setProp(c, k, +r.value); $(`[data-cpv="${k}"]`, box).textContent = pct(+r.value); live(); return; }
+      if (k === 'fi' || k === 'fo') { c[k] = +r.value >= 0.05 ? +r.value : undefined; $(`[data-cpv="${k}"]`, box).textContent = +r.value >= 0.05 ? (+r.value).toFixed(2) + 's' : 'כבוי'; live(); return; }
       if (k === 'vox' || k === 'duck') { c[k] = +r.value > 0 ? +r.value : undefined; $(`[data-cpv="${k}"]`, box).textContent = +r.value > 0 ? (k === 'vox' ? pct(+r.value) : `−${r.value}dB`) : 'כבוי'; live(); return; }
       if (k === 'trd') { c.tr.d = r4(+r.value); $('[data-cpv="trd"]', box).textContent = (+r.value).toFixed(2); live(); return; }
       c[k] = +r.value; $(`[data-cpv="${k}"]`, box).textContent = k === 'size' || k === 'rad' ? Math.round(r.value) : pct(+r.value); live(); };

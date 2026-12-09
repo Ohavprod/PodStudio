@@ -160,7 +160,7 @@ def is_trivial(p):
     c = tl["clips"][0]
     return (c["src"] == "pod" and c["in"] <= 0.01 and abs(c["out"] - pod_duration(p)) < 0.01
             and not c.get("frz") and abs(speed(c) - 1) < 1e-4 and not color.active(c.get("col"))
-            and not pod_zoom(c) and not float(c.get("vox") or 0) > 0)
+            and not pod_zoom(c) and not float(c.get("vox") or 0) > 0 and not fade_gain(c, 0))
 
 
 def duration(p, tl=None):
@@ -258,6 +258,36 @@ def pod_zoom(c, W=2, H=2, off=0.0):
         return ""
     return (f"scale=w='trunc(iw*{S}/2)*2':h='trunc(ih*{S}/2)*2':eval=frame,"
             f"crop=w={W}:h={H}:x='({X})*(in_w-out_w)':y='({Y})*(in_h-out_h)',")
+
+
+def fade_gain(c, off):
+    """Fade in / out of a clip (c["fi"], c["fo"] seconds) as a 0..1 gain expression in t, for a chain whose
+    t = 0 is the clip's own time `off`. None when the clip has no fades."""
+    fi, fo = float(c.get("fi") or 0), float(c.get("fo") or 0)
+    if fi <= 0.01 and fo <= 0.01:
+        return None
+    u, L, g = f"(t+{off:.4f})", clip_len(c), []
+    if fi > 0.01:
+        g.append(f"min(1,max(0,{u}/{fi:.3f}))")
+    if fo > 0.01:
+        g.append(f"min(1,max(0,({L:.4f}-{u})/{fo:.3f}))")
+    return "*".join(g)
+
+
+def fade_black(c, off):
+    """Main-track fade: the picture goes to / comes from black (eq as a multiply, eval per frame)."""
+    g = fade_gain(c, off)
+    return f"eq=contrast='{g}':brightness='-0.4373*(1-({g}))':saturation='{g}':eval=frame," if g else ""
+
+
+def fade_alpha(c, off):
+    """Layer fade: the layer goes see-through (the chain must have alpha)."""
+    fi, fo, L, f = float(c.get("fi") or 0), float(c.get("fo") or 0), clip_len(c), ""
+    if fi > 0.01 and off < fi:
+        f += f",fade=t=in:st=0:d={fi - off:.3f}:alpha=1"
+    if fo > 0.01:
+        f += f",fade=t=out:st={max(0.0, L - fo - off):.3f}:d={fo:.3f}:alpha=1"
+    return f
 
 
 def face_path(c, s0):
@@ -409,7 +439,8 @@ def text_ass(p, tl, W, H, T0, T1, hidden):
                 a = f"{int(round((1 - t['op']) * 255)):02X}"
                 tags += f"\\1a&H{a}&\\3a&H{a}&"
             a, b = subtitles._ts_ass(rel), subtitles._ts_ass(rel + length)
-            ev.append(f"Dialogue: 3,{a},{b},{style},,0,0,0,,{{\\an5\\pos({x:.1f},{y:.1f}){tags}\\fad(150,150)}}{txt}")
+            fd = (int(float(c.get("fi") or 0) * 1000), int(float(c.get("fo") or 0) * 1000)) if ("fi" in c or "fo" in c) else (150, 150)
+            ev.append(f"Dialogue: 3,{a},{b},{style},,0,0,0,,{{\\an5\\pos({x:.1f},{y:.1f}){tags}\\fad({fd[0]},{fd[1]})}}{txt}")
             continue
         # keyframes: the clip time of the part shown is [c0, c0 + length)
         c0 = max(0.0, T0 - float(c["start"]))
@@ -512,6 +543,9 @@ def build_audio(p, out_wav, T0=0.0, T1=None, progress=lambda f: None, cancel=Non
         v = float(c.get("vol", 1))
         if abs(v - 1) > 1e-3:
             f += f",volume={v:.3f}"
+        g = fade_gain(c, T0 + rel - float(c["start"]))
+        if g:
+            f += f",volume='{g}':eval=frame"
         if rel > 0.001:
             f += f",adelay={int(round(rel * 1000))}:all=1"
         duck = float(c.get("duck") or 0)
@@ -627,7 +661,7 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
                 pre = pod_pre[c["id"]]
                 fc.append(f"[{i}:v]setpts=PTS-STARTPTS,{_tchain(c, L)}{color.filt(p, c, cache)}{pod_zoom(c, W, H, h0 - pre)}fps={fps},format=yuv420p,setsar=1,"
                           f"tpad=start_mode=clone:start_duration={pre:.4f}:stop_mode=clone:stop_duration={L + 1:.4f},"
-                          f"trim=0:{L:.4f},setpts=PTS-STARTPTS,settb=AVTB[{lab}]")
+                          f"trim=0:{L:.4f},setpts=PTS-STARTPTS,{fade_black(c, T0 + rel - h0 - float(c['start']))}settb=AVTB[{lab}]")
             else:
                 it = lib_item(p, c["src"])
                 sp, pre, a0 = speed(c), 0.0, src_in
@@ -642,7 +676,8 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
                           f"tpad=start_mode=clone:start_duration={pre:.4f}:stop_mode=clone:stop_duration={L:.4f}[{lab}l]")
                 fc.append(f"color=c=black:s={W}x{H}:r={fps}:d={L:.4f}[{lab}b]")
                 fc.append(f"[{lab}b][{lab}l]overlay=x={X}:y={Y}:eof_action=repeat:format=auto,"
-                          f"format=yuv420p,setsar=1,trim=0:{L:.4f},setpts=PTS-STARTPTS,settb=AVTB[{lab}]")
+                          f"format=yuv420p,setsar=1,trim=0:{L:.4f},setpts=PTS-STARTPTS,"
+                          f"{fade_black(c, T0 + rel - h0 - float(c['start']))}settb=AVTB[{lab}]")
             parts.append((f"[{lab}]", L))
         main_len = sum(x[2] for _, x in main)
         if parts:
@@ -677,7 +712,8 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
                 rel, src_in, length = part
                 a, it = _input(p, c, src_in, length)
                 vf, X, Y = _visual(W, H, c, it, 0.0, rel, src_in)
-                fc.append(f"{_src(p, c, it, a, length, add, fc, cache, f'o{k}')}{vf},fps={fps},setpts=PTS-STARTPTS+{rel:.4f}/TB[ov{k}]")
+                fc.append(f"{_src(p, c, it, a, length, add, fc, cache, f'o{k}')}{vf},fps={fps}"
+                          f"{fade_alpha(c, T0 + rel - float(c['start']))},setpts=PTS-STARTPTS+{rel:.4f}/TB[ov{k}]")
                 fc.append(f"[{vlast}][ov{k}]overlay=x={X}:y={Y}:eof_action=pass:format=auto:"
                           f"enable='between(t,{rel:.4f},{rel + length:.4f})'[vo{k}]")
                 vlast = f"vo{k}"
