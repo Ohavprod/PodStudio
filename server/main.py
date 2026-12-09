@@ -70,7 +70,7 @@ def get_project(pid: str):
         raise HTTPException(404)
 
 
-EDITABLE_TOP = ("name", "speakers", "segments", "subtitles", "graphics", "timeline", "chapters")
+EDITABLE_TOP = ("name", "speakers", "segments", "subtitles", "graphics", "timeline", "chapters", "markers")
 CAM_FIELDS = ("speaker", "name", "fx", "fy", "face", "manual_offset")
 AUD_FIELDS = ("channel_map", "name", "gain_db", "muted", "manual_offset", "ch_muted")
 
