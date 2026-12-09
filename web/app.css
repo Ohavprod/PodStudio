@@ -512,3 +512,11 @@ body.popout #view{padding:0}
 .segc.anims{flex-wrap:wrap;grid-column:2/-1}
 .segc.anims button{flex:1 0 30%}
 .menu .ttsw{width:22px;height:22px;border-radius:6px;display:grid;place-items:center;font-weight:900;font-size:13px;flex:none}
+.rampbox{background:var(--bg2);border:1px solid var(--line2);border-radius:12px;padding:6px;margin:6px 0 4px}
+.rampbox svg{width:100%;height:auto;display:block;touch-action:none;direction:ltr}
+.rampbox line.g{stroke:#ffffff12;stroke-width:1}
+.rampbox line.one{stroke:#ffffff40;stroke-width:1;stroke-dasharray:3 3}
+.rampbox text{fill:var(--dim);font-size:8px;font-family:var(--mono);text-anchor:end}
+.rampbox .ln{fill:none;stroke:var(--acc);stroke-width:2}
+.rampbox .fill{fill:var(--acc);opacity:.12}
+.rampbox circle{fill:#fff;stroke:#10140a;stroke-width:1.5;cursor:grab}
