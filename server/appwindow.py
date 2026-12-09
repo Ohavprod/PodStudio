@@ -32,22 +32,41 @@ def log_to_file():
     print(f"\n==== PodStudio start {time.strftime('%Y-%m-%d %H:%M:%S')} ====")
 
 
+def _app_path(exe):
+    """Where Windows says an app is installed (App Paths in the registry), or None."""
+    try:
+        import winreg
+        for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            try:
+                with winreg.OpenKey(root, rf"Software\Microsoft\Windows\CurrentVersion\App Paths\{exe}") as k:
+                    p = winreg.QueryValue(k, None)
+                    if p and os.path.isfile(p.strip('"')):
+                        return p.strip('"')
+            except OSError:
+                pass
+    except Exception:
+        pass
+    return None
+
+
 def _find_app_browser():
+    """Google Chrome when installed, otherwise Microsoft Edge (always on Windows 10/11)."""
     if sys.platform != "win32":
         return shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("msedge")
-    pf = [os.environ.get(k) for k in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")]
-    rels = [r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe"]
-    for rel in rels:
-        for base in pf:
-            if base and os.path.isfile(os.path.join(base, rel)):
-                return os.path.join(base, rel)
-    return shutil.which("msedge") or shutil.which("chrome")
+    pf = [os.environ.get(k) for k in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")]
+    for exe, rel in (("chrome.exe", r"Google\Chrome\Application\chrome.exe"),
+                     ("msedge.exe", r"Microsoft\Edge\Application\msedge.exe")):
+        found = _app_path(exe) or next((os.path.join(b, rel) for b in pf if b and os.path.isfile(os.path.join(b, rel))), None)
+        if found:
+            return found
+    return shutil.which("chrome") or shutil.which("msedge")
 
 
 def open_window(url):
     exe = _find_app_browser()
     if exe:
-        prof = LOCAL / "window"
+        # its own profile per browser (Chrome and Edge can't share one)
+        prof = LOCAL / ("window-chrome" if "chrome" in os.path.basename(exe).lower() else "window")
         try:
             prof.mkdir(parents=True, exist_ok=True)
             subprocess.Popen([exe, f"--app={url}", f"--user-data-dir={prof}", "--no-first-run",
