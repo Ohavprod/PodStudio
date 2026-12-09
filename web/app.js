@@ -674,6 +674,29 @@ function colMatrix(p, col) {
 }
 const LOOKS = [['', 'ללא', {}], ['warm', 'חם', { tmp: 0.5, sat: 0.1 }], ['cool', 'קר', { tmp: -0.5 }], ['vivid', 'חי', { sat: 0.35, ct: 0.15 }],
   ['matte', 'דהוי', { ct: -0.25, br: 0.05, sat: -0.2 }], ['drama', 'דרמטי', { ct: 0.35, sat: -0.15, br: -0.03 }], ['vintage', 'וינטג׳', { tmp: 0.35, sat: -0.3, ct: -0.1, tint: -0.15 }], ['bw', 'שחור־לבן', { sat: -1, ct: 0.15 }]];
+/* keyframes: c.kf = [{t, x, y, s, op}], t = seconds from the clip's start; linear in between (as on the server).
+   For a podcast clip, s >= 1 zooms the picture in around the point x, y. */
+const KFK = ['x', 'y', 's', 'op'], KFD = { x: 0.5, y: 0.5, s: 1, op: 1 };
+function kfAt(c, T) {
+  const L = (c.kf || []).slice().sort((a, b) => a.t - b.t); if (!L.length) return null;
+  const u = T - c.start, out = {};
+  for (const k of KFK) {
+    const base = c[k] ?? KFD[k], v = L.map(f => [f.t, f[k] ?? base]);
+    if (u <= v[0][0]) out[k] = v[0][1];
+    else if (u >= v[v.length - 1][0]) out[k] = v[v.length - 1][1];
+    else for (let i = 0; i < v.length - 1; i++) if (u >= v[i][0] && u <= v[i + 1][0]) { out[k] = v[i][1] + (v[i + 1][1] - v[i][1]) * (u - v[i][0]) / Math.max(1e-6, v[i + 1][0] - v[i][0]); break; }
+  }
+  return out;
+}
+const effC = (c, T) => c?.kf?.length ? { ...c, ...kfAt(c, T) } : c;
+/* a property change: with keyframes it goes into the keyframe at the playhead (made if needed) */
+function setProp(c, k, v) {
+  if (!c.kf?.length) { c[k] = v; return; }
+  const T = S.player.T, u = r4(Math.max(0, Math.min(clipLen(c), T - c.start)));
+  let f = c.kf.find(x => Math.abs(x.t - u) < 0.04);
+  if (!f) { f = { t: u, ...kfAt(c, T) }; for (const kk of KFK) f[kk] = r4(f[kk]); c.kf.push(f); c.kf.sort((a, b) => a.t - b.t); }
+  f[k] = v;
+}
 /* transitions between V1 clips: clip.tr = {t, d} on the incoming clip. The transition takes d/2 from each side
    of the cut, so nothing moves (same as timeline.transitions on the server) */
 const TRANS = [['fade', 'עמעום'], ['black', 'דרך שחור'], ['white', 'דרך לבן'], ['slide', 'החלקה'], ['wipe', 'ניגוב'], ['zoom', 'זום'], ['circle', 'עיגול'], ['blur', 'טשטוש']];
@@ -762,6 +785,7 @@ class Player {
     if (!this.seq) return this.seek(T);
     this._T = Math.max(0, Math.min(Math.max(0, this.dur - 0.02), T)); this._clk = [performance.now(), this._T];
     this.syncSeq(true); this.frame(true);
+    if (S.tl && clipById(this.p, S.tl.clipSel)?.kf?.length) { clearTimeout(this._kfr); this._kfr = setTimeout(renderClipProps, 150); }
   }
   toggle() { this.playing ? this.pause() : this.play(); }
   play() {
@@ -907,6 +931,16 @@ class Player {
       this._trEls.push([o, i]);
     }
   }
+  /* zoom / pan of a podcast piece (keyframes or a fixed zoom): every camera slot scales around the same point */
+  podZoom() {
+    const c = clipAt(this.p, 'V1', this._T), z = c && c.src === 'pod' ? effC(c, this._T) : null, s = Math.max(1, z?.s ?? 1);
+    for (const sl of Object.values(this.slots)) {
+      const st = sl.slot.style;
+      if (s <= 1.0001) { if (this._pz) { st.scale = ''; st.transformOrigin = ''; } continue; }
+      st.transformOrigin = `${(z.x ?? 0.5) * this.w - sl.slot.offsetLeft}px ${(z.y ?? 0.5) * this.h - sl.slot.offsetTop}px`; st.scale = String(s);
+    }
+    this._pz = s > 1.0001;
+  }
   /* colour look of a clip on a preview element (SVG colour matrix) */
   colorEl(el, c) {
     const on = colOn(c?.col), id = 'cf_' + c?.id;
@@ -920,13 +954,13 @@ class Player {
   }
   /* place a picture / text layer like the export does (timeline.box / text_ass) */
   styleLayer(e) {
-    const c = e.c, sc = Math.min(this.w, this.h) / 1080;
+    const c0 = e.c, c = effC(c0, this._T), sc = Math.min(this.w, this.h) / 1080;
     const key = JSON.stringify([c.x, c.y, c.s, c.op, c.rad, c.fit, c.text, c.font, c.size, c.color, c.bg, this.w, c.col, c.col && this.p.luts?.length]);
     if (key === e.key) return; e.key = key;
     if (c.src === 'text') {
       const inner = e.box.firstChild, sp = inner.firstChild, size = (c.size || 90) * sc, f = fontCSS(c.font || 'Heebo Black');
       Object.assign(e.box.style, { left: (c.x ?? 0.5) * this.w + 'px', top: (c.y ?? 0.5) * this.h + 'px', opacity: c.op ?? 1 });
-      Object.assign(inner.style, { fontFamily: f.fontFamily, fontWeight: f.fontWeight, fontSize: size + 'px', color: c.color || '#fff' });
+      Object.assign(inner.style, { fontFamily: f.fontFamily, fontWeight: f.fontWeight, fontSize: size + 'px', color: c.color || '#fff', scale: c0.kf?.length ? String(c.s) : '' });
       const pad = Math.max(2, size * 0.25), bord = Math.max(1, size * 0.05);
       Object.assign(sp.style, c.bg ? { background: c.bg, padding: `${pad * 0.35}px ${pad}px`, webkitTextStroke: '0', textShadow: 'none' }
         : { background: 'none', padding: '0', webkitTextStroke: `${bord * 2}px #000`, textShadow: 'none' });
@@ -946,7 +980,7 @@ class Player {
       this.el.addEventListener('mousedown', ev => this.stageDown(ev));
     }
     const c = clipById(this.p, S.tl?.clipSel), e = c && this.ext[c.id];
-    const show = e && e.box && e.box.style.display === 'block' && (c.src === 'text' || c.track !== 'V1' || (c.s ?? 1) !== 1 || c.x != null);
+    const show = e && e.box && e.box.style.display === 'block' && (c.src === 'text' || c.track !== 'V1' || (c.s ?? 1) !== 1 || c.x != null || c.kf?.length);
     this.hand.style.display = show ? 'block' : 'none';
     if (!show) return;
     const r0 = this.el.getBoundingClientRect(), r = (c.src === 'text' ? e.box.firstChild : e.box).getBoundingClientRect();
@@ -967,18 +1001,18 @@ class Player {
     }
     if (!c) return;
     ev.preventDefault();
-    const o = { x: c.x ?? 0.5, y: c.y ?? 0.5, s: c.s ?? 1, size: c.size || 90 };
+    const ce = effC(c, this._T), o = { x: ce.x ?? 0.5, y: ce.y ?? 0.5, s: ce.s ?? 1, size: c.size || 90 };
     const cx = r0.left + o.x * this.w, cy = r0.top + o.y * this.h, d0 = Math.hypot(px - cx, py - cy) || 1;
     let moved = false;
     const move = e2 => {
       if (!moved) { if (Math.hypot(e2.clientX - px, e2.clientY - py) < 3) return; pushUndo(); moved = true; }
       if (corner) {
         const k = Math.max(0.05, Math.hypot(e2.clientX - cx, e2.clientY - cy) / d0);
-        if (c.src === 'text') c.size = Math.round(Math.max(12, Math.min(400, o.size * k))); else c.s = r4(Math.max(0.05, Math.min(3, o.s * k)));
+        if (c.src === 'text' && !c.kf?.length) c.size = Math.round(Math.max(12, Math.min(400, o.size * k))); else setProp(c, 's', r4(Math.max(0.05, Math.min(3, o.s * k))));
       } else {
         let x = o.x + (e2.clientX - px) / this.w, y = o.y + (e2.clientY - py) / this.h;
         if (Math.abs(x - 0.5) < 0.012) x = 0.5; if (Math.abs(y - 0.5) < 0.012) y = 0.5;
-        c.x = r4(Math.max(-0.5, Math.min(1.5, x))); c.y = r4(Math.max(-0.5, Math.min(1.5, y)));
+        setProp(c, 'x', r4(Math.max(-0.5, Math.min(1.5, x)))); setProp(c, 'y', r4(Math.max(-0.5, Math.min(1.5, y))));
       }
       this.syncSeq(false); this.updHandle();
     };
@@ -1008,7 +1042,7 @@ class Player {
     if (force || key !== this.lastKey) { this.layoutShot(seg); this.lastKey = key; }
     if (this.playing && !this.audioOnly && pod && now - this.lastHeavy > 250) { this.lastHeavy = now; for (const s of Object.values(this.slots)) this.syncVid(s, t); }
     if (this.seq && this._playing) this.syncSeq(false);
-    if (this.seq) { this.updHandle(); this.applyTr(); }
+    if (this.seq) { this.podZoom(); this.updHandle(); this.applyTr(); }
     this.drawSub(pod ? t : -1);
     this.drawGfx(t, pod);
     for (const cb of this.cbs) cb(t);
@@ -1668,6 +1702,16 @@ class Timeline {
       }
       if (k.start > 0.001) { c.fillStyle = COL.lane; c.fillRect(Math.round(xa) - 1, TL.shotY - 2, 2, TL.shotH + 4); }
     }
+    // keyframes
+    for (const r of TL.rows) for (const k of tlOf(p).clips) {
+      if (k.track !== r.id || !k.kf?.length) continue;
+      for (const f of k.kf) {
+        const x = this.X(k.start + f.t), y = r.y + (r.main ? 26 : r.h - 9);
+        if (x < -6 || x > W + 6) continue;
+        c.fillStyle = '#fff'; c.strokeStyle = '#10140a'; c.lineWidth = 1.5;
+        c.beginPath(); c.moveTo(x, y - 5); c.lineTo(x + 5, y); c.lineTo(x, y + 5); c.lineTo(x - 5, y); c.closePath(); c.stroke(); c.fill();
+      }
+    }
     // transitions on the main track
     const v1r = TL.rows.find(r => r.main);
     for (const x of tlTrans(p)) {
@@ -1994,7 +2038,7 @@ function renderClipProps() {
   const { kind, name, it } = clipInfo(p, c), pod = kind === 'pod', aud = pod || it?.has_audio, layer = kind === 'video' || kind === 'image';
   const canSp = !c.frz && (pod || kind === 'video' || kind === 'audio');
   const hasPrev = c.track === 'V1' && tlV1(p).indexOf(c) > 0;
-  const pic = pod || kind === 'video' || kind === 'image';
+  const pic = pod || kind === 'video' || kind === 'image', ce = effC(c, S.player.T);
   const csl = (k, label) => sl('col.' + k, label, -1, 1, 0.01, c.col?.[k] || 0, v => Math.round(v * 100));
   const sl = (id, label, min, max, step, val, fmt) => `<div class="prop"><label>${label}</label><input type="range" min="${min}" max="${max}" step="${step}" value="${val}" data-cp="${id}"><span class="v" data-cpv="${id}">${fmt(val)}</span></div>`;
   const pct = v => Math.round(v * 100) + '%';
@@ -2006,15 +2050,23 @@ function renderClipProps() {
       <div class="prop chk"><label>צבע</label>${colorCtl('color', c.color || '#ffffff')}</div>
       <div class="prop chk"><label>רקע</label>${colorCtl('bg', c.bg || '', ['', '#000000', '#16223d', '#FFFFFF', '#c6f432', '#FFD84D', '#FF6B4A'])}</div>` : ''}
     ${layer ? `<div class="prop"><label>במסך</label><div class="segc" id="cFit" style="grid-column:2/-1"><button data-v="fit" class="${c.fit !== 'fill' ? 'on' : ''}">התאמה</button><button data-v="fill" class="${c.fit === 'fill' ? 'on' : ''}">מילוי</button></div></div>
-      ${sl('s', 'גודל', 0.1, 1.5, 0.01, c.s ?? 1, pct)}` : ''}
+      ${sl('s', 'גודל', 0.1, 1.5, 0.01, ce.s ?? 1, pct)}` : ''}
     ${layer || kind === 'text' ? `<div class="prop"><label>מיקום</label><div class="segc pos5" id="cPos" style="grid-column:2/-1" title="מקום מהיר. אפשר גם לגרור על התצוגה">
         <button data-pos="ts" title="למעלה מימין">↗</button><button data-pos="te" title="למעלה משמאל">↖</button><button data-pos="c" title="${layer ? 'מסך מלא' : 'במרכז'}">${layer ? 'מלא' : 'מרכז'}</button><button data-pos="bs" title="למטה מימין">↘</button><button data-pos="be" title="למטה משמאל">↙</button></div></div>
-      ${sl('op', 'שקיפות', 0.05, 1, 0.01, c.op ?? 1, pct)}${layer ? sl('rad', 'עיגול פינות', 0, 120, 1, c.rad || 0, v => Math.round(v)) : ''}
+      ${sl('op', 'שקיפות', 0.05, 1, 0.01, ce.op ?? 1, pct)}${layer ? sl('rad', 'עיגול פינות', 0, 120, 1, c.rad || 0, v => Math.round(v)) : ''}
       <div class="note" style="margin:2px 0 6px">גוררים את השכבה על התצוגה כדי להזיז אותה, ואת הפינה כדי לשנות גודל.</div>` : ''}
     ${canSp ? `<div class="prop"><label>מהירות ×</label><div class="segc spd" id="cSp" dir="ltr" style="grid-column:2/-1">${[0.25, 0.5, 1, 2, 4].map(v => `<button data-sp="${v}" class="${Math.abs(clipSp(c) - v) < 1e-3 ? 'on' : ''}">${v}</button>`).join('')}</div></div>
       ${sl('sp', 'מותאם', 0.1, 4, 0.05, clipSp(c), v => (+v).toFixed(2) + '×')}` : ''}
     ${hasPrev ? `<div id="cTrSec"><div class="sublbl">מעבר מהקליפ הקודם</div><div class="trg">${[['', 'חיתוך']].concat(TRANS).map(([k, l]) => `<button data-tr="${k}" class="${(c.tr?.t || '') === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       ${c.tr ? sl('trd', 'משך (שנ׳)', 0.2, 2, 0.05, c.tr.d || 0.5, v => (+v).toFixed(2)) : ''}</div>` : ''}
+    ${pic || kind === 'text' ? `<div id="cKfSec"><div class="sublbl">אנימציה ${c.kf?.length ? `<span class="dim">· ${c.kf.length} נקודות</span>` : ''}</div>
+      ${pod ? `${sl('s', 'זום', 1, 3, 0.01, ce.s ?? 1, pct)}${sl('x', 'מרכז אופקי', 0, 1, 0.01, ce.x ?? 0.5, pct)}${sl('y', 'מרכז אנכי', 0, 1, 0.01, ce.y ?? 0.5, pct)}` : ''}
+      <div class="row" style="gap:6px;flex-wrap:wrap;margin:4px 0 6px">
+        <button class="btn sm" id="kAdd" title="שומר את המיקום, הגודל והשקיפות כרגע כנקודת אנימציה">◆ נקודה כאן</button>
+        ${c.kf?.length ? `<button class="btn sm ghost" id="kPrev" title="הנקודה הקודמת">‹</button><button class="btn sm ghost" id="kNext" title="הנקודה הבאה">›</button><button class="btn sm ghost" id="kDel" title="מוחק את הנקודה שבנקודת הניגון">מחיקת נקודה</button><button class="btn sm ghost" id="kClr">ניקוי</button>` : ''}
+      </div>
+      <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:6px"><button class="btn sm ghost" data-kfp="in">זום פנימה</button><button class="btn sm ghost" data-kfp="out">זום החוצה</button>${kind === 'text' ? '<button class="btn sm ghost" data-kfp="pop">הופעה</button>' : '<button class="btn sm ghost" data-kfp="pan">תנועה</button>'}</div>
+      <div class="note" style="margin:0 0 8px">אחרי שיש נקודה אחת, כל שינוי של מיקום, גודל או שקיפות (גם בגרירה על התצוגה) נשמר כנקודה בזמן הנוכחי.</div></div>` : ''}
     ${pic ? `<div id="cColSec"><div class="sublbl">צבע</div><div class="trg looks">${LOOKS.map(([k, l]) => `<button data-look="${k}" class="${(c.col?.look || '') === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       ${csl('br', 'בהירות')}${csl('ct', 'ניגודיות')}${csl('sat', 'רוויה')}${csl('tmp', 'טמפרטורה')}${csl('tint', 'גוון')}
       <div class="prop"><label>LUT</label><select id="cLut" style="grid-column:2/-1"><option value="">ללא</option>${(p.luts || []).map(l => `<option value="${l.id}" ${c.col?.lut === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}<option value="+">ייבוא קובץ ‎.cube‎…</option></select></div>
@@ -2031,6 +2083,7 @@ function renderClipProps() {
       const k = r.dataset.cp;
       if (k === 'sp') { setSpeed(c, +r.value); tlNorm(p); S.player.seqChanged(); S.tl.resize(); updTlInfo(); $('[data-cpv="sp"]', box).textContent = spLabel(c) || '1×'; $$('#cSp button').forEach(b => b.classList.toggle('on', Math.abs(clipSp(c) - b.dataset.sp) < 1e-3)); saveTL(); return; }
       if (k.startsWith('col.')) { const kk = k.slice(4); c.col = { ...(c.col || {}), [kk]: r4(+r.value) }; if (kk !== 'li') delete c.col.look; $(`[data-cpv="${k}"]`, box).textContent = kk === 'li' ? pct(+r.value) : Math.round(r.value * 100); $$('[data-look]', box).forEach(b => b.classList.toggle('on', (c.col.look || '') === b.dataset.look)); live(); return; }
+      if (KFK.includes(k)) { setProp(c, k, +r.value); $(`[data-cpv="${k}"]`, box).textContent = pct(+r.value); live(); return; }
       if (k === 'trd') { c.tr.d = r4(+r.value); $('[data-cpv="trd"]', box).textContent = (+r.value).toFixed(2); live(); return; }
       c[k] = +r.value; $(`[data-cpv="${k}"]`, box).textContent = k === 'size' || k === 'rad' ? Math.round(r.value) : pct(+r.value); live(); };
   });
@@ -2044,6 +2097,22 @@ function renderClipProps() {
     bindColors(box, (k, v) => tlEdit(() => { c[k] = v; }));
   }
   $$('[data-tr]', box).forEach(b => b.onclick = () => { tlEdit(() => { if (!b.dataset.tr) c.tr = undefined; else c.tr = { t: b.dataset.tr, d: c.tr?.d || 0.6 }; }); if (b.dataset.tr) previewTr(c); });
+  if ($('#kAdd')) {
+    const u = () => r4(Math.max(0, Math.min(clipLen(c), S.player.T - c.start)));
+    $('#kAdd').onclick = () => tlEdit(() => { const e = effC(c, S.player.T), f = { t: u() }; for (const k of KFK) f[k] = r4(e[k] ?? KFD[k]); c.kf = (c.kf || []).filter(x => Math.abs(x.t - f.t) >= 0.04).concat(f).sort((a, b) => a.t - b.t); });
+    const jump = d => { const L = (c.kf || []).map(f => c.start + f.t).sort((a, b) => a - b), T = S.player.T; const t = d > 0 ? L.find(x => x > T + 0.02) : L.reverse().find(x => x < T - 0.02); if (t != null) { S.player.seekT(t); renderClipProps(); } };
+    if ($('#kPrev')) { $('#kPrev').onclick = () => jump(-1); $('#kNext').onclick = () => jump(1); }
+    if ($('#kDel')) $('#kDel').onclick = () => tlEdit(() => { const v = u(), n = c.kf.length; c.kf = c.kf.filter(x => Math.abs(x.t - v) >= 0.04); if (c.kf.length === n) toast('אין נקודה בנקודת הניגון'); if (!c.kf.length) c.kf = undefined; });
+    if ($('#kClr')) $('#kClr').onclick = () => tlEdit(() => { c.kf = undefined; });
+    $$('[data-kfp]', box).forEach(b => b.onclick = () => tlEdit(() => {
+      const L = r4(clipLen(c)), e0 = { x: c.x ?? 0.5, y: c.y ?? 0.5, s: c.s ?? 1, op: c.op ?? 1 }, s0 = pod ? 1 : e0.s, v = b.dataset.kfp;
+      const A = { t: 0, ...e0, s: s0 }, B = { t: L, ...e0, s: s0 };
+      if (v === 'in') B.s = r4(s0 * (pod ? 1.3 : 1.25)); else if (v === 'out') A.s = r4(s0 * (pod ? 1.3 : 1.25));
+      else if (v === 'pop') { A.s = r4(s0 * 0.6); A.op = 0; B.t = Math.min(0.5, L); }
+      else { A.x = r4(e0.x - 0.06); B.x = r4(e0.x + 0.06); if (pod) { A.s = B.s = 1.2; } }
+      c.kf = [A, B];
+    }));
+  }
   if (pic) {
     const keepLut = () => c.col?.lut ? { lut: c.col.lut, li: c.col.li ?? 1 } : {};
     $$('[data-look]', box).forEach(b => b.onclick = () => tlEdit(() => { const L = LOOKS.find(x => x[0] === b.dataset.look); c.col = { ...keepLut(), ...L[2], ...(L[0] ? { look: L[0] } : {}) }; if (!colOn(c.col)) c.col = undefined; }));
