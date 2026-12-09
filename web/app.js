@@ -1263,6 +1263,7 @@ class Player {
     if (!this.hand) {
       this.hand = document.createElement('div'); this.hand.className = 'tfh'; this.hand.innerHTML = '<i class="hz"></i>'; this.el.appendChild(this.hand);
       this.el.addEventListener('mousedown', ev => this.stageDown(ev));
+      this.el.addEventListener('wheel', ev => this.camWheel(ev), { passive: false });
     }
     const c = clipById(this.p, S.tl?.clipSel), e = c && this.ext[c.id];
     const show = e && e.box && e.box.style.display === 'block' && (c.src === 'text' || c.track !== 'V1' || (c.s ?? 1) !== 1 || c.x != null || c.kf?.length);
@@ -1288,7 +1289,11 @@ class Player {
     if (!corner) {
       const hits = Object.values(this.ext).filter(e => e.box && e.box.style.display === 'block' && inside(e)).sort((a, b) => (+b.box.style.zIndex + (b.c.src === 'text' ? 100 : 0)) - (+a.box.style.zIndex + (a.c.src === 'text' ? 100 : 0)));
       if (!(c && hits.some(e => e.c === c))) c = hits[0]?.c;
-      if (!c || (c.track === 'V1' && c.src !== 'text' && (c.s ?? 1) === 1 && c.x == null)) { if (S.tl.clipSel && !c) S.tl.selClip(null); return; }
+      if (!c || (c.track === 'V1' && c.src !== 'text' && (c.s ?? 1) === 1 && c.x == null)) {
+        if (S.tl.clipSel && !c) S.tl.selClip(null);
+        if ((!c || c.src === 'pod') && this.inPod()) this.camPan(ev);
+        return;
+      }
       if (S.tl.clipSel !== c.id) S.tl.selClip(c.id);
     }
     if (!c) return;
@@ -1311,6 +1316,39 @@ class Player {
     const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); if (moved) { saveTL(); renderClipProps(); } };
     addEventListener('mousemove', move); addEventListener('mouseup', up);
   }
+  /* the podcast camera under the mouse (full shot or one half of a split) */
+  camAt(px, py) {
+    return Object.values(this.slots).find(s => { if (s.slot.style.display !== 'block') return false; const r = s.slot.getBoundingClientRect(); return px >= r.left && px <= r.right && py >= r.top && py <= r.bottom; });
+  }
+  /* drag the picture to move the camera's crop (fx/fy: 0..1 of the spare room around the frame) */
+  camPan(ev) {
+    const s = this.camAt(ev.clientX, ev.clientY); if (!s || !s.v.videoWidth) return;
+    ev.preventDefault();
+    const c = this.p.cameras.find(x => x.id === s.c.id) || s.c, sr = s.slot.getBoundingClientRect(), va = s.v.videoWidth / s.v.videoHeight;
+    const seg = segAt(this.p.segments, this.t), z = (c.cz || 1) * (seg?.zoom && seg.shot === c.id ? this.p.settings.zoom : 1);
+    const cw = Math.max(sr.width, sr.height * va) * z, ch = Math.max(sr.height, sr.width / va) * z;
+    const spX = cw - sr.width, spY = ch - sr.height;
+    if (spX < 2 && spY < 2) { toast('התמונה כבר מלאה ואין לאן להזיז. מגלגלים את העכבר על הווידאו כדי להגדיל, ואז גוררים', 4000); return; }
+    const x0 = ev.clientX, y0 = ev.clientY, f0 = { x: c.fx ?? 0.5, y: c.fy ?? 0.4 };
+    this.el.classList.add('campan');
+    const move = e => {
+      if (spX >= 2) c.fx = r4(Math.max(0, Math.min(1, f0.x - (e.clientX - x0) / spX)));
+      if (spY >= 2) c.fy = r4(Math.max(0, Math.min(1, f0.y - (e.clientY - y0) / spY)));
+      c.face = null; s.c = c; this.layoutShot(segAt(this.p.segments, this.t));
+    };
+    const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); this.el.classList.remove('campan'); camSave(c); };
+    addEventListener('mousemove', move); addEventListener('mouseup', up);
+  }
+  camWheel(ev) {
+    if (!S.tl || !this.inPod()) return;
+    const c0 = clipById(this.p, S.tl.clipSel); if (c0 && c0.src !== 'pod') return;
+    const s = this.camAt(ev.clientX, ev.clientY); if (!s) return;
+    ev.preventDefault();
+    const c = this.p.cameras.find(x => x.id === s.c.id) || s.c;
+    c.cz = r4(Math.max(1, Math.min(3, (c.cz || 1) * Math.exp(-ev.deltaY * 0.0015)))); if (c.cz < 1.005) c.cz = 1;
+    c.face = null; s.c = c; this.layoutShot(segAt(this.p.segments, this.t));
+    clearTimeout(this._czT); this._czT = setTimeout(() => camSave(c), 350);
+  }
   layoutShot(seg) {
     const p = this.p, set = p.settings;
     for (const s of Object.values(this.slots)) s.slot.style.display = 'none';
@@ -1323,7 +1361,8 @@ class Player {
         const r = faceCover(s.slot.clientWidth, s.slot.clientHeight, s.v.videoWidth, s.v.videoHeight, s.c.face);
         s.v.style.objectPosition = r.pos; s.v.style.transformOrigin = r.origin;
       }
-      s.v.style.transform = zoom ? `scale(${set.zoom})` : '';
+      const z = (s.c.cz || 1) * (zoom ? set.zoom : 1);
+      s.v.style.transform = z !== 1 ? `scale(${z})` : '';
     };
     if (seg.shot === 'split') {
       const cams = splitCams(p), n = cams.length;
@@ -1514,6 +1553,10 @@ function presetCard([id, label, v], set, sp) {
   return `<button class="pcard ${set.sub_preset === id ? 'on' : ''}" data-preset="${id}"><div class="pv"><span style="${st}">${look.html}</span></div><b>${label}</b></button>`;
 }
 
+function camSave(c) {
+  saveP({ cameras: [{ id: c.id, fx: c.fx ?? 0.5, fy: c.fy ?? 0.4, cz: c.cz || 1, face: c.face || null }] });
+  $$(`[data-focus="${c.id}"]`).forEach(r => { const v = r.dataset.k === 'cz' ? (c.cz || 1) : (c[r.dataset.k] ?? (r.dataset.k === 'fx' ? 0.5 : 0.4)); r.value = v; r.nextElementSibling.textContent = Math.round(v * 100) + '%'; });
+}
 function segAt(segs, t) {
   let lo = 0, hi = segs.length - 1;
   while (lo <= hi) { const m = (lo + hi) >> 1; if (segs[m].end <= t) lo = m + 1; else if (segs[m].start > t) hi = m - 1; else return segs[m]; }
@@ -3345,7 +3388,9 @@ function editTab() {
         <div class="note" id="faceCamsSt" style="margin:6px 0 4px">מוצא את הפנים בכל מצלמה ומרכז את החיתוך עליהן, בכל פורמט ובכל תקריב. הזזת הסליידרים חוזרת למיקוד ידני.</div>
         ${p.cameras.map(c => `<div style="font-weight:700;font-size:calc(12px*var(--fk));margin:6px 0 2px">${esc(c.name)}${c.face ? ' <span class="dim" style="font-weight:400">· לפי פנים ✓</span>' : ''}</div>
         <div class="prop"><label>אופקי</label><input type="range" min="0" max="1" step="0.01" value="${c.fx ?? 0.5}" data-focus="${c.id}" data-k="fx"><span class="v">${Math.round((c.fx ?? 0.5) * 100)}%</span></div>
-        <div class="prop"><label>אנכי</label><input type="range" min="0" max="1" step="0.01" value="${c.fy ?? 0.4}" data-focus="${c.id}" data-k="fy"><span class="v">${Math.round((c.fy ?? 0.4) * 100)}%</span></div>`).join('')}</div></details>
+        <div class="prop"><label>אנכי</label><input type="range" min="0" max="1" step="0.01" value="${c.fy ?? 0.4}" data-focus="${c.id}" data-k="fy"><span class="v">${Math.round((c.fy ?? 0.4) * 100)}%</span></div>
+        <div class="prop"><label>הגדלה</label><input type="range" min="1" max="3" step="0.01" value="${c.cz || 1}" data-focus="${c.id}" data-k="cz"><span class="v">${Math.round((c.cz || 1) * 100)}%</span></div>`).join('')}
+        <div class="note" style="margin-top:8px">אפשר גם ישר על הווידאו: גוררים את התמונה כדי להזיז אותה, ומגלגלים את העכבר כדי להגדיל או להקטין.</div></div></details>
       <details class="sec" ${S.openClean ? 'open' : ''} ${pod ? '' : 'hidden'} id="cleanSec"><summary>ניקוי סאונד</summary><div class="in">
         ${chk('clean_on', 'ניקוי פעיל')}
         ${prop('clean_nr', 'הפחתת רעש (hiss)', 0, 30, 1, v => v + 'dB')}
@@ -3410,7 +3455,7 @@ function editTab() {
   if ($('#swapBtn')) $('#swapBtn').onclick = swapSpeakers;
   $$('[data-focus]').forEach(r => r.oninput = () => {
     const c = p.cameras.find(c => c.id === r.dataset.focus); c[r.dataset.k] = +r.value; r.nextElementSibling.textContent = Math.round(r.value * 100) + '%'; c.face = null; S.player.lastKey = ''; S.player.frame(true);
-    saveP({ cameras: [{ id: c.id, fx: c.fx ?? 0.5, fy: c.fy ?? 0.4, face: null }] });
+    saveP({ cameras: [{ id: c.id, fx: c.fx ?? 0.5, fy: c.fy ?? 0.4, cz: c.cz || 1, face: null }] });
   });
   $('#focSec').ontoggle = e => { S.focOpen = e.target.open; };
   $('#faceCams').onclick = async () => {

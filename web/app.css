@@ -556,3 +556,4 @@ body.popout #view{padding:0}
 .modal .mb .chkl input{width:auto;margin:0}
 .modal .mb .fld{margin-bottom:10px}
 .modal .mb textarea{height:auto;padding:6px 8px;line-height:1.5}
+.stage.campan,.stage.campan *{cursor:grabbing!important}
