@@ -462,3 +462,15 @@ body.popout #view{padding:0}
 .tltools{display:flex;align-items:center;gap:2px;margin-inline-start:12px}
 .tltools .btn{font-weight:500}
 .tltools .sep{width:1px;height:18px;background:var(--line2);margin:0 6px}
+
+/* ---------- layers: picture in picture + free text (1.12) ---------- */
+.stage .clipl{overflow:hidden}
+.stage .cliptx{position:absolute;transform:translate(-50%,-50%);display:none;pointer-events:none}
+.stage .cliptx>div{white-space:pre;text-align:center;direction:rtl;line-height:1.46875;width:max-content}
+.stage .cliptx span{-webkit-box-decoration-break:clone;box-decoration-break:clone;paint-order:stroke fill}
+.stage .tfh{position:absolute;z-index:45;display:none;outline:1.5px solid var(--acc);outline-offset:1px;border-radius:3px;cursor:move;box-shadow:0 0 0 9999px #0000}
+.stage .tfh .hz{position:absolute;left:-7px;bottom:-7px;width:13px;height:13px;background:var(--acc);border:2px solid #000;border-radius:5px;cursor:nesw-resize}
+.ctext{width:100%;resize:vertical;background:var(--bg0);border:1px solid var(--line2);border-radius:10px;padding:6px 10px;color:var(--text);margin-bottom:8px;font-weight:600}
+.ctext:focus{outline:none;border-color:var(--acc)}
+.segc.pos5 button{padding:0;min-width:0}
+.colctl .sw[data-c=""]{background:linear-gradient(135deg,transparent 45%,#ff6b4a 45% 55%,transparent 55%),var(--bg0)!important;border:1px solid var(--line2)}

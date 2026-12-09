@@ -5,7 +5,9 @@ Project JSON:
   library  : [{id, file, name, kind: video|image|audio, duration, width, height, has_audio, proxy, thumb}]
   timeline : None (not edited yet: the whole synced podcast is one clip on V1) or
              {tracks: [{id, kind: video|audio, muted, hidden}],
-              clips:  [{id, track, src: "pod" | library id, start, in, out, vol, fit}]}
+              clips:  [{id, track, src: "pod" | "text" | library id, start, in, out, vol, fit,
+                        x, y, s, op, rad,                      # picture-in-picture / layer placement
+                        text, font, size, color, bg}]}         # src "text": a free text layer
 A "pod" clip is a range [in, out) of the synced podcast (master time), with its camera cuts, subtitles,
 graphics and cleaned mix. Everything else is a file from the library. Times are seconds.
 """
@@ -15,6 +17,7 @@ from . import store, media, loudness, subtitles, graphics
 
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
 IMAGE_LEN = 5.0
+RLM = "\u200f"  # keeps Hebrew lines right-to-left in libass
 
 
 def new_id():
@@ -55,7 +58,10 @@ def get(p):
         c = dict(c)
         if c.get("track") not in ids:
             continue
-        if c["src"] == "pod":
+        if c["src"] == "text":
+            if c["track"] == "V1":
+                continue
+        elif c["src"] == "pod":
             if pd <= 0:
                 continue
             c["in"] = max(0.0, min(float(c["in"]), pd))
@@ -130,12 +136,91 @@ def _cut(c, T0, T1):
     return a - T0, c["in"] + (a - c["start"]), b - a
 
 
-def _fit(W, H, how):
-    if how == "fill":
-        return (f"scale={W}:{H}:force_original_aspect_ratio=increase:force_divisible_by=2,"
-                f"crop={W}:{H},setsar=1")
-    return (f"scale={W}:{H}:force_original_aspect_ratio=decrease:force_divisible_by=2,format=rgba,"
-            f"pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black@0,setsar=1")
+def tf(c):
+    """Placement of a picture layer: centre (x, y as fractions of the frame), size s (1 = fits the frame),
+    opacity op, corner radius rad (px at 1080)."""
+    return {"x": float(c.get("x", 0.5)), "y": float(c.get("y", 0.5)), "s": max(0.02, float(c.get("s", 1))),
+            "op": max(0.0, min(1.0, float(c.get("op", 1)))), "rad": max(0.0, float(c.get("rad", 0)))}
+
+
+def box(W, H, c, it):
+    """(w, h, left, top) of a picture clip in a W x H frame. fit: the whole picture inside the box;
+    fill: the box has the frame's shape and the picture covers it."""
+    t = tf(c)
+    iw, ih = float(it.get("width") or W), float(it.get("height") or H)
+    if (c.get("fit") or "fit") == "fill":
+        bw, bh = W * t["s"], H * t["s"]
+    else:
+        k = min(W / iw, H / ih) * t["s"]
+        bw, bh = iw * k, ih * k
+    bw, bh = max(2, int(round(bw / 2)) * 2), max(2, int(round(bh / 2)) * 2)
+    return bw, bh, int(round(t["x"] * W - bw / 2)), int(round(t["y"] * H - bh / 2))
+
+
+def _visual(W, H, c, it):
+    """Filter chain that turns a picture clip into its layer (scaled, cropped, rounded, see-through) and
+    where to overlay it: (chain, left, top)."""
+    t = tf(c)
+    bw, bh, X, Y = box(W, H, c, it)
+    f = (f"scale={bw}:{bh}:force_original_aspect_ratio=increase:force_divisible_by=2,crop={bw}:{bh},"
+         f"setsar=1,format=rgba")
+    R = t["rad"] * min(W, H) / 1080
+    if R >= 1:
+        R = min(R, bw / 2, bh / 2)
+        f += (f",geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(gt(hypot(max(0,max({R:.1f}-X,X-W+1+{R:.1f})),"
+              f"max(0,max({R:.1f}-Y,Y-H+1+{R:.1f}))),{R:.1f}),0,alpha(X,Y))'")
+    if t["op"] < 0.999:
+        f += f",colorchannelmixer=aa={t['op']:.3f}"
+    return f, X, Y
+
+
+def _ass_c(hexc, alpha=0):
+    h = (hexc or "#ffffff").lstrip("#")
+    return f"&H{alpha:02X}{h[4:6]}{h[2:4]}{h[0:2]}".upper()
+
+
+def text_ass(p, tl, W, H, T0, T1, hidden):
+    """libass file with the free text layers in [T0, T1) (times relative to T0), or None."""
+    from . import fonts
+    sc = min(W, H) / 1080
+    ev = []
+    for c in tl["clips"]:
+        if c["src"] != "text" or c["track"] in hidden:
+            continue
+        part = _cut(c, T0, T1)
+        if not part:
+            continue
+        rel, _, length = part
+        font = c.get("font") or "Heebo Black"
+        size = float(c.get("size") or 90) * sc
+        t = tf(c)
+        x, y = t["x"] * W, t["y"] * H
+        txt = str(c.get("text") or "").replace("{", "(").replace("}", ")").replace(chr(92), "/")
+        txt = (chr(92) + "N").join(RLM + ln + RLM for ln in txt.split(chr(10)))
+        bg = c.get("bg") or ""
+        style = "TBox" if bg else "TPlain"
+        tags = (f"\\an5\\pos({x:.1f},{y:.1f})\\fn{font}\\fs{size * fonts.font_k(font):.1f}"
+                f"\\c{_ass_c(c.get('color') or '#ffffff')}")
+        if bg:
+            tags += f"\\3c{_ass_c(bg)}\\bord{max(2.0, size * 0.25):.1f}"
+        else:
+            tags += f"\\bord{max(1.0, size * 0.05):.1f}"
+        if t["op"] < 0.999:
+            a = f"{int(round((1 - t['op']) * 255)):02X}"
+            tags += f"\\1a&H{a}&\\3a&H{a}&"
+        a, b = subtitles._ts_ass(rel), subtitles._ts_ass(rel + length)
+        ev.append(f"Dialogue: 3,{a},{b},{style},,0,0,0,,{{{tags}\\fad(150,150)}}{txt}")
+    if not ev:
+        return None
+    head = ("[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\n"
+            f"PlayResX: {W}\nPlayResY: {H}\n\n[V4+ Styles]\n"
+            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
+            "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, "
+            "Alignment, MarginL, MarginR, MarginV, Encoding\n"
+            "Style: TPlain,Heebo Black,60,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,3,0,5,0,0,0,-1\n"
+            "Style: TBox,Heebo Black,60,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,3,10,0,5,0,0,0,-1\n"
+            "\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n")
+    return head + "\n".join(ev) + "\n"
 
 
 def _input(p, c, src_in, length):
@@ -164,6 +249,8 @@ def build_audio(p, out_wav, T0=0.0, T1=None, progress=lambda f: None, cancel=Non
         if not part:
             continue
         rel, src_in, length = part
+        if c["src"] == "text":
+            continue
         if c["src"] == "pod":
             if not mix.exists():
                 continue
@@ -267,9 +354,12 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
             else:
                 a, it = _input(p, c, src_in, length)
                 i = add(a)
-                fc.append(f"[{i}:v]{_fit(W, H, c.get('fit') or 'fit')},fps={fps},"
-                          f"format=yuv420p,setsar=1,setpts=PTS-STARTPTS,"
-                          f"tpad=stop_mode=clone:stop_duration={length:.4f},trim=0:{length:.4f}[{lab}]")
+                vf, X, Y = _visual(W, H, c, it)
+                fc.append(f"[{i}:v]{vf},fps={fps},setpts=PTS-STARTPTS,"
+                          f"tpad=stop_mode=clone:stop_duration={length:.4f}[{lab}l]")
+                fc.append(f"color=c=black:s={W}x{H}:r={fps}:d={length:.4f}[{lab}b]")
+                fc.append(f"[{lab}b][{lab}l]overlay=x={X}:y={Y}:eof_action=repeat:format=auto,"
+                          f"format=yuv420p,setsar=1,trim=0:{length:.4f},setpts=PTS-STARTPTS[{lab}]")
             parts.append(f"[{lab}]")
         main_len = sum(x[2] for _, x in main)
         if parts:
@@ -288,17 +378,31 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
         for tid in vtracks:
             for c in [c for c in tl["clips"] if c["track"] == tid]:
                 part = _cut(c, T0, T1)
-                if not part or c["src"] == "pod":
+                if not part or c["src"] in ("pod", "text"):
                     continue
                 rel, src_in, length = part
                 a, it = _input(p, c, src_in, length)
                 i = add(a)
-                fc.append(f"[{i}:v]{_fit(W, H, c.get('fit') or 'fit')},fps={fps},"
-                          f"setpts=PTS-STARTPTS+{rel:.4f}/TB[ov{k}]")
-                fc.append(f"[{vlast}][ov{k}]overlay=eof_action=pass:format=auto:"
+                vf, X, Y = _visual(W, H, c, it)
+                fc.append(f"[{i}:v]{vf},fps={fps},setpts=PTS-STARTPTS+{rel:.4f}/TB[ov{k}]")
+                fc.append(f"[{vlast}][ov{k}]overlay=x={X}:y={Y}:eof_action=pass:format=auto:"
                           f"enable='between(t,{rel:.4f},{rel + length:.4f})'[vo{k}]")
                 vlast = f"vo{k}"
                 k += 1
+        # free text layers (libass, like the subtitles)
+        ass = text_ass(p, tl, W, H, T0, T1, hidden)
+        if ass:
+            import shutil
+            from . import fonts as _fonts
+            fdir = cache / "fonts"
+            if not fdir.exists() or len(list(fdir.glob("*.ttf"))) < len(list(R.FONTS.glob("*.ttf"))):
+                shutil.copytree(R.FONTS, fdir, dirs_exist_ok=True)
+            _fonts.copy_to(fdir)
+            af = cache / f"text_{tag}.ass"
+            temps.append(af)
+            af.write_text(ass, "utf-8")
+            fc.append(f"[{vlast}]ass={af.name}:fontsdir=fonts[vtx]")
+            vlast = "vtx"
         # logo on top of everything
         logo = s.get("logo_file")
         lpath = store.path(p["id"], logo) if logo else None
