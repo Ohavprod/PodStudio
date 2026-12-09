@@ -35,7 +35,7 @@ jobs:
           fi
           # on main, only spend a Windows build on a version that still needs publishing
           BUILD=true
-          if [ "${{ github.event_name }}" = "push" ] && [ "$PUBLISH" = "false" ]; then BUILD=false; fi
+          if [ "${{ github.ref }}" = "refs/heads/main" ] && [ "$PUBLISH" = "false" ]; then BUILD=false; fi
           echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"; echo "build=$BUILD" >> "$GITHUB_OUTPUT"
           echo "version $V, build: $BUILD, publish: $PUBLISH"
   build:
