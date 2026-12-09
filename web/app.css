@@ -587,3 +587,7 @@ tr.miss .thumb{display:grid;place-items:center;color:#ff8a8d;background:#e5484d1
 .lsh{display:flex;align-items:center;gap:6px;padding:8px 10px 4px;font-weight:700;font-size:calc(12px*var(--fk));color:var(--mute)}
 .lsh .icon{width:14px;height:14px}
 #lib .lsh{padding:4px 2px}
+
+.tbl.stor td{vertical-align:middle}
+.tbl.stor .mono{white-space:nowrap}
+.modal.storm{width:min(820px,94vw);max-width:none}

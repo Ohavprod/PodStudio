@@ -393,6 +393,151 @@ async def upload(pid: str, kind: str, file: UploadFile = File(...)):
         raise HTTPException(400, f"לא הצלחתי לקרוא את הקובץ {file.filename}: {e}")
 
 
+_LAST_DIR = {"dir": None}
+
+
+@app.post("/api/projects/{pid}/import_pick")
+async def import_pick(pid: str, req: Request):
+    """Import through the system's file dialog: the files stay where they are (nothing is copied to the
+    project folder on C:), the project points at them."""
+    b = await req.json()
+    kind = b.get("kind") or "clip"
+    look = {"camera": "video", "audio": "audio", "clip": "any", "intro": "video", "logo": "image"}.get(kind, "any")
+    r = podfile.pick_medias(look, _LAST_DIR["dir"], "ייבוא קבצים (הקבצים נשארים במקומם)")
+    if r.get("error"):
+        return r
+    added, errors = [], []
+    for pth in r["paths"]:
+        try:
+            added.append(_add_media(pid, kind, os.path.abspath(pth), Path(pth).stem))
+            _LAST_DIR["dir"] = str(Path(pth).parent)
+        except HTTPException as e:
+            errors.append(f"{Path(pth).name}: {e.detail}")
+        except Exception as e:
+            errors.append(f"{Path(pth).name}: {e}")
+    return {"added": added, "errors": errors}
+
+
+@app.post("/api/projects/{pid}/ensure_proxies")
+def ensure_proxies(pid: str):
+    """Previews (proxies) that were cleaned up to free space are made again when the project is opened."""
+    p = store.load(pid)
+    n = 0
+    for key in ("cameras", "library"):
+        for it in p.get(key) or []:
+            if it.get("missing") or it.get("kind") == "image":
+                continue
+            pr = it.get("proxy")
+            if (not pr or not store.path(pid, pr).is_file()) and store.media_path(p, it).is_file():
+                if pr:
+                    store.update(pid, lambda q, k=key, i=it["id"]: [x.pop("proxy", None) for x in q.get(k) or [] if x["id"] == i])
+                start_proxy(pid, it, key)
+                n += 1
+    return {"started": n}
+
+
+def _size(d):
+    try:
+        return sum(f.stat().st_size for f in Path(d).rglob("*") if f.is_file())
+    except Exception:
+        return 0
+
+
+TEMP_GLOBS = ("graph_*.txt", "cmd_*.txt", "subs_*.ass", "agraph_*.txt", "tlgraph_*.txt", "piece_*.mp4", "aexp_*.wav",
+              "tlaudio_*.wav", "text_*.ass", "duck_*.f32", "mix_float.wav", "rec_*.wav", "prof*.mp4", "g_*.txt",
+              "rmask_*.png", "stab_*.mp4", "stab_*.trf")
+
+
+@app.get("/api/storage")
+def storage():
+    """Disk use per project: copied media, previews, work files and exports."""
+    out = []
+    for pr in store.list_projects():
+        d = store.PROJECTS / pr["id"]
+        out.append({"id": pr["id"], "name": pr.get("name"), "media": _size(d / "media"), "proxies": _size(d / "proxies"),
+                    "cache": _size(d / "cache"), "exports": _size(d / "exports"),
+                    "temp": sum(f.stat().st_size for g in TEMP_GLOBS for f in (d / "cache").glob(g) if f.is_file())})
+    return {"projects": out, "base": str(store.PROJECTS)}
+
+
+@app.post("/api/storage/clean")
+async def storage_clean(req: Request):
+    """Free space: work files (always safe) and previews (made again when the project is opened)."""
+    b = await req.json()
+    pid, what = b["pid"], set(b.get("what") or ["temp"])
+    d = store.PROJECTS / pid
+    freed = 0
+    if "temp" in what:
+        for g in TEMP_GLOBS:
+            for f in (d / "cache").glob(g):
+                if f.is_file():
+                    freed += f.stat().st_size
+                    f.unlink(missing_ok=True)
+
+        def nostab(p):
+            for it in p.get("library") or []:
+                it.pop("stab", None)
+        store.update(pid, nostab)
+    if "proxies" in what:
+        for f in (d / "proxies").glob("*"):
+            if f.is_file() and f.suffix.lower() in (".mp4", ".m4a"):
+                freed += f.stat().st_size
+                f.unlink(missing_ok=True)
+
+        def noprox(p):
+            for k in ("cameras", "library"):
+                for it in p.get(k) or []:
+                    it.pop("proxy", None)
+        store.update(pid, noprox)
+    return {"freed": freed}
+
+
+@app.post("/api/storage/move_media")
+async def storage_move(req: Request):
+    """Move the files a project copied into its folder (on C:) to a folder the user picks, and point the
+    project at them there. The project keeps working; C: gets the space back."""
+    import shutil
+    b = await req.json()
+    pid = b["pid"]
+    r = podfile.pick_folder(None, "לאן להעביר את קבצי המדיה של הפרויקט?")
+    if r.get("error") or not r.get("path"):
+        return r
+    dst = Path(r["path"])
+    p = store.load(pid)
+    moved, freed = {}, 0
+    for key in ("cameras", "audio", "library"):
+        for it in p.get(key) or []:
+            f = it["file"]
+            if os.path.isabs(f) or f in moved:
+                continue
+            src = store.path(pid, f)
+            if not src.is_file():
+                continue
+            import re as _re
+            name = _re.sub(r"^[0-9a-f]{4}_", "", src.name) or src.name  # uploads got a 4-character prefix
+            tgt = dst / name
+            n = 1
+            while tgt.exists():
+                tgt = dst / f"{Path(name).stem} ({n}){Path(name).suffix}"
+                n += 1
+            freed += src.stat().st_size
+            shutil.move(str(src), str(tgt))
+            moved[f] = str(tgt)
+
+    def fn(q):
+        for key in ("cameras", "audio", "library"):
+            for it in q.get(key) or []:
+                if it["file"] in moved:
+                    if it.get("thumb") == it["file"]:  # a picture was its own thumbnail
+                        it["thumb"] = None
+                    it["file"] = moved[it["file"]]
+    store.update(pid, fn)
+    for it in store.load(pid).get("library") or []:
+        if it.get("kind") == "image" and not it.get("thumb"):
+            start_proxy(pid, it, "library")
+    return {"moved": len(moved), "freed": freed, "path": str(dst)}
+
+
 @app.post("/api/projects/{pid}/lib_from")
 async def lib_from(pid: str, req: Request):
     """A podcast camera / mic file as an editor file (same file on disk, no copy), so it can go on the timeline."""

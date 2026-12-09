@@ -166,6 +166,10 @@ def _ask(mode, title, initial_dir):
     """Run one native dialog in a helper process. mode: dir | media:<kind>."""
     if mode == "dir":
         call = f"p=filedialog.askdirectory(initialdir={initial_dir!r},title={title!r},mustexist=True)\n"
+    elif mode.startswith("medias"):
+        ft = MEDIA_TYPES.get(mode.split(":", 1)[-1], MEDIA_TYPES["any"])
+        call = (f"p=filedialog.askopenfilenames(initialdir={initial_dir!r},title={title!r},filetypes={ft!r})\n"
+                "p='\\n'.join(p) if p else ''\n")
     else:
         ft = MEDIA_TYPES.get(mode.split(":", 1)[-1], MEDIA_TYPES["any"])
         call = f"p=filedialog.askopenfilename(initialdir={initial_dir!r},title={title!r},filetypes={ft!r})\n"
@@ -197,6 +201,14 @@ def pick_folder(initial_dir=None, title="לאן לשמור את הקבצים ה�
     return _ask("dir", title, initial_dir)
 
 
+def pick_medias(kind="any", initial_dir=None, title="בחירת קבצים"):
+    """Native multi-file picker. Returns {"paths": [...]} / {"paths": []} / {"error"}."""
+    r = _ask("medias:" + kind, title, initial_dir)
+    if r.get("error"):
+        return r
+    return {"paths": [x for x in (r.get("path") or "").split("\n") if x.strip()]}
+
+
 def pick_media(kind="any", initial_dir=None, title="בחירת קובץ"):
     """Native open-file picker for a video / audio / image file."""
     return _ask("media:" + kind, title, initial_dir)
@@ -210,6 +222,9 @@ def dialog_main(mode, out_file, initial_name, initial_dir):
     ft = [("PodStudio project", "*.pod")]
     if mode == "dir":
         p = filedialog.askdirectory(initialdir=initial_dir or None, title=initial_name or "בחירת תיקייה", mustexist=True)
+    elif mode.startswith("medias"):
+        p = "\n".join(filedialog.askopenfilenames(initialdir=initial_dir or None, title=initial_name or "בחירת קבצים",
+                                                    filetypes=MEDIA_TYPES.get(mode.split(":", 1)[-1], MEDIA_TYPES["any"])) or ())
     elif mode.startswith("media"):
         p = filedialog.askopenfilename(initialdir=initial_dir or None, title=initial_name or "בחירת קובץ",
                                        filetypes=MEDIA_TYPES.get(mode.split(":", 1)[-1], MEDIA_TYPES["any"]))
