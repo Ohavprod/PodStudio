@@ -80,6 +80,7 @@ const ICON = {
   news: I('<path d="M16 6h3a1 1 0 0 1 1 1v11a2 2 0 0 1-4 0V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v12a3 3 0 0 0 3 3h11M8 8h4M8 12h4M8 16h4"/>'),
   exit: I('<path d="M14 8V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7a2 2 0 0 0 2-2v-2M9 12h12l-3-3m0 6 3-3"/>'),
   gauge: I('<path d="M4.5 17a8.5 8.5 0 1 1 15 0"/><path d="m12 13 4-5"/><circle cx="12" cy="13" r="1.2"/>'),
+  trans: I('<path d="M3 5h7v14H3zM14 5h7v14h-7z" opacity=".5"/><path d="M8 12h8M13 9l3 3-3 3"/>'),
   snow: I('<path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/><path d="m9.5 4.5 2.5 2 2.5-2M9.5 19.5l2.5-2 2.5 2"/>'),
   type: I('<path d="M4 20h3M14 20h7M6.9 15h6.9M10.2 6.3 16 20M5 20l6-16h2l7 16"/>'),
   photo: I('<path d="M15 8h.01"/><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m3 16 5-5c.9-.9 2.1-.9 3 0l5 5M14 14l1-1c.9-.9 2.1-.9 3 0l3 3"/>'),
@@ -651,6 +652,21 @@ function tlCustom(p) {
   const c = t.clips[0]; return !(c.src === 'pod' && c.in <= 0.01 && Math.abs(c.out - podDur(p)) < 0.01 && !c.frz && clipSp(c) === 1);
 }
 function m2T(p, t) { for (const c of tlV1(p)) if (c.src === 'pod' && !c.frz && t >= c.in && t < c.out) return c.start + (t - c.in) / clipSp(c); return null; }
+/* transitions between V1 clips: clip.tr = {t, d} on the incoming clip. The transition takes d/2 from each side
+   of the cut, so nothing moves (same as timeline.transitions on the server) */
+const TRANS = [['fade', 'עמעום'], ['black', 'דרך שחור'], ['white', 'דרך לבן'], ['slide', 'החלקה'], ['wipe', 'ניגוב'], ['zoom', 'זום'], ['circle', 'עיגול'], ['blur', 'טשטוש']];
+function tlTrans(p) {
+  const v = tlV1(p), out = []; let prevHead = 0;
+  for (let k = 0; k < v.length; k++) {
+    const c = v[k], pc = v[k - 1], t = c.tr?.t;
+    let d = 0;
+    if (pc && TRANS.some(x => x[0] === t)) d = Math.min(c.tr.d || 0.5, clipLen(pc) - prevHead, clipLen(c));
+    if (d < 0.1) d = 0;
+    if (d) out.push({ c, pc, t, d, at: c.start });
+    prevHead = d / 2;
+  }
+  return out;
+}
 /* how a podcast piece maps podcast time into timeline time (Timeline.tToX / xToT) */
 const pmap = c => ({ s: c.start, i: c.in, k: clipSp(c) });
 const spLabel = c => clipSp(c) === 1 ? '' : (+clipSp(c).toFixed(2)) + '×';
@@ -845,6 +861,29 @@ class Player {
     }
     for (const [id, e] of Object.entries(this.ext)) if (!live.has(id)) { if (e.media && !e.media.paused) e.media.pause(); if (e.box) e.box.style.display = 'none'; }
   }
+  /* preview of a transition: the outgoing picture leaves in the first half, the incoming one arrives in the
+     second half (the export blends both for real) */
+  applyTr() {
+    const T = this._T, x = tlTrans(this.p).find(x => T >= x.at - x.d / 2 && T < x.at + x.d / 2);
+    for (const [o, i] of this._trEls || []) { o.style.translate = o.style.scale = o.style.clipPath = ''; i.style.opacity = i.style.filter = ''; }
+    this._trEls = []; this.el.style.background = '';
+    if (!x || this.audioOnly) return;
+    const q = (T - (x.at - x.d / 2)) / x.d, out = q < 0.5, c = out ? x.pc : x.c, h = out ? q * 2 : 2 - q * 2;  // h: 0 = untouched, 1 = at the cut
+    const els = c.src === 'pod' ? Object.values(this.slots).filter(s => s.slot.style.display !== 'none').map(s => [s.slot, s.v]) : this.ext[c.id]?.box ? [[this.ext[c.id].box, this.ext[c.id].box.firstChild]] : [];
+    for (const [o, i] of els) {
+      switch (x.t) {
+        case 'fade': i.style.opacity = 1 - h * 0.6; break;
+        case 'black': i.style.opacity = 1 - h; break;
+        case 'white': i.style.opacity = 1 - h; this.el.style.background = '#fff'; break;
+        case 'slide': o.style.translate = `${(out ? -h : h) * 100}% 0`; break;
+        case 'wipe': o.style.clipPath = out ? `inset(0 ${h * 100}% 0 0)` : `inset(0 0 0 ${h * 100}%)`; break;
+        case 'zoom': o.style.scale = out ? 1 + h * 0.6 : 1 + h * 0.3; i.style.opacity = 1 - h * 0.7; break;
+        case 'circle': o.style.clipPath = `circle(${(1 - h) * 75}% at 50% 50%)`; break;
+        case 'blur': i.style.filter = `blur(${h * 24}px)`; i.style.opacity = 1 - h * 0.3; break;
+      }
+      this._trEls.push([o, i]);
+    }
+  }
   /* place a picture / text layer like the export does (timeline.box / text_ass) */
   styleLayer(e) {
     const c = e.c, sc = Math.min(this.w, this.h) / 1080;
@@ -934,7 +973,7 @@ class Player {
     if (force || key !== this.lastKey) { this.layoutShot(seg); this.lastKey = key; }
     if (this.playing && !this.audioOnly && pod && now - this.lastHeavy > 250) { this.lastHeavy = now; for (const s of Object.values(this.slots)) this.syncVid(s, t); }
     if (this.seq && this._playing) this.syncSeq(false);
-    if (this.seq) this.updHandle();
+    if (this.seq) { this.updHandle(); this.applyTr(); }
     this.drawSub(pod ? t : -1);
     this.drawGfx(t, pod);
     for (const cb of this.cbs) cb(t);
@@ -1495,6 +1534,10 @@ class Timeline {
   down(e) {
     if (e.button !== 0) return;
     const y = e.offsetY, x = e.offsetX, T = this.Tx(x), row = this.rowAt(y);
+    if (row?.main && y > row.y + row.h - 17) {
+      const hit = tlTrans(this.p).find(t => Math.abs(x - this.X(t.at)) <= Math.max(9, t.d / 2 * this.pps));
+      if (hit) { e.preventDefault(); this.selClip(hit.c.id); this.player.seekT(hit.at - hit.d / 2); setTimeout(() => $('#cTrSec')?.scrollIntoView({ block: 'nearest' }), 30); return; }
+    }
     if (row) {
       const edge = this.edgeHit(row.id, x);
       if (edge) { e.preventDefault(); this.sel = -1; return this.dragTrim(edge[0], edge[1], e); }
@@ -1590,6 +1633,15 @@ class Timeline {
       }
       if (k.start > 0.001) { c.fillStyle = COL.lane; c.fillRect(Math.round(xa) - 1, TL.shotY - 2, 2, TL.shotH + 4); }
     }
+    // transitions on the main track
+    const v1r = TL.rows.find(r => r.main);
+    for (const x of tlTrans(p)) {
+      const xa = this.X(x.at - x.d / 2), xb = this.X(x.at + x.d / 2), w = Math.max(14, xb - xa), cx = this.X(x.at), y = v1r.y + v1r.h - 15;
+      if (cx < -20 || cx > W + 20) continue;
+      const sel = x.c.id === this.clipSel;
+      c.fillStyle = sel ? COL.acc : '#c6f432d0'; rr(c, cx - w / 2, y, w, 12, 6); c.fill();
+      c.fillStyle = '#10140a'; c.beginPath(); c.moveTo(cx - 5, y + 2.5); c.lineTo(cx + 5, y + 9.5); c.lineTo(cx + 5, y + 2.5); c.lineTo(cx - 5, y + 9.5); c.closePath(); c.fill();
+    }
     // drop target
     if (this.dropAt) { const [dx, dy] = this.dropAt, r = this.rowAt(dy); c.fillStyle = COL.acc; c.fillRect(dx - 1, r ? r.y - 3 : TL.ruler, 2, r ? r.h + 6 : this.H); }
     // playhead
@@ -1625,7 +1677,7 @@ class Timeline {
     }
     c.fillStyle = '#00000045'; c.fillRect(x, y, w, 16);
     if (kind === 'text' && w > 20) { c.fillStyle = '#fff'; c.font = '800 13px Heebo'; c.textAlign = 'left'; c.direction = 'rtl'; c.fillText('T  ' + (k.text || '').replace(/\n/g, ' '), x + 8, y + 16 + (h - 16) / 2); c.direction = 'ltr'; }
-    if (w > 30) { c.fillStyle = '#fff'; c.font = '600 10.5px Heebo'; c.textAlign = 'left'; c.direction = 'rtl'; c.fillText(`${k.frz ? '❄ הקפאה' : kind === 'text' ? 'טקסט' : name} · ${tcs(clipLen(k))}${spLabel(k) ? ' · ' + spLabel(k) : ''}`, x + 8, y + 8.5); c.direction = 'ltr'; }
+    if (w > 30) { c.fillStyle = '#fff'; c.font = '600 10.5px Heebo'; c.textAlign = 'left'; c.direction = 'rtl'; c.fillText(`${k.frz ? '❄ הקפאה' : kind === 'text' ? 'טקסט' : name} · ${tcs(clipLen(k))}${spLabel(k) ? ' · \u2066' + spLabel(k) + '\u2069' : ''}`, x + 8, y + 8.5); c.direction = 'ltr'; }
     c.restore();
     if (k.id === this.clipSel) { c.strokeStyle = COL.acc; c.lineWidth = 2.5; rr(c, x + 1.25, y + 1.25, w - 2.5, h - 2.5, 7); c.stroke(); c.fillStyle = COL.acc; rr(c, x + 3, y + h / 2 - 8, 3, 16, 1.5); c.fill(); rr(c, x + w - 6, y + h / 2 - 8, 3, 16, 1.5); c.fill(); }
     c.globalAlpha = 1;
@@ -1810,8 +1862,8 @@ function splitClip() {
   if (!inside(c)) c = clipAt(p, 'V1', T);
   if (!inside(c)) return toast('אין כאן קליפ לפיצול');
   tlEdit(() => {
-    if (c.frz) { const a = T - c.start, n = { ...c, id: newId(), start: r4(T), out: r4(c.in + clipLen(c) - a) }; c.out = r4(c.in + a); tlOf(p).clips.push(n); tl.clipSel = n.id; return; }
-    const cut = r4(srcAt(c, T)), n = { ...c, id: newId(), start: r4(T), in: cut };
+    if (c.frz) { const a = T - c.start, n = { ...c, id: newId(), start: r4(T), out: r4(c.in + clipLen(c) - a), tr: undefined }; c.out = r4(c.in + a); tlOf(p).clips.push(n); tl.clipSel = n.id; return; }
+    const cut = r4(srcAt(c, T)), n = { ...c, id: newId(), start: r4(T), in: cut, tr: undefined };
     c.out = cut; tlOf(p).clips.push(n); tl.clipSel = n.id;
   });
 }
@@ -1825,6 +1877,21 @@ function setSpeed(c, v) {
   }
   c.sp = Math.abs(v - 1) < 1e-4 ? undefined : r4(v);
 }
+/* play the transition once: from just before it to just after it */
+function previewTr(c) {
+  const P = S.player, d = c.tr?.d || 0.6, a = Math.max(0, c.start - d / 2 - 0.5);
+  P.seekT(a); P.play(); clearTimeout(S._trPrev);
+  S._trPrev = setTimeout(() => { if (P.playing) P.pause(); }, (d + 1) * 1000);
+}
+/* a transition at the main-track cut nearest the playhead (or into the selected clip) */
+function addTransition(t = 'fade') {
+  const p = S.p, v = tlV1(p); if (!S.tl) return;
+  if (v.length < 2) return toast('צריך לפחות שני קליפים בערוץ הראשי');
+  let c = clipById(p, S.tl.clipSel);
+  if (!(c && c.track === 'V1' && v.indexOf(c) > 0)) c = v.slice(1).sort((a, b) => Math.abs(a.start - S.player.T) - Math.abs(b.start - S.player.T))[0];
+  tlEdit(() => { if (!c.tr) c.tr = { t, d: 0.6 }; S.tl.clipSel = c.id; });
+  S.player.seekT(Math.max(0, c.start - 0.6));
+}
 /* F: hold the frame at the playhead for 2 seconds (the clip is split there and the rest moves on) */
 function freezeFrame(len = 2) {
   const p = S.p, tl = S.tl; if (!tl) return;
@@ -1834,10 +1901,10 @@ function freezeFrame(len = 2) {
   if (!on(c)) return toast('מעמידים את נקודת הניגון על סרטון כדי להקפיא פריים');
   tlEdit(() => {
     const t = tlOf(p), at = Math.min(Math.max(T, c.start), c.start + clipLen(c) - 0.02), src = r4(srcAt(c, at));
-    const fz = { ...c, id: newId(), in: src, out: r4(src + len), frz: 1, start: r4(at), sp: undefined };
+    const fz = { ...c, id: newId(), in: src, out: r4(src + len), frz: 1, start: r4(at), sp: undefined, tr: undefined };
     if (c.track !== 'V1') for (const k of t.clips) if (k.track === c.track && k !== c && k.start >= at - 1e-4) k.start = r4(k.start + len);
     if (at > c.start + 0.03) {
-      const rest = { ...c, id: newId(), start: r4(at + (c.track === 'V1' ? 2e-4 : len)), in: src };
+      const rest = { ...c, id: newId(), start: r4(at + (c.track === 'V1' ? 2e-4 : len)), in: src, tr: undefined };
       c.out = src;
       if (rest.out - rest.in > 0.02) t.clips.push(rest);
     } else {
@@ -1865,7 +1932,7 @@ function deleteRange() {
       if (s >= a && e <= b) return false;
       const k = c.frz ? 0 : clipSp(c);  // timeline seconds -> source seconds (a freeze frame keeps its frame)
       if (s < a && e > b) {
-        const n = { ...c, id: newId(), in: r4(c.in + (b - s) * k), start: r4(a + 1e-4) };
+        const n = { ...c, id: newId(), in: r4(c.in + (b - s) * k), start: r4(a + 1e-4), tr: undefined };
         if (c.frz) n.out = r4(c.in + (e - b));
         add.push(n); c.out = r4(c.in + (a - s) * (k || 1)); return true;
       }
@@ -1891,6 +1958,7 @@ function renderClipProps() {
   if (!c) { box.innerHTML = ''; return; }
   const { kind, name, it } = clipInfo(p, c), pod = kind === 'pod', aud = pod || it?.has_audio, layer = kind === 'video' || kind === 'image';
   const canSp = !c.frz && (pod || kind === 'video' || kind === 'audio');
+  const hasPrev = c.track === 'V1' && tlV1(p).indexOf(c) > 0;
   const sl = (id, label, min, max, step, val, fmt) => `<div class="prop"><label>${label}</label><input type="range" min="${min}" max="${max}" step="${step}" value="${val}" data-cp="${id}"><span class="v" data-cpv="${id}">${fmt(val)}</span></div>`;
   const pct = v => Math.round(v * 100) + '%';
   box.innerHTML = `<div class="clipname">${kind === 'audio' ? ICON.wave : kind === 'image' ? ICON.photo : kind === 'text' ? ICON.type : ICON.film}<b dir="auto">${esc(name)}</b><span class="dim mono">${spLabel(c) ? `<span dir="ltr">${spLabel(c)}</span> · ` : ''}${tcs(clipLen(c))}</span></div>
@@ -1908,6 +1976,8 @@ function renderClipProps() {
       <div class="note" style="margin:2px 0 6px">גוררים את השכבה על התצוגה כדי להזיז אותה, ואת הפינה כדי לשנות גודל.</div>` : ''}
     ${canSp ? `<div class="prop"><label>מהירות ×</label><div class="segc spd" id="cSp" dir="ltr" style="grid-column:2/-1">${[0.25, 0.5, 1, 2, 4].map(v => `<button data-sp="${v}" class="${Math.abs(clipSp(c) - v) < 1e-3 ? 'on' : ''}">${v}</button>`).join('')}</div></div>
       ${sl('sp', 'מותאם', 0.1, 4, 0.05, clipSp(c), v => (+v).toFixed(2) + '×')}` : ''}
+    ${hasPrev ? `<div id="cTrSec"><div class="sublbl">מעבר מהקליפ הקודם</div><div class="trg">${[['', 'חיתוך']].concat(TRANS).map(([k, l]) => `<button data-tr="${k}" class="${(c.tr?.t || '') === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      ${c.tr ? sl('trd', 'משך (שנ׳)', 0.2, 2, 0.05, c.tr.d || 0.5, v => (+v).toFixed(2)) : ''}</div>` : ''}
     ${c.frz ? `<div class="note" style="margin:2px 0 8px">פריים קפוא מ-<span dir="ltr">${tcs(c.in)}</span>. גוררים את הקצוות כדי לשנות את האורך.</div>` : ''}
     ${aud && !c.frz ? sl('vol', 'עוצמה', 0, 1, 0.01, c.vol ?? 1, pct) : ''}
     <div class="row" style="margin-top:10px;gap:6px;flex-wrap:wrap"><button class="btn sm" id="cSplit">${ICON.cut} פיצול<kbd>B</kbd></button><button class="btn sm" id="cDel">${ICON.trash} מחיקה<kbd>Del</kbd></button>${canSp && kind !== 'audio' ? `<button class="btn sm" id="cFrz">${ICON.snow} הקפאה<kbd>F</kbd></button>` : ''}</div>`;
@@ -1917,6 +1987,7 @@ function renderClipProps() {
     r.oninput = () => {
       const k = r.dataset.cp;
       if (k === 'sp') { setSpeed(c, +r.value); tlNorm(p); S.player.seqChanged(); S.tl.resize(); updTlInfo(); $('[data-cpv="sp"]', box).textContent = spLabel(c) || '1×'; $$('#cSp button').forEach(b => b.classList.toggle('on', Math.abs(clipSp(c) - b.dataset.sp) < 1e-3)); saveTL(); return; }
+      if (k === 'trd') { c.tr.d = r4(+r.value); $('[data-cpv="trd"]', box).textContent = (+r.value).toFixed(2); live(); return; }
       c[k] = +r.value; $(`[data-cpv="${k}"]`, box).textContent = k === 'size' || k === 'rad' ? Math.round(r.value) : pct(+r.value); live(); };
   });
   $$('#cFit button').forEach(b => b.onclick = () => tlEdit(() => { c.fit = b.dataset.v; }));
@@ -1928,6 +1999,7 @@ function renderClipProps() {
     bindFontSelect($('#cFont'), f => tlEdit(() => { c.font = f; }));
     bindColors(box, (k, v) => tlEdit(() => { c[k] = v; }));
   }
+  $$('[data-tr]', box).forEach(b => b.onclick = () => { tlEdit(() => { if (!b.dataset.tr) c.tr = undefined; else c.tr = { t: b.dataset.tr, d: c.tr?.d || 0.6 }; }); if (b.dataset.tr) previewTr(c); });
   $$('#cSp button').forEach(b => b.onclick = () => tlEdit(() => setSpeed(c, +b.dataset.sp)));
   const sr = $('[data-cp="sp"]', box); if (sr) sr.onchange = () => renderClipProps();
   if ($('#cFrz')) $('#cFrz').onclick = () => freezeFrame();
@@ -2061,7 +2133,7 @@ function editTab() {
     <div class="tlp"><div class="ph"><span class="t">ציר זמן</span><span class="dim" id="tlinfo"></span>
       <span class="tltools"><button class="btn sm ghost" id="tSplit" title="פיצול הקליפ בנקודת הניגון (B)">${ICON.cut} פיצול</button><button class="btn sm ghost" id="tDel" title="מחיקת הקליפ הנבחר (Del)">${ICON.trash} מחיקה</button><button class="btn sm ghost" id="tRange" title="מוחק את הקטע שבין In ל-Out מכל הערוצים וסוגר את הרווח">${ICON.join} מחיקת In–Out</button>
       <span class="sep"></span><button class="btn sm ghost" id="tAddV" title="ערוץ וידאו חדש: מה שבו מכסה את מה שמתחתיו">${ICON.plus} ערוץ וידאו</button><button class="btn sm ghost" id="tAddA" title="ערוץ אודיו חדש: מוזיקה, אפקטים, קריינות">${ICON.plus} ערוץ אודיו</button>
-      <span class="sep"></span><button class="btn sm ghost" id="tAddT" title="שכבת טקסט חופשי בנקודת הניגון">${ICON.type} טקסט</button><button class="btn sm ghost" id="tFrz" title="מקפיא את הפריים שבנקודת הניגון לשתי שניות (F)">${ICON.snow} הקפאה</button></span>
+      <span class="sep"></span><button class="btn sm ghost" id="tAddT" title="שכבת טקסט חופשי בנקודת הניגון">${ICON.type} טקסט</button><button class="btn sm ghost" id="tTr" title="מעבר בחיתוך הקרוב לנקודת הניגון בערוץ הראשי">${ICON.trans} מעבר</button><button class="btn sm ghost" id="tFrz" title="מקפיא את הפריים שבנקודת הניגון לשתי שניות (F)">${ICON.snow} הקפאה</button></span>
       <span class="spacer"></span><button class="btn sm" id="spkApply" hidden title="בונה מחדש את חיתוכי המצלמות לפי הדוברים שתיקנת">${ICON.wand} עדכן מצלמות לפי הדוברים</button><span class="dim tlhelp" title="גוררים כתובית כדי להזיז אותה, ואת הקצוות שלה כדי למתוח. גוררים גבול בין דוברים כדי להזיז אותו. קליק ימני על דובר מחליף אותו. דאבל־קליק על כתובית עורך את הטקסט.">${ICON.info}</span>${ICON.search}<input type="range" id="tlzoom" dir="ltr" min="0" max="100" value="0" style="width:140px"></div><div id="tl" style="flex:1;min-height:0;display:flex;flex-direction:column"></div></div>
   </div>`;
   S.player = new Player($('#stage'), p, true);
@@ -2072,7 +2144,7 @@ function editTab() {
   renderLib(); renderClipProps(); updTlInfo();
   $('#libSec').ontoggle = e => { S.libOpen = e.target.open; };
   $('#tSplit').onclick = splitClip; $('#tDel').onclick = deleteClip; $('#tRange').onclick = deleteRange;
-  $('#tAddV').onclick = () => addTrack('video'); $('#tAddA').onclick = () => addTrack('audio'); $('#tAddT').onclick = addText; $('#tFrz').onclick = () => freezeFrame();
+  $('#tAddV').onclick = () => addTrack('video'); $('#tAddA').onclick = () => addTrack('audio'); $('#tAddT').onclick = addText; $('#tFrz').onclick = () => freezeFrame(); $('#tTr').onclick = () => addTransition();
   const info = () => { const g = segAt(p.segments, S.player.t); $('#vinfo').textContent = g ? '· ' + shotName(g.shot) + (g.zoom ? ' · תקריב' : '') : ''; };
   let lastSeg = null;
   S.player.cbs.push(t => { const g = segAt(p.segments, t); if (g !== lastSeg) { lastSeg = g; info(); refreshShotRows(); } });

@@ -475,3 +475,9 @@ body.popout #view{padding:0}
 .segc.pos5 button{padding:0;min-width:0}
 .segc.spd button{padding:0 2px;min-width:0;font-size:calc(11px*var(--fk))}
 .colctl .sw[data-c=""]{background:linear-gradient(135deg,transparent 45%,#ff6b4a 45% 55%,transparent 55%),var(--bg0)!important;border:1px solid var(--line2)}
+.trg{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+.trg button{height:28px;border:1px solid var(--line2);background:var(--bg2);color:var(--mute);border-radius:9px;cursor:pointer;font-weight:600;font-size:calc(11.5px*var(--fk));white-space:nowrap;padding:0 4px}
+.trg button:hover:not(.on){color:var(--text)}
+.trg button.on{background:var(--acc);color:#10140a;border-color:var(--acc)}
+.sublbl{font-size:calc(11.5px*var(--fk));color:var(--mute);margin:8px 0 6px;font-weight:600}
+#cTrSec .trg{margin-bottom:8px}

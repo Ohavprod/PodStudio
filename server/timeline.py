@@ -73,6 +73,32 @@ def _atempo(sp):
     return ",".join(out)
 
 
+# transition into a V1 clip (clip["tr"] = {"t": kind, "d": seconds}) -> ffmpeg xfade name
+XFADE = {"fade": "fade", "black": "fadeblack", "white": "fadewhite", "slide": "slideleft", "wipe": "wipeleft",
+         "zoom": "zoomin", "circle": "circleopen", "blur": "hblur"}
+
+
+def transitions(main):
+    """For the V1 pieces [(clip, (rel, src_in, length))]: per piece (head, tail, d_in) in seconds.
+    A transition of length d into piece k borrows d/2 after the end of piece k-1 and d/2 before the start of
+    piece k (from the source when it has material there, else the edge frame is held), so the timeline
+    length does not change."""
+    n = len(main)
+    head, tail, d_in = [0.0] * n, [0.0] * n, [0.0] * n
+    for k in range(1, n):
+        c, (rel, _, length) = main[k]
+        pc, (prel, _, plen) = main[k - 1]
+        tr = c.get("tr") or {}
+        if tr.get("t") not in XFADE or abs(prel + plen - rel) > 0.01:
+            continue
+        d = min(float(tr.get("d") or 0.5), plen - head[k - 1], length)
+        if d < 0.1:
+            continue
+        d_in[k] = d
+        head[k] = tail[k - 1] = d / 2
+    return head, tail, d_in
+
+
 def _tchain(c, length):
     """Video time filters for a clip piece of `length` timeline seconds: speed or freeze ('' = none)."""
     if c.get("frz"):
@@ -357,6 +383,7 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
     main = [(c, _cut(c, T0, T1)) for c in main_pieces(tl)]
     main = [(c, x) for c, x in main if x]
     n_pod = sum(1 for c, _ in main if c["src"] == "pod")
+    head, tail, d_in = transitions(main)
     # steps: each podcast piece is rendered on its own (cameras + subtitles + graphics), then the final pass
     steps = n_pod + 2
     done = [0]
@@ -366,17 +393,21 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
 
     try:
         # 1) podcast pieces -> intermediate files (video only, near lossless)
-        pod_files = {}
-        for c, (rel, src_in, length) in main:
+        pod_files, pod_pre = {}, {}
+        for k, (c, (rel, src_in, length)) in enumerate(main):
             if c["src"] != "pod":
                 continue
             f = cache / f"piece_{tag}_{len(pod_files)}.mp4"
             temps.append(f)
+            sp = speed(c)
+            pod_pre[c["id"]] = 0.0
             if c.get("frz"):  # a short piece; its first frame is held
                 a0 = max(0.0, min(src_in, pod_duration(p) - 0.3))
                 a1 = a0 + 0.3
             else:
-                a0, a1 = src_in, min(pod_duration(p), src_in + length * speed(c))
+                a0 = max(0.0, src_in - head[k] * sp)
+                pod_pre[c["id"]] = head[k] - (src_in - a0) / sp
+                a1 = min(pod_duration(p), src_in + (length + tail[k]) * sp)
             R.render(p, f, a0, a1, with_subs=with_subs, with_intro=False, progress=sub_prog,
                      cancel=cancel, short=short, audio=False, logo=False, crf=14, preset="ultrafast")
             pod_files[c["id"]] = f
@@ -398,28 +429,50 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
         parts = []
         for k, (c, (rel, src_in, length)) in enumerate(main):
             lab = f"m{k}"
+            h0, h1 = head[k], tail[k]
+            L = length + h0 + h1  # with the transition handles
             if v1_off and c["src"] != "pod":
-                i = add(["-f", "lavfi", "-t", f"{length:.4f}", "-i", f"color=c=black:s={W}x{H}:r={fps}"])
-                fc.append(f"[{i}:v]format=yuv420p,setsar=1[{lab}]")
+                i = add(["-f", "lavfi", "-t", f"{L:.4f}", "-i", f"color=c=black:s={W}x{H}:r={fps}"])
+                fc.append(f"[{i}:v]format=yuv420p,setsar=1,settb=AVTB[{lab}]")
             elif c["src"] == "pod":
                 i = add(["-i", str(pod_files[c["id"]])])
-                fc.append(f"[{i}:v]setpts=PTS-STARTPTS,{_tchain(c, length)}fps={fps},format=yuv420p,setsar=1,"
-                          f"tpad=stop_mode=clone:stop_duration={length + 1:.4f},trim=0:{length:.4f}[{lab}]")
+                pre = pod_pre[c["id"]]
+                fc.append(f"[{i}:v]setpts=PTS-STARTPTS,{_tchain(c, L)}fps={fps},format=yuv420p,setsar=1,"
+                          f"tpad=start_mode=clone:start_duration={pre:.4f}:stop_mode=clone:stop_duration={L + 1:.4f},"
+                          f"trim=0:{L:.4f},setpts=PTS-STARTPTS,settb=AVTB[{lab}]")
             else:
-                a, it = _input(p, c, src_in, length)
+                it = lib_item(p, c["src"])
+                sp, pre, a0 = speed(c), 0.0, src_in
+                if it["kind"] == "video" and not c.get("frz") and h0 > 0:
+                    a0 = max(0.0, src_in - h0 * sp)
+                    pre = h0 - (src_in - a0) / sp
+                elif h0 > 0:
+                    pre = 0.0 if it["kind"] == "image" or c.get("frz") else h0
+                a, it = _input(p, c, a0, L - pre)
                 i = add(a)
                 vf, X, Y = _visual(W, H, c, it)
-                fc.append(f"[{i}:v]{_tchain(c, length)}{vf},fps={fps},setpts=PTS-STARTPTS,"
-                          f"tpad=stop_mode=clone:stop_duration={length:.4f}[{lab}l]")
-                fc.append(f"color=c=black:s={W}x{H}:r={fps}:d={length:.4f}[{lab}b]")
+                fc.append(f"[{i}:v]{_tchain(c, L)}{vf},fps={fps},setpts=PTS-STARTPTS,"
+                          f"tpad=start_mode=clone:start_duration={pre:.4f}:stop_mode=clone:stop_duration={L:.4f}[{lab}l]")
+                fc.append(f"color=c=black:s={W}x{H}:r={fps}:d={L:.4f}[{lab}b]")
                 fc.append(f"[{lab}b][{lab}l]overlay=x={X}:y={Y}:eof_action=repeat:format=auto,"
-                          f"format=yuv420p,setsar=1,trim=0:{length:.4f},setpts=PTS-STARTPTS[{lab}]")
-            parts.append(f"[{lab}]")
+                          f"format=yuv420p,setsar=1,trim=0:{L:.4f},setpts=PTS-STARTPTS,settb=AVTB[{lab}]")
+            parts.append((f"[{lab}]", L))
         main_len = sum(x[2] for _, x in main)
         if parts:
-            fc.append("".join(parts) + f"concat=n={len(parts)}:v=1:a=0[mc]")
+            cur, acc = parts[0]
+            for k in range(1, len(parts)):
+                lab, L = parts[k]
+                out = f"[mx{k}]"
+                if d_in[k] > 0:
+                    t = XFADE[main[k][0]["tr"]["t"]]
+                    fc.append(f"{cur}{lab}xfade=transition={t}:duration={d_in[k]:.4f}:offset={acc - d_in[k]:.4f}{out}")
+                    acc += L - d_in[k]
+                else:
+                    fc.append(f"{cur}{lab}concat=n=2:v=1:a=0{out}")
+                    acc += L
+                cur = out
             pad = D - main_len
-            fc.append(f"[mc]tpad=stop_duration={max(0.0, pad) + 0.1:.4f}:color=black,trim=0:{D:.4f},"
+            fc.append(f"{cur}tpad=stop_duration={max(0.0, pad) + 0.1:.4f}:color=black,trim=0:{D:.4f},"
                       f"setpts=PTS-STARTPTS[base]")
         else:
             i = add(["-f", "lavfi", "-t", f"{D:.4f}", "-i", f"color=c=black:s={W}x{H}:r={fps}"])
