@@ -264,7 +264,7 @@ def _same_lr(path):
         a, b = x[:, 0].astype(np.float64), x[:, 1].astype(np.float64)
         if a.std() < 1e-4 or b.std() < 1e-4:
             return False
-        return float(np.corrcoef(a, b)[0, 1]) > 0.97
+        return abs(float(np.corrcoef(a, b)[0, 1])) > 0.97  # same signal, also with one side inverted
     except Exception:
         return False
 
@@ -1365,12 +1365,12 @@ def waveform(pid: str, rel: str = "", rate: int = 50, ch: int = -1, mid: str = "
         if not it:
             raise HTTPException(404)
         f = Path(store.media_path(p, it)).resolve()
-        cache = store.path(pid, "cache") / f"wave_{mid}_{rate}{'' if ch < 0 else f'_c{ch}'}.json"
+        cache = store.path(pid, "cache") / f"wave2_{mid}_{rate}{'' if ch < 0 else f'_c{ch}'}.json"
     else:
         f = store.path(pid, rel).resolve()
         if store.path(pid).resolve() not in f.parents:
             raise HTTPException(404)
-        cache = f.with_name(f.name + f".wave{rate}{'' if ch < 0 else f'.c{ch}'}.json")
+        cache = f.with_name(f.name + f".wave2_{rate}{'' if ch < 0 else f'.c{ch}'}.json")
     if not f.exists():
         raise HTTPException(404)
     if cache.exists() and cache.stat().st_mtime >= f.stat().st_mtime:

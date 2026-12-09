@@ -87,14 +87,57 @@ def probe(path):
     return info
 
 
+_FOLD = {}
+
+
+def fold_filter(path):
+    """How to turn this file into one mono signal without losing it.
+
+    A plain downmix (L+R) cancels out when the channels are in opposite polarity (some recorders and phones
+    write R inverted), leaving near silence: sync then fails and the mix comes out empty. Returns an ffmpeg
+    filter: normal downmix, L-R for opposite polarity, or the loudest channel when the others are silent."""
+    import os
+    try:
+        key = (str(path), os.path.getmtime(path))
+    except OSError:
+        return "aformat=channel_layouts=mono"
+    if key in _FOLD:
+        return _FOLD[key]
+    out = "aformat=channel_layouts=mono"
+    try:
+        info = probe(path)
+        n = min(8, (info.get("audio") or {}).get("channels") or 1)
+        if n >= 2:
+            cmd = [ffbin(), "-v", "error", "-t", "300", "-i", str(path), "-vn", "-ac", str(n), "-ar", "8000", "-f", "f32le", "-"]
+            r = subprocess.run(cmd, capture_output=True, **NOWIN)
+            x = np.frombuffer(r.stdout, dtype=np.float32)
+            x = x[: len(x) // n * n].reshape(-1, n).astype(np.float64)
+            rms = np.sqrt((x ** 2).mean(0)) + 1e-12
+            mix = np.sqrt((x.mean(1) ** 2).mean())
+            if len(x) and mix < 0.35 * rms.max():
+                if n == 2 and np.corrcoef(x[:, 0], x[:, 1])[0, 1] < -0.5:
+                    out = "pan=mono|c0=0.5*c0-0.5*c1"
+                else:
+                    out = f"pan=mono|c0=c{int(np.argmax(rms))}"
+    except Exception as e:
+        print("fold_filter:", e)
+    _FOLD[key] = out
+    return out
+
+
 def read_audio(path, sr=8000, channels=1, start=None, dur=None):
-    """Decode audio into float32 numpy array (frames, channels) or (frames,) for mono."""
+    """Decode audio into float32 numpy array (frames, channels) or (frames,) for mono (folded safely)."""
     cmd = [ffbin(), "-v", "error"]
     if start:
         cmd += ["-ss", str(start)]
     if dur:
         cmd += ["-t", str(dur)]
-    cmd += ["-i", str(path), "-vn", "-ac", str(channels), "-ar", str(sr), "-f", "f32le", "-"]
+    cmd += ["-i", str(path), "-vn"]
+    if channels == 1:
+        fold = fold_filter(path)
+        if fold.startswith("pan"):
+            cmd += ["-af", fold]
+    cmd += ["-ac", str(channels), "-ar", str(sr), "-f", "f32le", "-"]
     out = subprocess.run(cmd, capture_output=True, **NOWIN)
     if out.returncode != 0:
         raise RuntimeError("שגיאה בפענוח אודיו: " + out.stderr.decode(errors="ignore")[-300:])

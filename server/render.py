@@ -75,7 +75,8 @@ def _raw_mix(p, out, codec, progress):
             expr = "+".join(f"c{i}" for i in used)
             f.append(f"pan=stereo|c0={expr}|c1={expr}")
         else:
-            f.append("aformat=channel_layouts=stereo")
+            fold = media.fold_filter(store.media_path(p, a))
+            f.append(fold + ",aformat=channel_layouts=stereo" if fold.startswith("pan") else "aformat=channel_layouts=stereo")
         f.append("aresample=48000")
         f += _align_filters(p, a)
         chains.append(f"[{k}:a]{','.join(f)}[a{k}]")
@@ -143,7 +144,7 @@ def process_audio(p, progress=lambda x: None, clean=True, t0=0.0, t1=None, mix_o
     for a in _tracks(p):
         mapped, used = _chans(a)
         parts = [(f"pan=mono|c0=c{i}", sid) for i, sid in used] if mapped else \
-                [("aformat=channel_layouts=mono", f"trk:{a['id']}")]
+                [(media.fold_filter(store.media_path(p, a)), f"trk:{a['id']}")]
         for first, key in parts:
             f = [first]
             if clean and s.get("clean_hpf"):
