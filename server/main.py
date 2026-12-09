@@ -748,9 +748,7 @@ async def export_audio(pid: str, req: Request):
 
     def finish(src, dst, af=None, dur=None, prog=lambda f: None):
         """Encode a float temp WAV into the requested format (and gain) and delete it."""
-        args = ["-i", str(src)]
-        if af:
-            args += ["-af", af + ",aresample=48000"]
+        args = ["-i", str(src), "-af", (af or loudness.limiter(-1.0)) + ",aresample=48000"]
         if fmt == "mp3":
             args += ["-c:a", "libmp3lame", "-b:a", f"{kbps}k", "-ar", "48000"]
         else:
@@ -767,10 +765,8 @@ async def export_audio(pid: str, req: Request):
             T1 = float(t1 or timeline.duration(q))
             tmp = store.path(pid, "cache", f"aexp_{stamp}.wav")
             timeline.build_audio(q, tmp, t0, T1, lambda f: setattr(j, "progress", f * 0.6), lambda: j.cancelled)
-            af = None
-            if tgt:
-                j.step = "מדידת עוצמה"
-                af = loudness.filter_for(loudness.measure(tmp, lufs=tgt[1], tp=tgt[2]), tgt[1], tgt[2])
+            j.step = "מדידת עוצמה" if tgt else "קידוד"
+            af = loudness.chain(tmp, tgt=(tgt[1], tgt[2]) if tgt else ())
             j.step = "קידוד"
             out = exp / f"{name}_מיקס{f'_{loud}' if tgt else ''}_{stamp}{ext}"
             finish(tmp, out, af, T1 - t0, lambda f: setattr(j, "progress", 0.7 + f * 0.3))
@@ -782,7 +778,7 @@ async def export_audio(pid: str, req: Request):
             q = store.load(pid)
         j.step = "ייצוא אודיו"
         dur = min(float(t1 or q["sync"]["duration"]), q["sync"]["duration"]) - t0
-        direct = fmt == "wav" and not tgt
+        direct = kind == "stems" and fmt == "wav"  # a mix always goes through the float file + limiter
         sub = {16: "PCM_16", 24: "PCM_24", 32: "FLOAT"}.get(bits, "PCM_24") if direct else "FLOAT"
         prog = lambda f: setattr(j, "progress", 0.2 + f * (0.8 if direct else 0.55))
         if kind == "stems":
@@ -807,10 +803,8 @@ async def export_audio(pid: str, req: Request):
             return {"file": _ref(pid, out, xext)}
         tmp = store.path(pid, "cache", f"aexp_{stamp}.wav")
         render.process_audio(q, prog, clean=clean, t0=t0, t1=t1, mix_out=tmp, subtype=sub)
-        af = None
-        if tgt:
-            j.step = "מדידת עוצמה"
-            af = loudness.filter_for(loudness.measure(tmp, lufs=tgt[1], tp=tgt[2]), tgt[1], tgt[2])
+        j.step = "מדידת עוצמה" if tgt else "קידוד"
+        af = loudness.chain(tmp, tgt=(tgt[1], tgt[2]) if tgt else ())
         j.step = "קידוד"
         finish(tmp, out, af, dur, lambda f: setattr(j, "progress", 0.8 + f * 0.2))
         return {"file": _ref(pid, out, xext)}

@@ -964,11 +964,7 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
         fc.append(f"[{vlast}]format=yuv420p,trim=0:{D:.4f},setpts=PTS-STARTPTS[vmain]")
         # audio (+ loudness)
         ai = add(["-i", str(awav)])
-        af = "aresample=48000"
-        tgt = loudness.target(s)
-        if tgt:
-            meas = loudness.measure(awav, 0, D, *tgt)
-            af = loudness.filter_for(meas, *tgt) + ",aresample=48000"
+        af = loudness.chain(awav, s, 0, D)
         fc.append(f"[{ai}:a]{af},aformat=channel_layouts=stereo,apad,atrim=0:{D:.4f}[aud]")
         vout, aout, total_d = "vmain", "aud", D
         if with_intro and s.get("intro_file"):
