@@ -1774,20 +1774,25 @@ function bindTransport() {
 }
 
 /* ---------------- timeline ---------------- */
-const TL = { ruler: 26, shotY: 34, shotH: 58, gfxY: 100, gfxH: 20, actY: 128, actH: 20, subY: 156, subH: 34, audY: 198, audH: 34, audGap: 42, H: 198, rows: [], pod: true };
+const TL = { ruler: 26, shotY: 34, shotH: 58, lanes: [], laneH: 30, gfxY: 100, gfxH: 20, actY: 128, actH: 20, subY: 156, subH: 34, audY: 198, audH: 34, audGap: 42, H: 198, rows: [], pod: true };
 /* rows of the timeline, top to bottom: extra video tracks (highest first), V1, the podcast lanes
    (graphics, speakers, subtitles, microphones) when there is a podcast, then the audio tracks */
 function tlLayout(p) {
   const t = tlOf(p);
   let y = 34; TL.rows = [];
   for (const tr of t.tracks.filter(x => x.kind === 'video' && x.id !== 'V1').reverse()) { TL.rows.push({ id: tr.id, kind: 'video', y, h: 40 }); y += 48; }
-  TL.shotY = y; TL.rows.push({ id: 'V1', kind: 'video', y, h: TL.shotH, main: true }); y += 66;
+  TL.lanes = p.sync && p.cameras.length >= 2 && !p.settings.cam_lanes_off ? shotList(p).map(s => s.id) : [];
+  TL.shotH = TL.lanes.length ? 18 + TL.lanes.length * (TL.laneH + 4) - 4 : 58;
+  TL.shotY = y; TL.rows.push({ id: 'V1', kind: 'video', y, h: TL.shotH, main: true }); y += TL.shotH + 8;
   TL.pod = !!p.sync;
   if (TL.pod) { TL.gfxY = y; y += 28; TL.actY = y; y += 28; TL.subY = y; y += 42; TL.audY = y; y += audTracks(p).length * TL.audGap; }
   else TL.gfxY = TL.actY = TL.subY = TL.audY = -9999;
   for (const tr of t.tracks.filter(x => x.kind === 'audio')) { TL.rows.push({ id: tr.id, kind: 'audio', y, h: 44 }); y += 52; }
   TL.H = Math.max(y + 2, 120);
 }
+/* each camera gets its own lane (row) under V1: a shot is drawn in its camera's lane */
+function laneY(shot) { return TL.shotY + 18 + Math.max(0, TL.lanes.indexOf(shot)) * (TL.laneH + 4); }
+function laneAt(y) { if (!TL.lanes.length || y < TL.shotY + 16) return null; const k = Math.floor((y - TL.shotY - 18 + 2) / (TL.laneH + 4)); return TL.lanes[Math.max(0, Math.min(TL.lanes.length - 1, k))]; }
 /* audio tracks shown on the timeline: the imported audio files (or the camera that carries the reference sound) */
 /* one row per microphone: each mapped channel of a multichannel file gets its own row */
 function audTracks(p) {
@@ -1844,7 +1849,13 @@ class Timeline {
     const row = (y, h, icon, name, code, btns) => `<div style="top:${y - 3}px;height:${h + 6}px">${icon}<span class="tn">${name}</span><em>${code}</em><span class="tbs">${btns}</span></div>`;
     let h = `<div style="top:0;height:${TL.ruler}px"></div>`;
     for (const r of TL.rows) {
-      if (r.main) { h += row(r.y, TL.shotH, ICON.film, 'וידאו', 'V1', btn('video', !set.video_off, ICON.eye, ICON.eyeoff, set.video_off ? 'הצגת הווידאו' : 'הסתרת הווידאו (מסך שחור, הסאונד נשאר)')); continue; }
+      const vbtn = btn('video', !set.video_off, ICON.eye, ICON.eyeoff, set.video_off ? 'הצגת הווידאו' : 'הסתרת הווידאו (מסך שחור, הסאונד נשאר)');
+      if (r.main && TL.lanes.length) {
+        h += `<div class="lanehd" style="top:${r.y - 3}px;height:20px">${ICON.film}<span class="tn">מצלמות</span><em>V1</em><span class="tbs">${vbtn}</span></div>`;
+        h += TL.lanes.map((id, k) => `<div class="lane" style="top:${laneY(id) - 2}px;height:${TL.laneH + 4}px" title="גוררים שוט למעלה או למטה כדי להחליף מצלמה"><i class="tdot" style="background:${shotColor(id)}"></i><span class="tn">${esc(shotName(id))}</span><em>C${k + 1}</em></div>`).join('');
+        continue;
+      }
+      if (r.main) { h += row(r.y, TL.shotH, ICON.film, 'וידאו', 'V1', vbtn); continue; }
       const tr = trackOf(p, r.id), vid = r.kind === 'video';
       h += row(r.y, r.h, vid ? ICON.photo : ICON.wave, vid ? 'שכבה' : 'אודיו', r.id,
         (vid ? btn('hide:' + r.id, !tr.hidden, ICON.eye, ICON.eyeoff, tr.hidden ? 'הצגת הערוץ' : 'הסתרת הערוץ') : btn('tmute:' + r.id, !tr.muted, ICON.vol, ICON.voloff, tr.muted ? 'החזרת הסאונד' : 'השתקת הערוץ'))
@@ -2343,6 +2354,21 @@ class Timeline {
         addEventListener('mousemove', move); addEventListener('mouseup', up); return;
       }
       const t = this.xToT(x);
+      if (this.inShots(y) && laneAt(y) && !(e.shiftKey || e.ctrlKey || e.metaKey)) {  // camera lanes: drag a shot up / down = other camera
+        e.preventDefault();
+        const i = segIndex(t), top = this.cv.getBoundingClientRect().top;
+        this.sel = i; this.subSel = -1; this.subMulti.clear(); this.actSel = null; this.selClip(pod.id); refreshShotRows();
+        this.laneDrag = { i, lane: segs[i].shot };
+        const move = ev => { const l = laneAt(ev.clientY - top); if (l && l !== this.laneDrag.lane) { this.laneDrag.lane = l; this.draw(); } };
+        const up = () => {
+          removeEventListener('mousemove', move); removeEventListener('mouseup', up);
+          const d = this.laneDrag; this.laneDrag = null;
+          if (d && d.lane !== segs[d.i].shot) { pushUndo(); segs[d.i].shot = d.lane; segs[d.i].zoom = 0; const st = segs[d.i].start; mergeSegs(); this.sel = S.p.segments.findIndex(x => x.start <= st + 0.001 && x.end > st + 0.001); afterEdit(false); }
+          else this.draw();
+        };
+        addEventListener('mousemove', move); addEventListener('mouseup', up);
+        this.scrub(e); return;
+      }
       if (this.inAct(y)) { const act = this.p.activity, i = Math.floor(t / act.hop), run = this.runs().find(r => i >= r.a && i < r.b); this.actSel = run && run.l ? { a: run.a, b: run.b } : null; } else this.actSel = null;
       if (this.inShots(y) && tlV1(this.p).length > 1 && !(e.shiftKey || e.ctrlKey || e.metaKey)) {  // separate pieces: drag them like any clip
         e.preventDefault(); this.subMulti.clear(); this.actSel = null; this.dragClip(pod, e); return;
@@ -2574,16 +2600,20 @@ class Timeline {
     const segs = p.segments;
     c.font = '600 11px Heebo';
     const xa = this.X(pc.start), xb = this.X(pc.start + clipLen(pc));
+    const lanes = TL.lanes.length > 0;
+    if (lanes) { c.fillStyle = '#ffffff07'; for (const id of TL.lanes) { rr(c, xa + 2, laneY(id), xb - xa - 4, TL.laneH, 6); c.fill(); } }
     segs.forEach((g, i) => {
       if (g.end < t0 || g.start > t1) return;
-      const x = Math.round(this.tToX(g.start)) + 1, w = Math.max(1, Math.round((g.end - g.start) * pps) - 1), y = TL.shotY, h = TL.shotH;
+      const x = Math.round(this.tToX(g.start)) + 1, w = Math.max(1, Math.round((g.end - g.start) * pps) - 1), y = lanes ? laneY(g.shot) : TL.shotY, h = lanes ? TL.laneH : TL.shotH;
       const col = shotColor(g.shot);
-      c.fillStyle = col; c.globalAlpha = (p.settings.video_off ? 0.3 : 1) * 0.9; rr(c, x, y, w, h, 8); c.fill(); c.globalAlpha = p.settings.video_off ? 0.3 : 1;
-      c.save(); rr(c, x, y, w, h, 8); c.clip(); c.fillStyle = '#00000030'; c.fillRect(x, y, w, 18); c.restore();
-      if (g.zoom) { c.save(); rr(c, x, y + 16, w, h - 16, 0); c.clip(); c.strokeStyle = '#ffffff22'; c.lineWidth = 1; for (let k = x - h; k < x + w; k += 7) { c.beginPath(); c.moveTo(k, y + h); c.lineTo(k + h, y + 16); c.stroke(); } c.restore(); }
-      if (i === this.sel) { c.strokeStyle = COL.acc; c.lineWidth = 2.5; rr(c, x + 1.25, y + 1.25, w - 2.5, h - 2.5, 7); c.stroke(); }
+      c.fillStyle = col; c.globalAlpha = (p.settings.video_off ? 0.3 : 1) * 0.9; rr(c, x, y, w, h, lanes ? 6 : 8); c.fill(); c.globalAlpha = p.settings.video_off ? 0.3 : 1;
+      if (!lanes) { c.save(); rr(c, x, y, w, h, 8); c.clip(); c.fillStyle = '#00000030'; c.fillRect(x, y, w, 18); c.restore(); }
+      if (this.laneDrag && this.laneDrag.i === i && this.laneDrag.lane !== g.shot) { const gy = laneY(this.laneDrag.lane); c.save(); c.setLineDash([5, 4]); c.strokeStyle = '#fff'; c.lineWidth = 2; rr(c, x + 1, gy + 1, w - 2, TL.laneH - 2, 6); c.stroke(); c.restore(); }
+      const zt = lanes ? 0 : 16;
+      if (g.zoom) { c.save(); rr(c, x, y + zt, w, h - zt, 0); c.clip(); c.strokeStyle = '#ffffff22'; c.lineWidth = 1; for (let k = x - h; k < x + w; k += 7) { c.beginPath(); c.moveTo(k, y + h); c.lineTo(k + h, y + zt); c.stroke(); } c.restore(); }
+      if (i === this.sel) { c.strokeStyle = COL.acc; c.lineWidth = 2.5; rr(c, x + 1.25, y + 1.25, w - 2.5, h - 2.5, lanes ? 5 : 7); c.stroke(); }
       const lx = Math.max(x, xa), lw = Math.min(x + w, xb) - lx;
-      if (lw > 34) { c.save(); c.beginPath(); c.rect(lx + 4, y, lw - 8, h); c.clip(); c.fillStyle = '#fff'; c.textAlign = 'left'; c.direction = 'rtl'; c.fillText(shotName(g.shot) + (g.zoom ? ' · תקריב' : ''), lx + 8, y + 9.5); c.restore(); c.direction = 'ltr'; }
+      if (lw > 34) { c.save(); c.beginPath(); c.rect(lx + 4, y, lw - 8, h); c.clip(); c.fillStyle = '#fff'; c.textAlign = 'left'; c.direction = 'rtl'; c.fillText(lanes ? (g.zoom ? 'תקריב' : '') : shotName(g.shot) + (g.zoom ? ' · תקריב' : ''), lx + 8, lanes ? y + h / 2 + 0.5 : y + 9.5); c.restore(); c.direction = 'ltr'; }
     });
     c.globalAlpha = 1;
     // activity

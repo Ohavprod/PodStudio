@@ -596,3 +596,6 @@ tr.miss .thumb{display:grid;place-items:center;color:#ff8a8d;background:#e5484d1
 .mixt input{accent-color:var(--acc);margin:0}
 .mixn{display:flex;align-items:center;gap:5px;font-size:calc(11.5px*var(--fk))}
 .mixn .icon{width:13px;height:13px}
+
+.tlh .lane .tn{color:var(--text);font-weight:600}
+.tlh .lanehd{height:20px}
