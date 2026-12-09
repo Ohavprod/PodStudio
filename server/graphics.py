@@ -178,13 +178,59 @@ def speaker_cards(p):
     return out
 
 
+def turns(p):
+    """[speaker, start, end] turns of talk (blips shorter than MIN_TURN ignored), as in spkTurns() in the UI."""
+    act = p.get("activity")
+    if not act:
+        return []
+    hop, L = act["hop"], act["labels"]
+    sp = {x["id"] for x in p["speakers"]}
+    out, st = [], 0
+    for i in range(1, len(L) + 1):
+        if i == len(L) or L[i] != L[st]:
+            if L[st] in sp and (i - st) * hop >= MIN_TURN:
+                if out and out[-1][0] == L[st]:
+                    out[-1][2] = i * hop
+                else:
+                    out.append([L[st], st * hop, i * hop])
+            st = i
+    return out
+
+
+NAME_TPL = ("lower", "name")
+
+
+def tag_end(p, g, allg, tr):
+    """A name tag ends when the next tag starts or someone else starts talking (never two on screen)."""
+    if g.get("template") not in NAME_TPL:
+        return g["end"]
+    e = g["end"]
+    for o in allg:
+        if o is not g and o.get("template") in NAME_TPL and g["start"] + 0.05 < o["start"] < e:
+            e = o["start"]
+    sid = g.get("spk") or next((x["id"] for x in p["speakers"] if x.get("name") and x["name"] == g.get("text")), None)
+    if sid:
+        for who, a, _ in tr:
+            if g["start"] + 0.5 < a < e and who != sid:
+                e = a
+                break
+    return max(e, min(g["end"], g["start"] + 0.5))
+
+
+def live(p):
+    """All text graphics with name tags cut as tag_end says."""
+    allg = (p.get("graphics") or []) + speaker_cards(p)
+    tr = turns(p)
+    return [{**g, "end": tag_end(p, g, allg, tr)} for g in allg]
+
+
 def ass_events(p, W, H, t0=0.0, t1=None):
     """Dialogue lines for all text graphics inside [t0, t1)."""
     accent = p["settings"].get("gfx_accent") or "#c6f432"
     ev = []
     if p["settings"].get("gfx_off"):
         return ev
-    for g in (p.get("graphics") or []) + speaker_cards(p):
+    for g in live(p):
         if g.get("kind", "text") != "text" or g["end"] <= t0 or (t1 is not None and g["start"] >= t1):
             continue
         a, b = _ts(g["start"] - t0), _ts(g["end"] - t0)
