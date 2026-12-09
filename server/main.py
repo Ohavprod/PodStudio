@@ -4,16 +4,19 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request, UploadFile, File, Form
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import store, media, sync, speakers, edit, subtitles, render, podfile, update, loudness, graphics, shorts, fonts
-from . import timeline, color, matte, silence, voice, chapters, stabilize
+from . import timeline, color, matte, silence, voice, chapters, stabilize, youtube
 from .recorder import REC
 
 from .appdirs import ROOT, FROZEN
 app = FastAPI(title="PodStudio")
 pool = ThreadPoolExecutor(max_workers=2)
+# exports wait in their own line, one at a time: two full renders side by side starve each other (and the
+# PC's memory), and a second export started from another tab must never stop the first one
+render_pool = ThreadPoolExecutor(max_workers=1)
 JOBS = {}
 
 
@@ -36,8 +39,11 @@ class Job:
         self.log = self.log[-30:]
 
 
-def submit(job, fn):
+def submit(job, fn, where=None):
     def run():
+        if job.cancelled:
+            job.status = "cancelled"
+            return
         job.status = "running"
         try:
             job.result = fn(job)
@@ -46,7 +52,7 @@ def submit(job, fn):
             job.status = "cancelled" if job.cancelled else "error"
             job.error = str(e)
             traceback.print_exc()
-    pool.submit(run)
+    (where or pool).submit(run)
     return job.to()
 
 
@@ -400,6 +406,132 @@ async def swap(pid: str, req: Request):
     return store.update(pid, fn)
 
 
+def _exp_dir(pid, p):
+    """Where exports go: the folder the user chose (settings.export_dir) or the project's exports folder."""
+    d = (p.get("settings") or {}).get("export_dir")
+    if d:
+        try:
+            Path(d).mkdir(parents=True, exist_ok=True)
+            return Path(d), True
+        except OSError:
+            pass
+    return store.path(pid, "exports"), False
+
+
+def _ext_ref(pid, f):
+    """Remember a file written outside the project (so the export list shows it) and return its /files ref."""
+    f = str(Path(f).resolve())
+    def fn(p):
+        lst = [x for x in (p.get("exports_ext") or []) if x != f and Path(x).exists()]
+        p["exports_ext"] = lst + [f]
+    store.update(pid, fn)
+    return "ext:" + f.replace("\\", "/")
+
+
+def _ref(pid, f, ext):
+    return _ext_ref(pid, f) if ext else f"exports/{Path(f).name}"
+
+
+def _export_path(pid, ref):
+    """A file of the export list ("exports/..." or "ext:...") -> its path, or 404."""
+    if ref.startswith("ext:"):
+        hit = [x for x in (store.load(pid).get("exports_ext") or []) if x.replace("\\", "/") == ref[4:]]
+        f = Path(hit[0]) if hit else None
+    else:
+        f = store.path(pid, ref).resolve()
+        if store.path(pid, "exports").resolve() not in f.parents:
+            f = None
+    if not f or not f.is_file():
+        raise HTTPException(404, "הקובץ לא נמצא")
+    return f
+
+
+# ---------------- YouTube upload ----------------
+@app.get("/api/youtube")
+def yt_status():
+    return youtube.status()
+
+
+@app.post("/api/youtube/client")
+async def yt_client(req: Request):
+    b = await req.json()
+    if not (b.get("client_id") or "").strip() or not (b.get("client_secret") or "").strip():
+        raise HTTPException(400, "צריך גם Client ID וגם Client Secret")
+    youtube.set_client(b["client_id"], b["client_secret"])
+    return youtube.status()
+
+
+@app.get("/api/youtube/auth")
+def yt_auth(req: Request):
+    try:
+        return {"url": youtube.auth_url(f"http://127.0.0.1:{req.url.port or 8765}/api/youtube/callback")}
+    except youtube.YTError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/youtube/callback")
+def yt_callback(code: str = "", state: str = "", error: str = ""):
+    if error:
+        msg, ok = ("ההתחברות בוטלה" if error == "access_denied" else f"גוגל החזיר שגיאה: {error}"), False
+    else:
+        try:
+            ch = youtube.finish_auth(code, state)
+            msg, ok = f"מחוברים ליוטיוב{f' – {ch}' if ch else ''}. אפשר לסגור את החלון ולחזור ל-PodStudio.", True
+        except youtube.YTError as e:
+            msg, ok = str(e), False
+    return HTMLResponse(f"""<!doctype html><html dir="rtl" lang="he"><meta charset="utf-8"><title>PodStudio · YouTube</title>
+<body style="background:#0f1115;color:#e9ecf1;font:16px system-ui,sans-serif;display:grid;place-items:center;height:100vh;margin:0">
+<div style="text-align:center"><div style="font-size:42px">{'✓' if ok else '!'}</div><p>{msg}</p></div>
+<script>setTimeout(() => window.close(), {2500 if ok else 15000})</script></body></html>""")
+
+
+@app.post("/api/youtube/disconnect")
+def yt_disconnect():
+    youtube.disconnect()
+    return youtube.status()
+
+
+def _yt_job(pid, f, b):
+    title = (b.get("title") or f.stem)[:100]
+    def work(j):
+        j.step = "העלאה ליוטיוב"
+        vid = youtube.upload(f, title, b.get("description") or "", b.get("privacy") or "private",
+                             [t for t in (b.get("tags") or "").split(",")] if isinstance(b.get("tags"), str) else b.get("tags"),
+                             bool(b.get("kids")), lambda x: setattr(j, "progress", x), lambda: j.cancelled)
+        return {"youtube": vid, "url": f"https://youtu.be/{vid}", "studio": f"https://studio.youtube.com/video/{vid}/edit"}
+    return submit(Job(pid, "youtube", f"יוטיוב – {title}"), work)
+
+
+@app.post("/api/projects/{pid}/youtube_upload")
+async def yt_upload(pid: str, req: Request):
+    b = await req.json()
+    if not youtube.status()["connected"]:
+        raise HTTPException(400, "קודם מתחברים ליוטיוב")
+    return _yt_job(pid, _export_path(pid, b.get("file") or ""), b)
+
+
+@app.get("/api/projects/{pid}/youtube_desc")
+def yt_desc(pid: str, file: str):
+    """Default description for an export: the chapters text saved next to it, if any."""
+    f = _export_path(pid, file)
+    c = f.with_suffix(".chapters.txt")
+    return {"title": f.stem.rsplit("_", 2)[0] if f.stem.count("_") >= 2 else f.stem,
+            "description": c.read_text("utf-8") if c.exists() else ""}
+
+
+@app.post("/api/projects/{pid}/pick_export_dir")
+def pick_export_dir(pid: str, b: dict = None):
+    b = b or {}
+    if b.get("reset"):  # back to the project's own exports folder
+        store.update(pid, lambda p: p["settings"].update(export_dir=None))
+        return {"path": None}
+    r = podfile.pick_folder(b.get("initial") or (store.load(pid)["settings"].get("export_dir")) or None)
+    if r.get("path"):
+        d = r["path"]
+        store.update(pid, lambda p: p["settings"].update(export_dir=d))
+    return r
+
+
 @app.post("/api/projects/{pid}/export")
 async def export(pid: str, req: Request):
     b = await req.json()
@@ -413,8 +545,22 @@ async def export(pid: str, req: Request):
     name = "".join(ch for ch in (b.get("name") or p["name"]) if ch not in '\\/:*?"<>|')
     fmt = b.get("format") or p["settings"]["format"]
     stamp = time.strftime("%H%M%S")
-    out = store.path(pid, "exports", f"{name}_{fmt.replace(':', 'x')}_{stamp}.mp4")
+    xdir, xext = _exp_dir(pid, p)
+    out = xdir / f"{name}_{fmt.replace(':', 'x')}_{stamp}.mp4"
     short = int(b.get("short") or 1080)
+    yt = b.get("youtube")  # {title, description, privacy}: upload as soon as the render is done
+    if yt and not youtube.status()["connected"]:
+        raise HTTPException(400, "קודם מתחברים ליוטיוב (בלשונית ייצוא)")
+
+    def _after(out):
+        ref = _ref(pid, out, xext)
+        if yt:
+            c = out.with_suffix(".chapters.txt")
+            d = (yt.get("description") or "").rstrip()
+            if c.exists() and b.get("chapters"):
+                d = (d + "\n\n" if d else "") + c.read_text("utf-8")
+            _yt_job(pid, out, {**yt, "description": d, "title": yt.get("title") or name})
+        return {"file": ref}
 
     def work(j):
         q = store.load(pid)
@@ -431,7 +577,7 @@ async def export(pid: str, req: Request):
             if b.get("chapters") and q.get("chapters"):
                 j.step = "פרקים"
                 chapters.embed(out, q["chapters"], t0, t1)
-            return {"file": f"exports/{out.name}"}
+            return _after(out)
         render.render(q, out, float(b.get("t0") or 0), b.get("t1"), b.get("subs", True), b.get("intro", False),
                       lambda f: setattr(j, "progress", f), lambda: j.cancelled, short)
         if b.get("srt", True) and q.get("subtitles"):
@@ -441,8 +587,8 @@ async def export(pid: str, req: Request):
         if b.get("chapters") and q.get("chapters") and not b.get("master"):
             j.step = "פרקים"
             chapters.embed(out, q["chapters"], float(b.get("t0") or 0), b.get("t1"))
-        return {"file": f"exports/{out.name}"}
-    return submit(Job(pid, "export", f"ייצוא {fmt} – {name}"), work)
+        return _after(out)
+    return submit(Job(pid, "export", f"ייצוא {fmt} – {name}"), work, render_pool)
 
 
 @app.post("/api/projects/{pid}/export_audio")
@@ -468,7 +614,7 @@ async def export_audio(pid: str, req: Request):
     name = "".join(ch for ch in (b.get("name") or p["name"]) if ch not in '\\/:*?"<>|').strip() or "export"
     tag = "נקי" if clean else "מקורי"
     stamp = time.strftime("%H%M%S")
-    exp = store.path(pid, "exports")
+    exp, xext = _exp_dir(pid, p)
     ext = "." + fmt
 
     def finish(src, dst, af=None, dur=None, prog=lambda f: None):
@@ -499,7 +645,7 @@ async def export_audio(pid: str, req: Request):
             j.step = "קידוד"
             out = exp / f"{name}_מיקס{f'_{loud}' if tgt else ''}_{stamp}{ext}"
             finish(tmp, out, af, T1 - t0, lambda f: setattr(j, "progress", 0.7 + f * 0.3))
-            return {"file": f"exports/{out.name}"}
+            return {"file": _ref(pid, out, xext)}
         if clean and q["settings"].get("clean_gate") and not q.get("activity"):
             j.step = "זיהוי דוברים"
             act = speakers.run(q, lambda f: setattr(j, "progress", f * 0.2))
@@ -524,12 +670,12 @@ async def export_audio(pid: str, req: Request):
                 for i, k in enumerate(stems):
                     finish(stems[k], finals[k], None, dur,
                            lambda f, i=i: setattr(j, "progress", 0.75 + (i + f) / len(stems) * 0.25))
-            return {"folder": str(folder), "files": [f"exports/{folder.name}/{v.name}" for v in finals.values()]}
+            return {"folder": str(folder), "files": [_ref(pid, v, True) if xext else f"exports/{folder.name}/{v.name}" for v in finals.values()]}
         suffix = f"_{loud}" if tgt else ""
         out = exp / f"{name}_מיקס_{tag}{suffix}_{stamp}{ext}"
         if direct:
             render.process_audio(q, prog, clean=clean, t0=t0, t1=t1, mix_out=out, subtype=sub)
-            return {"file": f"exports/{out.name}"}
+            return {"file": _ref(pid, out, xext)}
         tmp = store.path(pid, "cache", f"aexp_{stamp}.wav")
         render.process_audio(q, prog, clean=clean, t0=t0, t1=t1, mix_out=tmp, subtype=sub)
         af = None
@@ -538,10 +684,10 @@ async def export_audio(pid: str, req: Request):
             af = loudness.filter_for(loudness.measure(tmp, lufs=tgt[1], tp=tgt[2]), tgt[1], tgt[2])
         j.step = "קידוד"
         finish(tmp, out, af, dur, lambda f: setattr(j, "progress", 0.8 + f * 0.2))
-        return {"file": f"exports/{out.name}"}
+        return {"file": _ref(pid, out, xext)}
     what = "מיקס" if kind == "mix" else "דוברים בנפרד"
     extra = f", {loudness.TARGETS[loud][0]}" if tgt else ""
-    return submit(Job(pid, "export", f"{fmt.upper()} {what} ({tag}{extra}) – {name}"), work)
+    return submit(Job(pid, "export", f"{fmt.upper()} {what} ({tag}{extra}) – {name}"), work, render_pool)
 
 
 @app.get("/api/projects/{pid}/shorts")
@@ -603,6 +749,28 @@ def userfont(fname: str):
     return FileResponse(f)
 
 
+USER_TPL = store.BASE / "text_templates.json"
+
+
+@app.get("/api/gfx_user")
+def gfx_user():
+    try:
+        return json.loads(USER_TPL.read_text("utf-8"))
+    except Exception:
+        return []
+
+
+@app.post("/api/gfx_user")
+async def gfx_user_save(req: Request):
+    """The whole list of the user's own text templates (saved from a graphic: base template + text, size, colours)."""
+    lst = await req.json()
+    if not isinstance(lst, list):
+        raise HTTPException(400)
+    USER_TPL.parent.mkdir(parents=True, exist_ok=True)
+    USER_TPL.write_text(json.dumps(lst[:200], ensure_ascii=False), "utf-8")
+    return lst
+
+
 @app.get("/api/gfx_templates")
 def gfx_templates():
     return graphics.templates_json()
@@ -618,9 +786,15 @@ def exports(pid: str):
     d = store.path(pid, "exports")
     files = [f for f in d.rglob("*") if f.suffix.lower() in (".mp4", ".wav", ".mp3") and f.is_file()
              and not f.name.startswith(".tmp_")]
-    return [{"file": "exports/" + f.relative_to(d).as_posix(), "name": f.relative_to(d).as_posix(),
-             "size": f.stat().st_size, "time": f.stat().st_mtime, "audio": f.suffix.lower() in (".wav", ".mp3")}
-            for f in sorted(files, key=lambda f: (-f.stat().st_mtime, f.name))]
+    out = [{"file": "exports/" + f.relative_to(d).as_posix(), "name": f.relative_to(d).as_posix(),
+            "size": f.stat().st_size, "time": f.stat().st_mtime, "audio": f.suffix.lower() in (".wav", ".mp3")}
+           for f in files]
+    for x in store.load(pid).get("exports_ext") or []:   # files saved in a folder the user chose
+        f = Path(x)
+        if f.is_file():
+            out.append({"file": "ext:" + x.replace("\\", "/"), "name": f.name, "dir": str(f.parent),
+                        "size": f.stat().st_size, "time": f.stat().st_mtime, "audio": f.suffix.lower() in (".wav", ".mp3")})
+    return sorted(out, key=lambda e: (-e["time"], e["name"]))
 
 
 @app.get("/api/projects/{pid}/srt")
@@ -632,7 +806,7 @@ def srt(pid: str):
 
 @app.post("/api/projects/{pid}/open_folder")
 def open_folder(pid: str):
-    d = str(store.path(pid, "exports"))
+    d = str(_exp_dir(pid, store.load(pid))[0])
     try:
         if sys.platform == "win32":
             os.startfile(d)
@@ -850,6 +1024,12 @@ def files(pid: str, rel: str):
         if not it:
             raise HTTPException(404)
         f = store.media_path(p, it)
+    elif rel.startswith("ext:"):  # an export saved outside the project: only files the app wrote itself
+        want = rel[4:]
+        hit = [x for x in (store.load(pid).get("exports_ext") or []) if x.replace("\\", "/") == want]
+        if not hit:
+            raise HTTPException(403)
+        f = Path(hit[0])
     else:
         f = store.path(pid, rel).resolve()
         if store.path(pid).resolve() not in f.parents:

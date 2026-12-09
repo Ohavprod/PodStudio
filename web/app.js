@@ -467,10 +467,11 @@ let pollT = null;
 function renderStatus(jobs) {
   const run = jobs.filter(j => j.status === 'running' || j.status === 'queued');
   const err = jobs.find(j => j.status === 'error' && !S.jobsSeen[j.id + 'x']);
+  run.sort((a, b) => (a.status === 'running' ? 0 : 1) - (b.status === 'running' ? 0 : 1) || a.created - b.created);  // the one working now first; the rest wait in line
   const cur = run[0];
   const dur = S.p?.sync?.duration;
   $('#status').innerHTML = `
-    ${cur ? `<div class="job" id="jobBtn"><span class="spin"></span><b style="color:var(--text)">${esc(cur.title)}</b><span>${esc(cur.step || '')}</span><div class="pbar"><i style="width:${Math.round(cur.progress * 100)}%"></i></div><span class="mono">${Math.round(cur.progress * 100)}%</span>${run.length > 1 ? `<span class="dim">+${run.length - 1}</span>` : ''}</div>`
+    ${cur ? `<div class="job" id="jobBtn"><span class="spin"></span><b style="color:var(--text)">${esc(cur.title)}</b><span>${esc(cur.step || '')}</span><div class="pbar"><i style="width:${Math.round(cur.progress * 100)}%"></i></div><span class="mono">${Math.round(cur.progress * 100)}%</span>${run.length > 1 ? `<span class="dim">+${run.length - 1} ${run.some(j => j.status === 'queued') ? 'ממתינים בתור' : ''}</span>` : ''}</div>`
       : err ? `<div class="job err" id="jobBtn">${ICON.alert} ${esc(err.title)} נכשל – לחץ לפרטים</div>`
         : `<div class="job" id="jobBtn"><span class="dotok"></span>מוכן</div>`}
     <span class="spacer"></span>
@@ -478,8 +479,9 @@ function renderStatus(jobs) {
     <span class="dim">PodStudio ${esc(S.version || '')}</span>`;
   $('#jobBtn').onclick = () => $('#pop').classList.toggle('on');
   $('#pop').innerHTML = jobs.length ? jobs.slice(0, 8).map(j => `<div class="it ${j.status}"><div class="h">${j.status === 'running' || j.status === 'queued' ? '<span class="spin"></span>' : j.status === 'done' ? ICON.check : ICON.alert}${esc(j.title)}<span class="spacer"></span>
-      ${j.status === 'running' ? `<button class="btn sm" data-cancel="${j.id}">ביטול</button>` : ''}</div>
+      ${j.status === 'queued' ? '<span class="dim" style="font-size:calc(11px*var(--fk))">ממתין בתור</span>' : ''}${j.status === 'running' || j.status === 'queued' ? `<button class="btn sm" data-cancel="${j.id}">ביטול</button>` : ''}</div>
       <div class="pbar"><i style="width:${Math.round((j.status === 'done' ? 1 : j.progress) * 100)}%"></i></div>
+      ${j.kind === 'youtube' && j.status === 'done' && j.result?.url ? `<div class="row" style="gap:6px;margin-top:4px"><a class="btn sm" href="${esc(j.result.url)}" target="_blank">${ICON.play} צפייה ביוטיוב</a><a class="btn sm ghost" href="${esc(j.result.studio)}" target="_blank">עריכה ב-YouTube Studio</a></div>` : ''}
       <div class="lg">${esc([j.error, ...j.log.slice(-6)].filter(Boolean).join('\n'))}</div></div>`).join('') : '<div class="it dim">אין משימות</div>';
   $$('[data-cancel]').forEach(b => b.onclick = () => api(`/api/jobs/${b.dataset.cancel}/cancel`, 'POST'));
   if (err) S.jobsSeen[err.id + 'x'] = 0;
@@ -502,6 +504,7 @@ async function pollJobs() {
     if (prev && prev !== 'done' && j.status === 'done') {
       if (j.kind === 'pipeline' || curTab === 'media' || (j.kind === 'export' && curTab === 'export')) refresh = true;
       if (j.kind === 'export') toast('הייצוא הסתיים');
+      if (j.kind === 'youtube') { toast('הסרטון עלה ליוטיוב. הקישור בשורת הסטטוס למטה', 5000); $('#pop').classList.add('on'); }
     }
     if (prev && prev !== 'error' && j.status === 'error') toast('המשימה נכשלה – פרטים בשורת הסטטוס', 4000);
     S.jobsSeen[j.id] = j.status;
@@ -3695,9 +3698,9 @@ function renderSubList() {
 /* ---------------- graphics (text templates + logo) ---------------- */
 const GFX_COLORS = { navy: '#16223d', dark: '#0b0f17c7', white: '#ffffff', ink: '#11160a' };
 const ANCHORS = [['bs', 'ימין למטה'], ['bc', 'מרכז למטה'], ['be', 'שמאל למטה'], ['ts', 'ימין למעלה'], ['tc', 'מרכז למעלה'], ['te', 'שמאל למעלה'], ['c', 'אמצע המסך']];
-const gcol = (n, acc) => { const st = S.p?.settings || {}; return n === 'accent' ? acc : n === 'navy' ? (st.gfx_bg || GFX_COLORS.navy) : n === 'white' ? (st.gfx_fg || '#ffffff') : (GFX_COLORS[n] || n); };
+const gcol = (n, acc, g) => { const st = S.p?.settings || {}; return n === 'accent' ? acc : n === 'navy' ? (g?.bg || st.gfx_bg || GFX_COLORS.navy) : n === 'white' ? (g?.fg || st.gfx_fg || '#ffffff') : (GFX_COLORS[n] || n); };
 function gfxHTML(g, sc, acc, T, sel) {
-  const t = T[g.template] || T.name, a = g.anchor || t.anchor, k = sc * (g.scale || 1);
+  const t = T[g.template] || T.name, a = g.anchor || t.anchor, k = sc * (g.scale || 1); acc = g.acc || acc;
   const mx = 64 * sc, my = 90 * sc, texts = { title: g.text || '', sub: g.sub || '' };
   const side = a.endsWith('s') ? 'flex-start' : a.endsWith('e') ? 'flex-end' : 'center';  // the layer is RTL: flex-start = right
   const free = g.fx != null && g.fy != null;
@@ -3706,10 +3709,11 @@ function gfxHTML(g, sc, acc, T, sel) {
     `transform:translate(${a.endsWith('s') || a.endsWith('e') ? 0 : '-50%'},${a === 'c' ? '-50%' : 0})`, `align-items:${side}`].join(';');
   const parts = t.parts.filter(pt => texts[pt.role].trim()).map(pt => {
     const r = pt.r === 'pill' ? '999px' : (pt.r || 0) * sc + 'px';
-    const fn = S.p?.settings?.gfx_font || pt.font, fc = fontCSS(fn);
-    return `<div style="font:${fc.fontWeight} ${pt.size * k}px/${fontK(fn)} ${fc.fontFamily};color:${gcol(pt.fg, acc)};${pt.bg ? `background:${gcol(pt.bg, acc)};` : ''}padding:${(pt.py || 0) * sc}px ${(pt.px || 0) * sc}px;border-radius:${r};white-space:pre;text-align:center;${pt.shadow ? `text-shadow:0 ${pt.shadow * sc}px ${pt.shadow * 2 * sc}px #000b;` : ''}">${esc(texts[pt.role].split('\n').filter(x => x.trim()).join('\n'))}</div>`;
+    const fn = g.font || S.p?.settings?.gfx_font || pt.font, fc = fontCSS(fn);
+    return `<div style="font:${fc.fontWeight} ${pt.size * k}px/${fontK(fn)} ${fc.fontFamily};color:${gcol(pt.fg, acc, g)};${pt.bg ? `background:${gcol(pt.bg, acc, g)};` : ''}${pt.stroke ? `-webkit-text-stroke:${2 * pt.stroke * k}px ${gcol(pt.sc || '#000000', acc, g)};paint-order:stroke fill;` : ''}padding:${(pt.py || 0) * sc}px ${(pt.px || 0) * sc}px;border-radius:${r};white-space:pre;text-align:center;${pt.shadow ? `text-shadow:0 ${pt.shadow * sc}px ${pt.shadow * 2 * sc}px #000b;` : ''}">${esc(texts[pt.role].split('\n').filter(x => x.trim()).join('\n'))}</div>`;
   }).join('');
-  return parts ? `<div class="gfxi ${sel ? 'sel' : ''}" data-gid="${g.id || ''}" style="${pos}">${parts}</div>` : `<div class="gfxi" data-gid="${g.id || ''}"></div>`;
+  const hd = sel ? ['nw', 'ne', 'sw', 'se'].map(c => `<b class="rsz ${c}" data-c="${c}" title="גוררים כדי להגדיל או להקטין"></b>`).join('') : '';
+  return parts ? `<div class="gfxi ${sel ? 'sel' : ''}" data-gid="${g.id || ''}" style="${pos}">${parts}${hd}</div>` : `<div class="gfxi" data-gid="${g.id || ''}"></div>`;
 }
 const MIN_TURN = 1.5;
 function spkCards(p) {
@@ -3721,8 +3725,8 @@ function spkCards(p) {
     if (sp[L[st]] && (i - st) * hop >= MIN_TURN) { const l = turns[turns.length - 1]; if (l && l[0] === L[st]) l[2] = i * hop; else turns.push([L[st], st * hop, i * hop]); }
     st = i;
   }
-  const always = (s.spk_mode || 'always') === 'always';
-  const out = turns.map(([sid, a], k) => { const nxt = k + 1 < turns.length ? turns[k + 1][1] : L.length * hop; return { id: 'spk', spk: sid, kind: 'text', template: s.spk_tpl || 'lower', text: sp[sid].name, sub: sp[sid].role || '', anchor: s.spk_anchor || 'bs', scale: s.spk_scale || 1, fx: s.spk_fx, fy: s.spk_fy, start: +a.toFixed(2), end: +(always ? nxt : Math.min(nxt, a + (+s.spk_dur || 5))).toFixed(2) }; });
+  const mode = sid => sp[sid].card || s.spk_mode || 'always';  // per speaker: always / turn / off
+  const out = turns.map(([sid, a], k) => [sid, a, k]).filter(([sid]) => mode(sid) !== 'off').map(([sid, a, k]) => { const nxt = k + 1 < turns.length ? turns[k + 1][1] : L.length * hop, always = mode(sid) === 'always'; return { id: 'spk', spk: sid, kind: 'text', template: s.spk_tpl || 'lower', text: sp[sid].name, sub: sp[sid].role || '', anchor: s.spk_anchor || 'bs', scale: s.spk_scale || 1, fx: s.spk_fx, fy: s.spk_fy, start: +a.toFixed(2), end: +(always ? nxt : Math.min(nxt, a + (+s.spk_dur || 5))).toFixed(2) }; });
   Object.assign(spkCards, { L: act.labels, key, out }); return out;
 }
 /* turns of talk [speaker, start, end] from the speaker lane (short blips ignored), same as server graphics.turns */
@@ -3758,15 +3762,15 @@ function gfxScrub() {
     if (!cv.isConnected) return;
     const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight; if (!W) return;
     if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
-    const c = cv.getContext('2d'), D = Math.max(0.1, P.dur), X = t => 8 + (W - 16) * t / D;
+    const c = cv.getContext('2d'), D = Math.max(0.1, P.dur), X = T => 8 + (W - 16) * T / D, M = t => m2T(p, t);
     c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
     c.fillStyle = '#1b1d22'; rr(c, 8, 8, W - 16, H - 16, 6); c.fill();
     const act = p.activity;
-    if (act) { const n = act.labels.length, step = Math.max(1, Math.floor(n / (W - 16))); for (let i = 0; i < n; i += step) { const l = act.labels[i]; if (!l) continue; c.fillStyle = spkColor(l) + '55'; c.fillRect(X(i * act.hop), H - 13, Math.max(1, (W - 16) * step * act.hop / D), 4); } }
-    for (const g of liveGfx(p)) { const a = X(g.start), b = X(g.end); c.fillStyle = g.spk ? spkColor(g.spk) : (g.id === S.gfxSel ? '#fff' : cssv('--acc')); rr(c, a, 12, Math.max(3, b - a), H - 28, 3); c.fill(); }
-    const x = Math.round(X(P.t)) + 0.5; c.fillStyle = '#fff'; c.fillRect(x - 0.75, 4, 1.5, H - 8); rr(c, x - 4, 2, 8, 6, 2); c.fill();
+    if (act) { const n = act.labels.length, step = Math.max(1, Math.floor(n / (W - 16))); for (let i = 0; i < n; i += step) { const l = act.labels[i]; if (!l) continue; const T = M(i * act.hop); if (T == null) continue; c.fillStyle = spkColor(l) + '55'; c.fillRect(X(T), H - 13, Math.max(1, (W - 16) * step * act.hop / D), 4); } }
+    for (const g of liveGfx(p)) { const ta = M(g.start) ?? M(g.start + 0.3), tb = M(Math.max(g.start, g.end - 0.05)); if (ta == null || tb == null) continue; const a = X(ta), b = X(tb); c.fillStyle = g.spk ? spkColor(g.spk) : (g.id === S.gfxSel ? '#fff' : cssv('--acc')); rr(c, a, 12, Math.max(3, b - a), H - 28, 3); c.fill(); }
+    const x = Math.round(X(P.T)) + 0.5; c.fillStyle = '#fff'; c.fillRect(x - 0.75, 4, 1.5, H - 8); rr(c, x - 4, 2, 8, 6, 2); c.fill();
   };
-  const seek = ev => { const r = cv.getBoundingClientRect(); P.seek(Math.max(0, Math.min(P.dur, (ev.clientX - r.left - 8) / (r.width - 16) * P.dur))); };
+  const seek = ev => { const r = cv.getBoundingClientRect(); P.seekT(Math.max(0, Math.min(P.dur, (ev.clientX - r.left - 8) / (r.width - 16) * P.dur))); };
   cv.onmousedown = e => { e.preventDefault(); seek(e); const up = () => { removeEventListener('mousemove', seek); removeEventListener('mouseup', up); }; addEventListener('mousemove', seek); addEventListener('mouseup', up); };
   P.cbs.push(draw); draw();
 }
@@ -3783,7 +3787,9 @@ async function gfxTab() {
       <button class="btn sm" id="autoNames" title="כרטיס שם לכל דובר בפעם הראשונה שהוא מדבר" ${p.activity ? '' : 'disabled'}>${ICON.users} שמות הדוברים</button></div>
       <div class="pb">
         <details class="sec" open><summary>כרטיס שם לכל דובר</summary><div class="in" id="spkbox"></div></details>
-        <details class="sec" open><summary>תבניות טקסט</summary><div class="in"><div class="gcards">${Object.entries(T).map(([id, t]) => `<button class="gcard" data-tpl="${id}" title="הוספה בנקודת הניגון"><div class="pv">${gfxHTML({ template: id, text: t.sample[0], sub: t.sample[1] || '', anchor: 'c' }, 0.26, set.gfx_accent, T)}</div><b>${t.label}</b></button>`).join('')}</div>
+        <details class="sec" open><summary>תבניות טקסט</summary><div class="in"><div class="dim" style="font-size:calc(11.5px*var(--fk));margin:-2px 0 8px">לוחצים כדי להוסיף בנקודת הניגון, או גוררים תבנית ישר למקום על הווידאו. אחר כך מגדילים ומקטינים בנקודות שבפינות.</div>
+          <div class="gcards">${Object.entries(T).map(([id, t]) => `<button class="gcard" draggable="true" data-tpl="${id}" title="לחיצה: הוספה בנקודת הניגון · גרירה: למקום על הווידאו"><div class="pv">${gfxHTML({ template: id, text: t.sample[0], sub: t.sample[1] || '', anchor: 'c' }, 0.26, set.gfx_accent, T)}</div><b>${t.label}</b></button>`).join('')}</div>
+          <div class="gmine" id="gmine"></div>
           <div class="prop chk" style="margin-top:8px"><label>צבע הדגשה</label>${colorCtl('gfx_accent', set.gfx_accent || '#c6f432', ['#c6f432', '#d4a84b', '#7FE3FF', '#FF9EC7', '#FF6B4A', '#ffffff'])}</div>
           <div class="prop chk"><label>צבע הכרטיס</label>${colorCtl('gfx_bg', set.gfx_bg || '#16223d', ['#16223d', '#000000', '#ffffff', '#7b1e2b', '#1f5f4a', '#3d2a6b'])}</div>
           <div class="prop chk"><label>צבע הטקסט</label>${colorCtl('gfx_fg', set.gfx_fg || '#ffffff', ['#ffffff', '#000000', '#FFD84D', '#c6f432', '#7FE3FF'])}</div>
@@ -3799,10 +3805,26 @@ async function gfxTab() {
         </div></details>
       </div></div></div><input type="file" id="fpick" hidden>`;
   S.tl = null;
-  S.player = new Player($('#stage'), p);
+  S.player = new Player($('#stage'), p, true);  // the edited video, as in the edit tab (cuts, clips, music)
   $('#stage').classList.add('gfxedit'); gfxDrag($('#stage'));
   bindTransport(); gfxList(); spkBox(); gfxScrub();
   $('#gfxinfo').textContent = '· גוררים כיתוב על המסך כדי לקבוע לו מקום';
+  const U = S.gfxU = S.gfxU || await api('/api/gfx_user').catch(() => []);
+  const uFields = u => ({ template: u.base, text: u.text, sub: u.sub || '', scale: u.scale || 1, ...Object.fromEntries(['acc', 'bg', 'fg', 'font'].filter(k => u[k]).map(k => [k, u[k]])) });
+  const mine = () => {
+    $('#gmine').innerHTML = U.length ? `<div class="gmh">התבניות שלי</div><div class="gcards">${U.map((u, i) => `<button class="gcard" draggable="true" data-utpl="${i}" title="לחיצה: הוספה · גרירה: למקום על הווידאו"><i class="gdel" data-udel="${i}" title="מחיקת התבנית">${ICON.x}</i><div class="pv">${T[u.base] ? gfxHTML({ ...uFields(u), scale: 1, anchor: 'c' }, 0.26, set.gfx_accent, T) : ''}</div><b>${esc(u.label)}</b></button>`).join('')}</div>`
+      : `<div class="dim" style="font-size:calc(11.5px*var(--fk));margin-top:8px">כדי ליצור תבנית משלכם: מעצבים כיתוב (טקסט, צבעים, גופן, גודל) ולוחצים "שמירה כתבנית שלי".</div>`;
+    fitCards();
+    $$('[data-utpl]').forEach(b => {
+      b.onclick = e => {
+        const u = U[+b.dataset.utpl];
+        if (e.target.closest('[data-udel]')) { U.splice(+b.dataset.utpl, 1); api('/api/gfx_user', 'POST', U); mine(); return; }
+        pushUndo(); const g = add(u.base, null, uFields(u)); S.gfxSel = g.id; saveGfx(); gfxList(); S.player.frame(true);
+      };
+      b.ondragstart = e => { e.dataTransfer.setData('text/x-gtpl', 'u:' + b.dataset.utpl); e.dataTransfer.effectAllowed = 'copy'; };
+    });
+  };
+  S.gfxMine = mine;
   const add = (tpl, at, extra = {}) => {
     const t = T[tpl], st = +(at ?? S.player.t).toFixed(2);
     const g = { id: 'g' + Math.random().toString(36).slice(2, 8), kind: 'text', template: tpl, text: t.sample[0], sub: t.sample[1] || '', start: st, end: +Math.min(p.sync.duration, st + (tpl === 'title' ? 3 : 4.5)).toFixed(2), anchor: t.anchor, scale: 1, ...extra };
@@ -3814,12 +3836,28 @@ async function gfxTab() {
     const g = add(tpl, null, sp ? { text: sp.name, sub: tpl === 'lower' ? 'תפקיד' : '' } : {});
     S.gfxSel = g.id; saveGfx(); gfxList(); S.player.frame(true);
   });
+  mine();
+  $$('[data-tpl]').forEach(b => b.ondragstart = e => { e.dataTransfer.setData('text/x-gtpl', b.dataset.tpl); e.dataTransfer.effectAllowed = 'copy'; });
+  const stg = $('#stage');
+  stg.ondragover = e => { if (e.dataTransfer.types.includes('text/x-gtpl')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; stg.classList.add('gdrop'); } };
+  stg.ondragleave = () => stg.classList.remove('gdrop');
+  stg.ondrop = e => {
+    const v = e.dataTransfer.getData('text/x-gtpl'); stg.classList.remove('gdrop'); if (!v) return;
+    e.preventDefault(); pushUndo();
+    const u = v.startsWith('u:') ? U[+v.slice(2)] : null, tpl = u ? u.base : v; if (!T[tpl]) return;
+    const g = add(tpl, null, u ? uFields(u) : {}); S.gfxSel = g.id;
+    S.player.gfxKey = ''; S.player.frame(true);
+    const sr = stg.getBoundingClientRect(), n = stg.querySelector(`.gfxi[data-gid="${g.id}"]`), r = n ? n.getBoundingClientRect() : { width: 0, height: 0 };
+    g.fx = +Math.max(0, Math.min(1 - r.width / sr.width, (e.clientX - sr.left - r.width / 2) / sr.width)).toFixed(4);
+    g.fy = +Math.max(0, Math.min(1 - r.height / sr.height, (e.clientY - sr.top - r.height / 2) / sr.height)).toFixed(4);
+    saveGfx(); gfxList(); S.player.gfxKey = ''; S.player.frame(true);
+  };
   $('#autoNames').onclick = () => {
     pushUndo(); let n = 0;
     for (const sp of p.speakers) { const t = firstSpeech(p, sp.id); if (t == null) continue; if (p.graphics.some(g => g.template === 'lower' && g.text === sp.name)) continue; add('lower', Math.max(0, t + 0.3), { text: sp.name, sub: 'תפקיד' }); n++; }
     saveGfx(); gfxList(); S.player.frame(true); toast(n ? `נוספו ${n} כרטיסי שם. כותבים את התפקיד בכל אחד` : 'כבר יש כרטיס שם לכל דובר');
   };
-  const gfxRedraw = () => { S.player.gfxKey = ''; S.player.frame(true); $$('.gcard .pv').forEach((pv, i) => { const [id, t] = Object.entries(T)[i]; pv.innerHTML = gfxHTML({ template: id, text: t.sample[0], sub: t.sample[1] || '', anchor: 'c' }, 0.26, set.gfx_accent, T); }); };
+  const gfxRedraw = () => { S.player.gfxKey = ''; S.player.frame(true); mine(); $$('[data-tpl] .pv').forEach((pv, i) => { const [id, t] = Object.entries(T)[i]; pv.innerHTML = gfxHTML({ template: id, text: t.sample[0], sub: t.sample[1] || '', anchor: 'c' }, 0.26, set.gfx_accent, T); }); };
   bindColors($('#tab'), (k, c) => { saveSet({ [k]: c }); gfxRedraw(); });
   bindFontSelect($('#gfxFont'), f => { saveSet({ gfx_font: f }); gfxReload(); });
   const pick = () => { const f = $('#fpick'); f.accept = 'image/png,image/jpeg,image/webp,image/svg+xml'; f.onchange = () => uploadFiles([...f.files], 'logo', gfxReload); f.click(); };
@@ -3834,9 +3872,10 @@ function spkBox() {
   if (!p.activity) { box.innerHTML = '<div class="dim" style="font-size:calc(12px*var(--fk))">צריך קודם זיהוי דוברים (עריכה אוטומטית).</div>'; return; }
   const tpls = Object.entries(T).filter(([k]) => ['lower', 'name', 'tag', 'handle'].includes(k));
   box.innerHTML = `${chk('spk_on', 'להציג כרטיס של מי שמדבר')}
-    <div class="spkrows">${p.speakers.map((sp, i) => `<div class="spkrow"><i style="background:${sp.color}"></i><input type="text" data-sn="${i}" value="${esc(sp.name)}" placeholder="שם"><input type="text" data-sr="${i}" value="${esc(sp.role || '')}" placeholder="תפקיד"></div>`).join('')}</div>
-    <div class="prop chk"><label>מתי מוצג</label><div class="segc" id="spkMode"><button data-v="always" class="${set.spk_mode !== 'turn' ? 'on' : ''}">כל הזמן</button><button data-v="turn" class="${set.spk_mode === 'turn' ? 'on' : ''}">בתחילת כל דיבור</button></div></div>
-    ${set.spk_mode === 'turn' ? prop('spk_dur', 'משך', 2, 15, 0.5, v => v + ' שנ׳') : ''}
+    <div class="spkrows">${p.speakers.map((sp, i) => { const m = sp.card || set.spk_mode || 'always'; return `<div class="spkrow"><i style="background:${sp.color}"></i><input type="text" data-sn="${i}" value="${esc(sp.name)}" placeholder="שם"><input type="text" data-sr="${i}" value="${esc(sp.role || '')}" placeholder="תפקיד"></div>
+      <div class="segc spkm" data-sm="${i}" title="מתי הכרטיס של ${esc(sp.name)} מופיע"><button data-v="always" class="${m === 'always' ? 'on' : ''}">כל הזמן</button><button data-v="turn" class="${m === 'turn' ? 'on' : ''}">בתחילת דיבור</button><button data-v="off" class="${m === 'off' ? 'on' : ''}">בלי כרטיס</button></div>`; }).join('')}</div>
+    <div class="prop chk"><label>לכולם</label><div class="segc" id="spkMode"><button data-v="always">כל הזמן</button><button data-v="turn">בתחילת כל דיבור</button></div></div>
+    ${p.speakers.some(sp => (sp.card || set.spk_mode) === 'turn') ? prop('spk_dur', 'משך בתחילת דיבור', 2, 15, 0.5, v => v + ' שנ׳') : ''}
     <div class="prop chk"><label>עיצוב</label><select data-set="spk_tpl">${tpls.map(([k, x]) => `<option value="${k}" ${set.spk_tpl === k ? 'selected' : ''}>${x.label}</option>`).join('')}</select></div>
     <div class="prop chk"><label>מיקום</label><select id="spkAnchor">${set.spk_fx != null ? '<option value="" selected>מיקום חופשי (נגרר)</option>' : ''}${ANCHORS.map(([v, l]) => `<option value="${v}" ${set.spk_fx == null && (set.spk_anchor || 'bs') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
     ${prop('spk_scale', 'גודל', 0.6, 1.8, 0.05, v => Math.round(v * 100) + '%')}
@@ -3844,7 +3883,8 @@ function spkBox() {
   const upd = () => { S.player.gfxKey = ''; S.player.frame(true); S.tl?.draw(); };
   $$('[data-sn]', box).forEach(e => e.oninput = () => { p.speakers[+e.dataset.sn].name = e.value; saveSpk(); upd(); });
   $$('[data-sr]', box).forEach(e => e.oninput = () => { p.speakers[+e.dataset.sr].role = e.value; saveSpk(); upd(); });
-  $$('#spkMode button', box).forEach(b => b.onclick = () => { saveSet({ spk_mode: b.dataset.v }); spkBox(); upd(); });
+  $$('#spkMode button', box).forEach(b => b.onclick = () => { p.speakers.forEach(sp => delete sp.card); saveSpk(); saveSet({ spk_mode: b.dataset.v }); spkBox(); upd(); });
+  $$('[data-sm]', box).forEach(g => $$('button', g).forEach(b => b.onclick = () => { p.speakers[+g.dataset.sm].card = b.dataset.v; saveSpk(); spkBox(); upd(); }));
   $('#spkAnchor', box).onchange = e => { if (!e.target.value) return; saveSet({ spk_anchor: e.target.value, spk_fx: null, spk_fy: null }); spkBox(); upd(); };
   $$('[data-set]', box).forEach(inp => {
     const ev = inp.type === 'checkbox' || inp.tagName === 'SELECT' ? 'onchange' : 'oninput';
@@ -3863,6 +3903,8 @@ function gfxDrag(stage) {
     const id = el.dataset.gid, p = S.p, g = id === 'spk' ? null : (p.graphics || []).find(x => x.id === id);
     if (id !== 'spk' && !g) return;
     e.preventDefault();
+    const hnd = e.target.closest('.rsz');
+    if (hnd) return gfxResize(stage, el, hnd.dataset.c, g, e);
     const sr = stage.getBoundingClientRect(), er = el.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY;
     let moved = false, fx = 0, fy = 0;
     const move = ev => {
@@ -3882,6 +3924,39 @@ function gfxDrag(stage) {
     addEventListener('mousemove', move); addEventListener('mouseup', up);
   };
 }
+/* corner handles: drag to scale a graphic / the speaker card; the opposite corner stays where it is */
+function gfxResize(stage, el, c, g, e) {
+  const set = S.p.settings, sr = stage.getBoundingClientRect(), r0 = el.getBoundingClientRect();
+  const ox = c.includes('w') ? r0.right : r0.left, oy = c.includes('n') ? r0.bottom : r0.top;   // fixed corner
+  const d0 = Math.hypot(e.clientX - ox, e.clientY - oy) || 1, s0 = g ? (g.scale || 1) : (set.spk_scale || 1);
+  let s = s0, fx, fy;
+  if (g) pushUndo();
+  document.body.classList.add('dragging');
+  const move = ev => {
+    s = Math.max(0.3, Math.min(4, s0 * Math.hypot(ev.clientX - ox, ev.clientY - oy) / d0));
+    if (g) g.scale = +s.toFixed(3); else set.spk_scale = +s.toFixed(3);
+    S.player.gfxKey = ''; S.player.frame(true);
+    const n = stage.querySelector(`.gfxi[data-gid="${g ? g.id : 'spk'}"]`); if (!n) return;
+    const r = n.getBoundingClientRect(), L = c.includes('w') ? ox - r.width : ox, T = c.includes('n') ? oy - r.height : oy;
+    fx = Math.max(0, Math.min(1, (L - sr.left) / sr.width)); fy = Math.max(0, Math.min(1, (T - sr.top) / sr.height));
+    Object.assign(n.style, { left: fx * 100 + '%', top: fy * 100 + '%', right: 'auto', bottom: 'auto', transform: 'none' });
+  };
+  const up = () => {
+    removeEventListener('mousemove', move); removeEventListener('mouseup', up); document.body.classList.remove('dragging');
+    if (fx == null) return;
+    fx = +fx.toFixed(4); fy = +fy.toFixed(4); s = +s.toFixed(3);
+    if (g) { Object.assign(g, { scale: s, fx, fy }); saveGfx(); gfxList(); } else { saveSet({ spk_scale: s, spk_fx: fx, spk_fy: fy }); spkBox(); }
+    S.player.gfxKey = ''; S.player.frame(true);
+  };
+  addEventListener('mousemove', move); addEventListener('mouseup', up);
+}
+/* template card previews: shrink a wide design so it fits its card */
+function fitCards() {
+  requestAnimationFrame(() => $$('.gcard .pv .gfxi').forEach(el => {
+    const pv = el.parentElement, f = Math.min(1, (pv.clientWidth - 8) / el.offsetWidth, (pv.clientHeight - 6) / el.offsetHeight);
+    el.style.transform = `translate(-50%,-50%) scale(${f})`;
+  }));
+}
 function gfxReload() { if (S.player) { S.player.destroy(); S.player = null; } gfxTab(); }
 function subAtT(t) { return S.p.subtitles.find(s => t >= s.start && t < s.end); }
 function gfxList() {
@@ -3898,8 +3973,10 @@ function gfxList() {
           <div class="tci"><button class="btn sm ico ghost" data-here="end" title="סוף בנקודת הניגון">${ICON.flag}</button><input type="text" dir="ltr" data-tc="g" data-w="end" value="${tc(g.end)}"></div></div>
         <div class="row"><select data-f="anchor" style="flex:1">${g.fx != null ? '<option value="" selected>מיקום חופשי (נגרר)</option>' : ''}${ANCHORS.map(([v, l]) => `<option value="${v}" ${g.fx == null && (g.anchor || t.anchor) === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
           <select data-f="template" style="flex:1">${Object.entries(T).map(([k, x]) => `<option value="${k}" ${g.template === k ? 'selected' : ''}>${x.label}</option>`).join('')}</select></div>
-        <div class="prop"><label>גודל</label><input type="range" min="0.6" max="1.8" step="0.05" value="${g.scale || 1}" data-f="scale"><span class="v">${Math.round((g.scale || 1) * 100)}%</span></div>
-        <div class="row"><button class="btn sm" data-act="dup">${ICON.copy} שכפול</button><span class="spacer"></span><button class="btn sm danger" data-act="del">${ICON.trash} מחיקה</button></div></div>` : ''}</div>`;
+        <div class="prop"><label>גודל</label><input type="range" min="0.3" max="4" step="0.05" value="${g.scale || 1}" data-f="scale"><span class="v">${Math.round((g.scale || 1) * 100)}%</span></div>
+        <div class="glook"><span class="dim">צבעים לכיתוב הזה</span>${[['acc', 'הדגשה', p.settings.gfx_accent || '#c6f432'], ['bg', 'רקע', p.settings.gfx_bg || '#16223d'], ['fg', 'טקסט', p.settings.gfx_fg || '#ffffff']].map(([k, l, d]) => `<label class="gcol ${g[k] ? 'set' : ''}" title="${l}"><input type="color" data-gc="${k}" value="${g[k] || d}"><span>${l}</span></label>`).join('')}${g.acc || g.bg || g.fg ? `<button class="btn sm ico ghost" data-act="lookreset" title="חזרה לצבעים הכלליים">${ICON.x}</button>` : ''}</div>
+        <div class="prop chk"><label>גופן</label><select data-gfont>${fontOpts(g.font || '', 'כמו כל הגרפיקה')}</select></div>
+        <div class="row"><button class="btn sm" data-act="dup">${ICON.copy} שכפול</button><button class="btn sm" data-act="mine">${ICON.plus} שמירה כתבנית שלי</button><span class="spacer"></span><button class="btn sm danger" data-act="del">${ICON.trash} מחיקה</button></div></div>` : ''}</div>`;
   }).join('');
   $$('.gitem .gh', box).forEach(h => h.onclick = () => { const g = p.graphics[+h.parentElement.dataset.g]; S.gfxSel = S.gfxSel === g.id ? null : g.id; if (S.gfxSel) S.player.seek(g.start + 0.3); gfxList(); S.player.frame(true); });
   const it = $('.gitem.on', box); if (!it) return;
@@ -3922,6 +3999,16 @@ function gfxList() {
   $$('[data-here]', it).forEach(b => b.onclick = () => { pushUndo(); setT(b.dataset.here, S.player.t); });
   $('[data-act=dup]', it).onclick = () => { pushUndo(); const c = { ...g, id: 'g' + Math.random().toString(36).slice(2, 8), start: g.end, end: Math.min(p.sync.duration, g.end + (g.end - g.start)) }; p.graphics.push(c); p.graphics.sort((a, b) => a.start - b.start); S.gfxSel = c.id; saveGfx(); gfxList(); S.player.seek(c.start + 0.3); };
   $('[data-act=del]', it).onclick = () => { pushUndo(); p.graphics.splice(p.graphics.indexOf(g), 1); S.gfxSel = null; saveGfx(); gfxList(); S.player.frame(true); };
+  $$('[data-gc]', it).forEach(el => { el.onfocus = () => { el._h = false; }; el.oninput = () => { if (!el._h) { pushUndo(); el._h = true; } g[el.dataset.gc] = el.value; el.parentElement.classList.add('set'); saveGfx(); S.player.gfxKey = ''; S.player.frame(true); }; el.onchange = () => gfxList(); });
+  if ($('[data-act=lookreset]', it)) $('[data-act=lookreset]', it).onclick = () => { pushUndo(); delete g.acc; delete g.bg; delete g.fg; saveGfx(); gfxList(); S.player.gfxKey = ''; S.player.frame(true); };
+  bindFontSelect($('[data-gfont]', it), f => { pushUndo(); if (f) g.font = f; else delete g.font; saveGfx(); gfxList(); S.player.gfxKey = ''; S.player.frame(true); });
+  $('[data-act=mine]', it).onclick = async () => {
+    const name = await modal({ title: 'שמירה כתבנית שלי', text: 'שם לתבנית (תופיע בכל הפרויקטים):', input: (g.text || '').split('\n')[0].slice(0, 24), ok: 'שמירה' });
+    if (!name) return;
+    const u = { label: name.trim().slice(0, 30), base: g.template, text: g.text, sub: g.sub || '', scale: g.scale || 1 };
+    for (const k of ['acc', 'bg', 'fg', 'font']) if (g[k]) u[k] = g[k];
+    S.gfxU = S.gfxU || []; S.gfxU.push(u); await api('/api/gfx_user', 'POST', S.gfxU); S.gfxMine?.(); toast('נשמר ב"התבניות שלי"');
+  };
 }
 
 /* ---------------- shorts suggestions ---------------- */
@@ -3992,11 +4079,72 @@ const PRE_ICO = {
 };
 const LOUD = [['', 'בלי נרמול'], ['streaming', 'יוטיוב וספוטיפיי · ‎-14 LUFS'], ['apple', 'Apple Podcasts · ‎-16 LUFS'], ['broadcast', 'שידור · ‎-23 LUFS']];
 const loudOpts = sel => LOUD.map(([v, l]) => `<option value="${v}" ${v === sel ? 'selected' : ''}>${l}</option>`).join('');
+/* ---------------- YouTube ---------------- */
+const YT_ICO = '<svg class="icon" viewBox="0 0 24 24" style="color:#ff3b3b"><path fill="currentColor" stroke="none" d="M21.6 7.2a2.5 2.5 0 0 0-1.8-1.8C18.2 5 12 5 12 5s-6.2 0-7.8.4A2.5 2.5 0 0 0 2.4 7.2 26 26 0 0 0 2 12a26 26 0 0 0 .4 4.8 2.5 2.5 0 0 0 1.8 1.8c1.6.4 7.8.4 7.8.4s6.2 0 7.8-.4a2.5 2.5 0 0 0 1.8-1.8A26 26 0 0 0 22 12a26 26 0 0 0-.4-4.8z"/><path fill="#fff" stroke="none" d="M10 15.2V8.8l5.2 3.2z"/></svg>';
+const YT_PRIV = [['private', 'פרטי (רק אני רואה)'], ['unlisted', 'לא רשום (רק עם קישור)'], ['public', 'ציבורי']];
+function dlg(html, cls = '') {
+  const bg = document.createElement('div'); bg.className = 'modalbg';
+  bg.innerHTML = `<div class="modal ${cls}">${html}</div>`; document.body.appendChild(bg);
+  bg.onmousedown = e => { if (e.target === bg) bg.remove(); };
+  bg.onkeydown = e => { if (e.key === 'Escape') bg.remove(); };
+  return bg;
+}
+async function ytSetup(done) {
+  const st = await api('/api/youtube');
+  const bg = dlg(`<div class="mh">${YT_ICO} חיבור ליוטיוב</div><div class="mb ytsetup">
+    ${st.connected ? `<div class="note">מחוברים לערוץ <b>${esc(st.channel || '')}</b>. אפשר להעלות סרטונים ישר מלשונית הייצוא.</div>` : `
+    <p>כדי שהתוכנה תעלה סרטונים לערוץ שלך, גוגל דורשת "מפתח" אישי. עושים את זה פעם אחת (כ-5 דקות):</p>
+    <ol>
+      <li>נכנסים ל-<a href="https://console.cloud.google.com/projectcreate" target="_blank">Google Cloud</a> ויוצרים פרויקט חדש (למשל PodStudio).</li>
+      <li>מפעילים בו את <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank">YouTube Data API v3</a> (כפתור Enable).</li>
+      <li>ב-<a href="https://console.cloud.google.com/auth/overview" target="_blank">Google Auth Platform</a> ממלאים שם לאפליקציה ואת המייל, בוחרים External, ובלשונית Audience מוסיפים את המייל שלך תחת Test users.</li>
+      <li>ב-<a href="https://console.cloud.google.com/auth/clients" target="_blank">Clients</a> לוחצים Create client, בוחרים <b>Desktop app</b>, ומעתיקים לכאן את ה-Client ID וה-Client secret.</li>
+    </ol>`}
+    <div class="fld"><label>Client ID</label><input type="text" id="ytId" dir="ltr" value="${esc(st.client_id || '')}" placeholder="....apps.googleusercontent.com"></div>
+    <div class="fld"><label>Client secret</label><input type="password" id="ytSec" dir="ltr" placeholder="${st.client ? '•••••• (שמור)' : 'GOCSPX-...'}"></div>
+    <div class="dim" style="font-size:calc(11.5px*var(--fk))">חשוב לדעת: כל עוד גוגל לא אישרה את הפרויקט (בדיקה שלהם שנקראת audit), סרטונים שעולים דרכו נשמרים כפרטיים. אחרי ההעלאה משנים ל"ציבורי" ב-YouTube Studio בלחיצה. המפתח נשמר רק במחשב הזה.</div>
+    <div class="dim" id="ytMsg" style="margin-top:8px"></div></div>
+    <div class="mf">${st.connected ? '<button class="btn danger" id="ytOff" style="margin-inline-end:auto">ניתוק</button>' : ''}<button class="btn" data-c>סגירה</button><button class="btn pri" id="ytGo">${st.connected ? 'התחברות מחדש' : 'התחברות עם גוגל'}</button></div>`, 'wide');
+  $('[data-c]', bg).onclick = () => { bg.remove(); done?.(); };
+  if ($('#ytOff', bg)) $('#ytOff', bg).onclick = async () => { await api('/api/youtube/disconnect', 'POST'); bg.remove(); done?.(); };
+  $('#ytGo', bg).onclick = async () => {
+    const id = $('#ytId', bg).value.trim(), sec = $('#ytSec', bg).value.trim(), msg = $('#ytMsg', bg);
+    try {
+      if (sec || id !== st.client_id) await api('/api/youtube/client', 'POST', { client_id: id, client_secret: sec });
+      const { url } = await api('/api/youtube/auth');
+      window.open(url, '_blank', 'width=520,height=680');
+      msg.textContent = 'נפתח חלון של גוגל. בוחרים את החשבון של הערוץ ומאשרים (אם מופיע "Google hasn\'t verified this app" לוחצים Continue).';
+      for (let i = 0; i < 120 && document.body.contains(bg); i++) {
+        await new Promise(r => setTimeout(r, 2000));
+        const s = await api('/api/youtube');
+        if (s.connected && (!st.connected || s.channel !== st.channel || i > 2)) { toast('מחוברים ליוטיוב' + (s.channel ? ': ' + s.channel : '')); bg.remove(); done?.(); return; }
+      }
+    } catch (e) { msg.textContent = e.message; }
+  };
+}
+async function ytUpload(p, file) {
+  const d = await api(`/api/projects/${p.id}/youtube_desc?file=${encodeURIComponent(file)}`);
+  const bg = dlg(`<div class="mh">${YT_ICO} העלאה ליוטיוב</div><div class="mb">
+    <div class="fld"><label>כותרת</label><input type="text" id="ytT" maxlength="100" value="${esc(d.title)}"></div>
+    <div class="fld"><label>תיאור</label><textarea id="ytD" rows="7" dir="auto">${esc(d.description)}</textarea>${d.description ? '<div class="dim" style="font-size:calc(11px*var(--fk))">הפרקים כבר בתיאור, ככה יוטיוב מציג אותם בסרגל הזמן.</div>' : ''}</div>
+    <div class="fld"><label>תגיות (מופרדות בפסיק)</label><input type="text" id="ytG" placeholder="פודקאסט, ראיון"></div>
+    <div class="fld"><label>פרטיות</label><select id="ytP">${YT_PRIV.map(([v, l]) => `<option value="${v}" ${v === (localStorage.ytPriv || 'private') ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    <label class="chkl"><input type="checkbox" id="ytK"> הסרטון מיועד לילדים</label></div>
+    <div class="mf"><button class="btn" data-c>ביטול</button><button class="btn pri" id="ytUp">${ICON.out} העלאה</button></div>`, 'wide');
+  $('[data-c]', bg).onclick = () => bg.remove();
+  $('#ytUp', bg).onclick = async () => {
+    localStorage.ytPriv = $('#ytP', bg).value;
+    try {
+      await api(`/api/projects/${p.id}/youtube_upload`, 'POST', { file, title: $('#ytT', bg).value, description: $('#ytD', bg).value, tags: $('#ytG', bg).value, privacy: $('#ytP', bg).value, kids: $('#ytK', bg).checked });
+      bg.remove(); toast('ההעלאה ליוטיוב התחילה. ההתקדמות בשורת הסטטוס'); pollJobs();
+    } catch (e) { toast(e.message); }
+  };
+}
 async function exportTab() {
   const p = S.p, set = p.settings;
   if (!p.sync && !tlDur(p)) return needSync('ייצוא');
   const total = tlCustom(p) || !p.sync ? tlDur(p) : p.sync.duration;
-  const ex = await api(`/api/projects/${p.id}/exports`);
+  const [ex, yt] = await Promise.all([api(`/api/projects/${p.id}/exports`), api('/api/youtube').catch(() => ({}))]);
   const hasRange = S.inT != null || S.outT != null;
   const st = { format: set.format, short: 1080, range: hasRange ? 'io' : 'all', pre: null };
   const nCh = (p.chapters || []).length;
@@ -4016,6 +4164,12 @@ async function exportTab() {
       <div class="fld"><label>פתיח</label><div class="row dropzone" id="introDrop" data-kind="intro" style="border:1px dashed var(--line2);border-radius:4px;padding:6px 8px;min-height:34px">
         ${set.intro_file ? `<span class="tag ok" style="max-width:220px;overflow:hidden;text-overflow:ellipsis">${esc(set.intro_file.split('/').pop())}</span><span class="spacer"></span><button class="btn sm ghost danger" id="rmIntro">${ICON.x}</button>` : `<span class="dim">גוררים לכאן סרטון פתיח, או</span><button class="btn sm" id="pickIntro">בחר…</button>`}</div></div>
       <div class="fld"><label>שם קובץ</label><input type="text" id="xname" value="${esc(p.name)}"></div>
+      <div class="fld"><label>שמירה ב</label><div class="xdir"><span class="xdirp" dir="ltr" title="${esc(set.export_dir || 'תיקיית הייצוא של הפרויקט')}">${set.export_dir ? esc(set.export_dir) : '<span dir="rtl">תיקיית הפרויקט (ברירת מחדל)</span>'}</span>
+        <button class="btn sm" id="xdirPick">${ICON.folder} בחירה…</button>${set.export_dir ? `<button class="btn sm ico ghost" id="xdirReset" title="חזרה לתיקיית הפרויקט">${ICON.x}</button>` : ''}</div></div>
+      <div class="fld ytbox" id="ytBox">${yt.connected
+        ? `<div class="row" style="gap:6px"><label class="chkl" style="flex:1"><input type="checkbox" id="xyt"> ${YT_ICO} להעלות ליוטיוב בסיום</label><button class="btn sm ghost" id="ytSet" title="חיבור ליוטיוב: ${esc(yt.channel || '')}">${esc(yt.channel || 'מחובר')}</button></div>
+           <div class="row" id="xytOpts" hidden style="gap:6px;margin-top:6px"><select id="xytPriv" style="flex:1">${YT_PRIV.map(([v, l]) => `<option value="${v}" ${v === (localStorage.ytPriv || 'private') ? 'selected' : ''}>${l}</option>`).join('')}</select></div>`
+        : `<button class="btn sm" id="ytSet" style="width:100%">${YT_ICO} חיבור לערוץ היוטיוב (להעלאה ישירה מהתוכנה)</button>`}</div>
       <button class="btn pri lg" id="xgo" style="width:100%;margin-top:4px">${ICON.out} הוסף לתור ורנדר</button>
       <div style="border-top:1px solid var(--line);margin:18px -12px 14px"></div>
       <div class="fld"><label style="color:var(--text);font-size:calc(12.5px*var(--fk))">${ICON.mic.replace('class="icon"', 'class="icon" style="display:inline;width:13px;height:13px;vertical-align:-2px"')} אודיו בלבד</label></div>
@@ -4030,8 +4184,8 @@ async function exportTab() {
     </div></div>
     <div class="gutter"></div>
     <div class="panel"><div class="ph"><span class="t">קבצים שרונדרו</span><span class="dim">${ex.length}</span><span class="spacer"></span><button class="btn sm" id="openF">${ICON.folder} פתח תיקייה</button></div>
-      <div class="pb">${ex.length ? `<table class="tbl"><thead><tr><th>קובץ</th><th>גודל</th><th>נוצר</th><th></th></tr></thead><tbody>${ex.map(e => `<tr><td dir="auto" style="font-weight:600"><span style="display:inline-flex;vertical-align:-3px;margin-inline-end:6px;color:var(--dim)">${e.audio ? ICON.mic : ICON.film}</span>${esc(e.name)}</td><td class="mono dim">${(e.size / 1048576).toFixed(1)} MB</td><td class="dim">${new Date(e.time * 1000).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' })}</td>
-        <td style="white-space:nowrap;width:70px"><a class="btn sm ico ghost" href="/files/${p.id}/${e.file}" target="_blank" title="צפייה">${ICON.play}</a><a class="btn sm ico ghost" href="/files/${p.id}/${e.file}" download="${esc(e.name)}" title="הורדה">${ICON.dl}</a></td></tr>`).join('')}</tbody></table>`
+      <div class="pb">${ex.length ? `<table class="tbl"><thead><tr><th>קובץ</th><th>גודל</th><th>נוצר</th><th></th></tr></thead><tbody>${ex.map(e => `<tr><td dir="auto" style="font-weight:600"><span style="display:inline-flex;vertical-align:-3px;margin-inline-end:6px;color:var(--dim)">${e.audio ? ICON.mic : ICON.film}</span>${esc(e.name)}${e.dir ? `<div class="dim mono" dir="ltr" style="font-weight:400;font-size:calc(10.5px*var(--fk));text-align:right">${esc(e.dir)}</div>` : ''}</td><td class="mono dim">${(e.size / 1048576).toFixed(1)} MB</td><td class="dim">${new Date(e.time * 1000).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' })}</td>
+        <td style="white-space:nowrap;width:100px">${e.audio ? '' : `<button class="btn sm ico ghost" data-yt="${esc(e.file)}" title="העלאה ליוטיוב">${YT_ICO}</button>`}<a class="btn sm ico ghost" href="/files/${p.id}/${encodeURI(e.file).replace(/#/g, "%23")}" target="_blank" title="צפייה">${ICON.play}</a><a class="btn sm ico ghost" href="/files/${p.id}/${encodeURI(e.file).replace(/#/g, "%23")}" download="${esc(e.name)}" title="הורדה">${ICON.dl}</a></td></tr>`).join('')}</tbody></table>`
       : `<div class="emptyp"><div>${ICON.out}עוד לא רונדר כלום</div></div>`}</div></div>
   </div><input type="file" id="fpick" hidden>`;
   const aw = { kind: 'mix', clean: '1', fmt: 'wav', bits: '24', kbps: '192' };
@@ -4082,9 +4236,19 @@ async function exportTab() {
     const body = { format: st.format, short: st.short, subs: $('#xsubs').checked, srt: $('#xsrt').checked, intro: $('#xintro').checked, chapters: $('#xch').checked, name: $('#xname').value };
     if (st.pre) body.name += ' – ' + PRESETS.find(o => o.id === st.pre).name;
     if (st.range === 'io') { body.t0 = S.inT ?? 0; body.t1 = S.outT ?? total; if (body.t1 <= body.t0) return toast('נקודת ה-Out לפני ה-In'); }
-    try { await ensureMasks(); await api(`/api/projects/${p.id}/export`, 'POST', body); toast('הרינדור התחיל'); pollJobs(); } catch (e) { toast(e.message); }
+    if ($('#xyt')?.checked) body.youtube = { title: body.name, privacy: $('#xytPriv').value };
+    try { await ensureMasks(); await api(`/api/projects/${p.id}/export`, 'POST', body); toast(body.youtube ? 'הרינדור התחיל. בסיום הסרטון יעלה ליוטיוב' : 'הרינדור התחיל'); pollJobs(); } catch (e) { toast(e.message); }
   };
   $('#openF').onclick = () => api(`/api/projects/${p.id}/open_folder`, 'POST');
+  $('#ytSet').onclick = () => ytSetup(exportTab);
+  if ($('#xyt')) { $('#xyt').onchange = () => { $('#xytOpts').hidden = !$('#xyt').checked; }; $('#xytPriv').onchange = e => { localStorage.ytPriv = e.target.value; }; }
+  $$('[data-yt]').forEach(b => b.onclick = () => yt.connected ? ytUpload(p, b.dataset.yt) : ytSetup(exportTab));
+  $('#xdirPick').onclick = async () => {
+    const r = await api(`/api/projects/${p.id}/pick_export_dir`, 'POST', {});
+    if (r.error) return toast('לא הצלחתי לפתוח חלון בחירת תיקייה');
+    if (r.path) { set.export_dir = r.path; toast('הקבצים יישמרו ב: ' + r.path); exportTab(); }
+  };
+  if ($('#xdirReset')) $('#xdirReset').onclick = async () => { await api(`/api/projects/${p.id}/pick_export_dir`, 'POST', { reset: true }); set.export_dir = null; exportTab(); };
   if ($('#rmIntro')) $('#rmIntro').onclick = async () => { await api('/api/projects/' + p.id, 'PATCH', { settings: { intro_file: null } }); await loadP(p.id); exportTab(); };
   if ($('#pickIntro')) $('#pickIntro').onclick = () => { const f = $('#fpick'); f.accept = 'video/*'; f.onchange = () => uploadFiles([...f.files], 'intro', exportTab); f.click(); };
   bindDrop([$('#introDrop')], files => uploadFiles(files, 'intro', exportTab));

@@ -92,7 +92,7 @@ td.mono{text-align:right}
 .btn.danger:hover{color:#ff8589;border-color:#f0565b77}
 .btn:disabled,.btn.dis{opacity:.4;pointer-events:none}
 .btn.on{background:var(--accbg);border-color:var(--acc);color:var(--acc-soft)}
-input[type=text],input[type=number],input[type=search],select,textarea{height:32px;background:var(--bg0);border:1px solid var(--line2);border-radius:var(--r);padding:0 8px;outline:none;min-width:0}
+input[type=text],input[type=password],input[type=number],input[type=search],select,textarea{height:32px;background:var(--bg0);border:1px solid var(--line2);border-radius:var(--r);padding:0 8px;outline:none;min-width:0}
 select{padding:0 6px;cursor:pointer}
 input:focus,select:focus,textarea:focus{border-color:var(--acc)}
 input[type=checkbox]{accent-color:var(--acc);width:14px;height:14px;margin:0}
@@ -527,3 +527,32 @@ body.popout #view{padding:0}
 .menu.cmenu button:disabled{opacity:.4;pointer-events:none}
 .menu.cmenu .sep{height:1px;background:var(--line2);margin:4px 6px}
 .gscrub{display:block;width:100%;height:46px;flex:none;cursor:pointer;border-top:1px solid var(--line)}
+
+.xdir{display:flex;align-items:center;gap:6px}
+.xdirp{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:var(--bg0);border:1px solid var(--line2);border-radius:4px;padding:5px 8px;font-size:calc(11.5px*var(--fk));color:var(--dim)}
+.spkrows .segc.spkm{margin:-2px 0 8px 0;padding-inline-start:16px}
+.spkrows .segc.spkm button{font-size:calc(11px*var(--fk));padding:2px 6px}
+.stage .gfxi .rsz{display:none;position:absolute;width:11px;height:11px;background:#fff;border:2px solid var(--acc);border-radius:3px;z-index:3;box-shadow:0 1px 4px #0008}
+.stage.gfxedit .gfxi.sel .rsz{display:block}
+.gfxi .rsz.nw{top:-12px;left:-12px;cursor:nwse-resize}.gfxi .rsz.se{bottom:-12px;right:-12px;cursor:nwse-resize}
+.gfxi .rsz.ne{top:-12px;right:-12px;cursor:nesw-resize}.gfxi .rsz.sw{bottom:-12px;left:-12px;cursor:nesw-resize}
+.gmh{font-size:calc(12px*var(--fk));font-weight:700;color:var(--mute);margin:12px 0 6px}
+.gcard{position:relative}
+.gcard .gdel{position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:5px;background:#000a;color:#fff;display:none;align-items:center;justify-content:center;z-index:2}
+.gcard .gdel svg{width:11px;height:11px}
+.gcard:hover .gdel{display:flex}
+.stage.gdrop{outline:2px dashed var(--acc);outline-offset:-2px}
+.glook{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:calc(11.5px*var(--fk))}
+.glook .gcol{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line2);border-radius:6px;padding:2px 6px 2px 3px;cursor:pointer;color:var(--dim)}
+.glook .gcol.set{border-color:var(--acc);color:var(--text)}
+.glook .gcol input{width:20px;height:18px;border:0;padding:0;background:none;cursor:pointer}
+.ytbox{border:1px solid var(--line2);border-radius:8px;padding:8px 10px;background:var(--bg1)}
+.ytbox .icon,.mh .icon{width:16px;height:16px;vertical-align:-3px}
+.modal.wide{width:min(560px,94vw)}
+.ytsetup ol{margin:6px 0 12px;padding-inline-start:20px;display:grid;gap:6px;line-height:1.5}
+.ytsetup a{color:var(--acc)}
+.modal .fld textarea{width:100%;resize:vertical}
+.modal.wide .mb{white-space:normal}
+.modal .mb .chkl input{width:auto;margin:0}
+.modal .mb .fld{margin-bottom:10px}
+.modal .mb textarea{height:auto;padding:6px 8px;line-height:1.5}

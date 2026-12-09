@@ -41,6 +41,36 @@ TEMPLATES = {
     "handle": {"label": "רשת חברתית", "anchor": "be", "parts": [
         {"role": "title", "size": 38, "font": "Heebo Black", "fg": INK, "bg": "white", "px": 26, "py": 3, "r": "pill"}],
         "sample": ["@podstudio"]},
+    # designed templates (v1.31): stroke = text outline px at 1080, sc = its colour
+    "breaking": {"label": "מבזק", "anchor": "bs", "parts": [
+        {"role": "sub", "size": 30, "font": "Heebo Black", "fg": "ink", "bg": "accent", "px": 18, "py": 2, "r": 6},
+        {"role": "title", "size": 56, "font": "Heebo Black", "fg": "white", "bg": "navy", "px": 28, "py": 6, "r": 6}],
+        "sample": ["הסוד שאף אחד לא מספר", "חדש"]},
+    "question": {"label": "שאלה", "anchor": "bc", "parts": [
+        {"role": "sub", "size": 30, "font": "Heebo Bold", "fg": "ink", "bg": "accent", "px": 18, "py": 2, "r": "pill"},
+        {"role": "title", "size": 50, "font": "Heebo Bold", "fg": "white", "bg": "dark", "px": 36, "py": 14, "r": 22}],
+        "sample": ["מה הייתם עושים במקומו?", "שאלה מהקהל"]},
+    "chapter": {"label": "פרק", "anchor": "c", "parts": [
+        {"role": "sub", "size": 36, "font": "Heebo Bold", "fg": "white", "bg": None, "shadow": 4},
+        {"role": "title", "size": 76, "font": "Heebo Black", "fg": "ink", "bg": "accent", "px": 34, "py": 6, "r": 10}],
+        "sample": ["איך מתחילים", "חלק 2"]},
+    "stat": {"label": "מספר גדול", "anchor": "c", "parts": [
+        {"role": "title", "size": 140, "font": "Heebo Black", "fg": "accent", "bg": None, "shadow": 6},
+        {"role": "sub", "size": 38, "font": "Heebo Bold", "fg": "white", "bg": "dark", "px": 24, "py": 4, "r": "pill"}],
+        "sample": ["87%", "מהמאזינים שומעים עד הסוף"]},
+    "outline": {"label": "טקסט עם מתאר", "anchor": "c", "parts": [
+        {"role": "title", "size": 110, "font": "Heebo Black", "fg": "white", "bg": None, "stroke": 8, "sc": "#000000", "shadow": 5}],
+        "sample": ["וואו!"]},
+    "neon": {"label": "ניאון", "anchor": "c", "parts": [
+        {"role": "title", "size": 84, "font": "Heebo Black", "fg": "white", "bg": None, "stroke": 5, "sc": "accent", "shadow": 0}],
+        "sample": ["הרגע הכי חזק"]},
+    "subscribe": {"label": "הירשמו", "anchor": "be", "parts": [
+        {"role": "title", "size": 44, "font": "Heebo Black", "fg": "#ffffff", "bg": "#ff2b2b", "px": 30, "py": 6, "r": 12},
+        {"role": "sub", "size": 28, "font": "Heebo Bold", "fg": "#ffffff", "bg": "dark", "px": 18, "py": 2, "r": "pill"}],
+        "sample": ["הירשמו לערוץ", "ולחצו על הפעמון"]},
+    "caption": {"label": "פס לבן", "anchor": "bc", "parts": [
+        {"role": "title", "size": 54, "font": "Heebo Black", "fg": "ink", "bg": "white", "px": 26, "py": 4, "r": 4}],
+        "sample": ["בפרק הבא: הכל על הקלטה"]},
 }
 ANCHORS = ("bs", "bc", "be", "ts", "tc", "te", "c")
 
@@ -76,6 +106,8 @@ def text_width(text, font, size):
 
 def layout(g, W, H, accent, s=None):
     """Boxes for one graphic: [(x, y, w, h, part, lines, fg, bg)] in output pixels."""
+    s = {**(s or {}), **{k2: g[k1] for k1, k2 in (("bg", "gfx_bg"), ("fg", "gfx_fg")) if g.get(k1)}}
+    accent = g.get("acc") or accent
     t = TEMPLATES.get(g.get("template")) or TEMPLATES["name"]
     sc = min(W, H) / 1080
     texts = [g.get("text") or "", g.get("sub") or ""]
@@ -88,7 +120,7 @@ def layout(g, W, H, accent, s=None):
         lines = [ln for ln in raw.split("\n") if ln.strip()] or [raw]
         size = part["size"] * sc * float(g.get("scale") or 1)
         px, py = part.get("px", 0) * sc, part.get("py", 0) * sc
-        font = (s or {}).get("gfx_font") or part["font"]
+        font = g.get("font") or (s or {}).get("gfx_font") or part["font"]
         w = max(text_width(ln, font, size) for ln in lines) + 2 * px
         h = len(lines) * size * fonts.font_k(font) + 2 * py
         boxes.append([w, h, {**part, "font": font}, lines, size])
@@ -166,9 +198,12 @@ def speaker_cards(p):
                 else:
                     turns.append([L[st], st * hop, i * hop])
             st = i
-    always = (s.get("spk_mode") or "always") == "always"
     out = []
     for k, (sid, a, b) in enumerate(turns):
+        mode = sp[sid].get("card") or s.get("spk_mode") or "always"  # per speaker: always / turn / off
+        if mode == "off":
+            continue
+        always = mode == "always"
         nxt = turns[k + 1][1] if k + 1 < len(turns) else len(L) * hop
         end = nxt if always else min(nxt, a + float(s.get("spk_dur") or 5))
         out.append({"kind": "text", "template": s.get("spk_tpl") or "lower", "text": sp[sid]["name"],
@@ -242,9 +277,12 @@ def ass_events(p, W, H, t0=0.0, t1=None):
                 ev.append(f"Dialogue: 1,{a},{b},gfx,,0,0,0,,{{\\an7\\pos({x:.1f},{y:.1f})\\bord0\\shad0\\c{_ass_c(bg)}"
                           f"\\1a{alpha}\\fad({fi},{fi})\\p1}}{_rrect(w, h, r)}{{\\p0}}")
             sh = part.get("shadow", 0) * min(W, H) / 1080
+            st = part.get("stroke", 0) * min(W, H) / 1080 * float(g.get("scale") or 1)
+            bord = (f"\\bord{st:.1f}\\3c{_ass_c(color(part.get('sc') or '#000000', g.get('acc') or accent, p['settings']))}"
+                    if st else "\\bord0")
             text = "\\N".join("\u200f" + ln.replace("{", "(").replace("}", ")") + "\u200f" for ln in lines)
             ev.append(f"Dialogue: 2,{a},{b},gfx,,0,0,0,,{{\\an5\\pos({x + w / 2:.1f},{y + h / 2:.1f})\\fn{part['font']}"
-                      f"\\fs{size * fonts.font_k(part['font']):.1f}\\c{_ass_c(fg)}\\bord0\\shad{sh:.1f}\\4c&H000000&\\4a&H70&\\fad({fi},{fi})}}{text}")
+                      f"\\fs{size * fonts.font_k(part['font']):.1f}\\c{_ass_c(fg)}{bord}\\shad{sh:.1f}\\4c&H000000&\\4a&H70&\\fad({fi},{fi})}}{text}")
     return ev
 
 
