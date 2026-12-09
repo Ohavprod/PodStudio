@@ -256,13 +256,15 @@ def _fill(tw, th, z=1.0, fx=0.5, fy=0.4, face=None):
     """Cover a tw x th frame (zoomed by z). The crop follows fx/fy (0..1 of the spare room), or with face
     = (u, v) (the face's centre, 0..1 of the picture; numbers or expressions in t) puts the face in the
     middle across and at 40% down, as far as the picture allows."""
-    sw, sh = int(tw * z) // 2 * 2, int(th * z) // 2 * 2
+    # crop the needed part of the source first, then scale only that to the frame: same picture as
+    # "scale to cover, then crop", but far less work per frame (no huge upscaled frame for zoom).
+    a, z = tw / th, max(1.0, float(z or 1))
     if face:
         xy = f"x='max(0,min(iw-ow,({face[0]})*iw-ow/2))':y='max(0,min(ih-oh,({face[1]})*ih-oh*0.4))'"
     else:
-        xy = f"(iw-{tw})*{fx}:(ih-{th})*{fy}"
-    return (f"scale={sw}:{sh}:force_original_aspect_ratio=increase:force_divisible_by=2,"
-            f"crop={tw}:{th}:{xy},setsar=1")
+        xy = f"x='(iw-ow)*{fx}':y='(ih-oh)*{fy}'"
+    return (f"crop=w='min(iw,ih*{a:.6f})/{z:.6f}':h='min(ih,iw/{a:.6f})/{z:.6f}':{xy}:exact=0,"
+            f"scale={tw}:{th},setsar=1")
 
 
 def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progress=lambda x: None,
@@ -405,8 +407,11 @@ def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progr
     (cache / script).write_text(";\n".join(fc), "utf-8")
     out_path.parent.mkdir(parents=True, exist_ok=True)
     amap = ["-map", f"[{aout}]", "-c:a", "aac", "-b:a", "192k"] if audio else ["-an"]
-    media.run_ffmpeg(args + media.filter_script_args(script) + ["-map", f"[{vout}]"] + amap + [
-                             "-t", f"{D:.4f}", "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
-                             "-pix_fmt", "yuv420p", "-r", str(fps), "-movflags", "+faststart", str(out_path)],
-                     D, progress, cwd=str(cache), cancel=cancel)
+    pre = args + media.filter_script_args(script) + ["-map", f"[{vout}]"] + amap + ["-t", f"{D:.4f}"]
+    post = ["-r", str(fps), "-movflags", "+faststart", str(out_path)]
+    if preset == "ultrafast":  # an intermediate piece of the timeline render: fast and near lossless
+        media.run_ffmpeg(pre + ["-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-pix_fmt", "yuv420p"] + post,
+                         D, progress, cwd=str(cache), cancel=cancel)
+    else:
+        media.encode(pre, post, s.get("render_speed") or "auto", crf, D, progress, cwd=str(cache), cancel=cancel)
     return out_path

@@ -17,6 +17,7 @@ pool = ThreadPoolExecutor(max_workers=2)
 # exports wait in their own line, one at a time: two full renders side by side starve each other (and the
 # PC's memory), and a second export started from another tab must never stop the first one
 render_pool = ThreadPoolExecutor(max_workers=1)
+threading.Thread(target=media.hw_encoder, daemon=True).start()  # find the graphics card encoder early
 JOBS = {}
 
 
@@ -447,6 +448,12 @@ def _export_path(pid, ref):
 
 
 # ---------------- YouTube upload ----------------
+@app.get("/api/encoder")
+def encoder():
+    """Which video encoder exports use: the graphics card (tested once on this computer) or the processor."""
+    return {"hw": media.hw_encoder()}
+
+
 @app.get("/api/youtube")
 def yt_status():
     return youtube.status()
@@ -565,6 +572,8 @@ async def export(pid: str, req: Request):
     def work(j):
         q = store.load(pid)
         q["settings"]["format"] = fmt
+        if b.get("speed"):
+            q["settings"]["render_speed"] = b["speed"]
         j.step = "רינדור"
         if use_tl:
             t0 = float(b.get("t0") or 0)

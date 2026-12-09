@@ -498,6 +498,27 @@ def box(W, H, c, it):
     return bw, bh, int(round(t["x"] * W - bw / 2)), int(round(t["y"] * H - bh / 2))
 
 
+_MASK = {"dir": None, "n": 0}
+
+
+def _round_mask(bw, bh, R):
+    """Rounded-corner alpha mask as a PNG in the render's cache folder (made once), or None.
+    Applying it costs almost nothing, while a per-frame geq on the whole picture is very slow."""
+    d = _MASK["dir"]
+    if not d:
+        return None
+    name = f"rmask_{bw}x{bh}_{R:.1f}.png"
+    f = Path(d) / name
+    if not f.exists():
+        try:
+            media.run_ffmpeg(["-f", "lavfi", "-i", f"color=white:s={bw}x{bh}:d=0.04,format=gray,"
+                              f"geq=lum='if(gt(hypot(max(0,max({R:.1f}-X,X-W+1+{R:.1f})),max(0,max({R:.1f}-Y,Y-H+1+{R:.1f}))),{R:.1f}),0,255)'",
+                              "-frames:v", "1", "-update", "1", str(f)])
+        except Exception:
+            return None
+    return name
+
+
 def _visual(W, H, c, it, toff=0.0, ooff=0.0, s0=0.0):
     """Filter chain that turns a picture clip into its layer (scaled, cropped, rounded, see-through) and
     where to overlay it: (chain, left, top). With keyframes the size, place and opacity follow them: toff is
@@ -515,8 +536,15 @@ def _visual(W, H, c, it, toff=0.0, ooff=0.0, s0=0.0):
     R = t["rad"] * min(W, H) / 1080
     if R >= 1:
         R = min(R, bw / 2, bh / 2)
-        f += (f",geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(gt(hypot(max(0,max({R:.1f}-X,X-W+1+{R:.1f})),"
-              f"max(0,max({R:.1f}-Y,Y-H+1+{R:.1f}))),{R:.1f}),0,alpha(X,Y))'")
+        mk = _round_mask(bw, bh, R)
+        if mk:  # keep the clip's own alpha (PNG, background removal) and cut the corners: alpha x mask
+            _MASK["n"] += 1
+            u = f"rm{_MASK['n']}"
+            f += (f",split[{u}a][{u}b];movie={mk},loop=loop=-1:size=1,format=gray[{u}m];[{u}b]alphaextract[{u}x];"
+                  f"[{u}x][{u}m]blend=all_mode=multiply:shortest=1[{u}y];[{u}a][{u}y]alphamerge=shortest=1,format=rgba")
+        else:
+            f += (f",geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(gt(hypot(max(0,max({R:.1f}-X,X-W+1+{R:.1f})),"
+                  f"max(0,max({R:.1f}-Y,Y-H+1+{R:.1f}))),{R:.1f}),0,alpha(X,Y))'")
     if t["op"] < 0.999:
         f += f",colorchannelmixer=aa={t['op']:.3f}"
     return f, X, Y
@@ -774,6 +802,7 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
     W, H = R.out_size(s["format"], short)
     fps = int(s.get("fps") or 30)
     cache = store.path(p["id"], "cache")
+    _MASK["dir"] = str(cache)
     tag = uuid.uuid4().hex[:8]
     temps = []
     hidden = {t["id"] for t in tl["tracks"] if t.get("hidden") and t["id"] != "V1"}
@@ -791,7 +820,7 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
 
     try:
         # 1) podcast pieces -> intermediate files (video only, near lossless)
-        pod_files, pod_pre = {}, {}
+        pod_files, pod_pre, jobs = {}, {}, []
         for k, (c, (rel, src_in, length)) in enumerate(main):
             if c["src"] != "pod":
                 continue
@@ -806,10 +835,25 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
                 a0 = max(0.0, src_in - head[k] * sp)
                 pod_pre[c["id"]] = head[k] - (src_in - a0) / sp
                 a1 = min(pod_duration(p), src_in + (length + tail[k]) * sp)
-            R.render(p, f, a0, a1, with_subs=with_subs, with_intro=False, progress=sub_prog,
-                     cancel=cancel, short=short, audio=False, logo=False, crf=14, preset="ultrafast")
+            jobs.append((f, a0, a1))
             pod_files[c["id"]] = f
+        # the pieces are independent: render two at a time (each ffmpeg alone leaves cores idle)
+        import os as _os
+        from concurrent.futures import ThreadPoolExecutor
+        part = {}
+
+        def piece(f, a0, a1):
+            def pr(x):
+                part[f] = x
+                progress(min(0.999, (done[0] + sum(part.values())) / steps))
+            R.render(p, f, a0, a1, with_subs=with_subs, with_intro=False, progress=pr,
+                     cancel=cancel, short=short, audio=False, logo=False, crf=14, preset="ultrafast")
+            part.pop(f, None)
             done[0] += 1
+        workers = 2 if len(jobs) > 1 and (_os.cpu_count() or 2) >= 4 else 1
+        with ThreadPoolExecutor(max_workers=workers) as ex:
+            for fut in [ex.submit(piece, *j) for j in jobs]:
+                fut.result()
         # 2) timeline audio
         awav = cache / f"tlaudio_{tag}.wav"
         temps.append(awav)
@@ -945,11 +989,10 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
         temps.append(script)
         script.write_text(";\n".join(fc), "utf-8")
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        media.run_ffmpeg(args + media.filter_script_args(script) + [
-            "-map", f"[{vout}]", "-map", f"[{aout}]", "-t", f"{total_d:.4f}",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-pix_fmt", "yuv420p", "-r", str(fps),
-            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out_path)],
-            total_d, sub_prog, cwd=str(cache), cancel=cancel)
+        media.encode(args + media.filter_script_args(script) + [
+            "-map", f"[{vout}]", "-map", f"[{aout}]", "-t", f"{total_d:.4f}"],
+            ["-r", str(fps), "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out_path)],
+            s.get("render_speed") or "auto", 19, total_d, sub_prog, cwd=str(cache), cancel=cancel)
     finally:
         for f in temps:
             try:
