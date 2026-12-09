@@ -80,8 +80,9 @@ def _raw_mix(p, out, codec, progress):
         f += _align_filters(p, a)
         chains.append(f"[{k}:a]{','.join(f)}[a{k}]")
     mix = "".join(f"[a{k}]" for k in range(len(tracks)))
+    from . import loudness
     fc = ";".join(chains) + f";{mix}amix=inputs={len(tracks)}:normalize=0:duration=longest," \
-                            f"apad,atrim=0:{dur:.3f}[m]"
+                            f"{loudness.limiter(-1.0)},apad,atrim=0:{dur:.3f}[m]"  # summed mics: limit, don't clip
     media.run_ffmpeg(args + ["-filter_complex", fc, "-map", "[m]"] + codec + [str(out)], dur, progress)
 
 
@@ -197,7 +198,8 @@ def process_audio(p, progress=lambda x: None, clean=True, t0=0.0, t1=None, mix_o
                 if stv["key"] in files:
                     per[stv["key"]] = per.get(stv["key"], 0) + x
             if mix_out:
-                np.clip(acc, -1, 1, out=acc)
+                if subtype != "FLOAT":
+                    np.clip(acc, -1, 1, out=acc)
                 files["__mix__"].write(np.stack([acc] * mix_channels, 1) if mix_channels > 1 else acc)
             for k, x in per.items():
                 files[k].write(np.clip(x, -1, 1))
@@ -238,7 +240,15 @@ def _build_mix(p, progress):
                           str(mixwav)], dur, lambda f: progress(f * 0.8))
     elif clean:
         _raw_mix(p, cache / "mix_raw.m4a", ["-c:a", "aac", "-b:a", "128k"], lambda f: progress(f * 0.2))
-        _clean_mix(p, mixwav, lambda f: progress(0.2 + f * 0.6))
+        # sum in float, then limit to 16-bit: loud speakers talking together used to clip hard here
+        fl = cache / "mix_float.wav"
+        process_audio(p, lambda f: progress(0.2 + f * 0.5), clean=True, mix_out=fl, subtype="FLOAT")
+        from . import loudness
+        try:
+            media.run_ffmpeg(["-i", str(fl), "-af", loudness.limiter(-1.0), "-c:a", "pcm_s16le", str(mixwav)], dur,
+                             lambda f: progress(0.7 + f * 0.1))
+        finally:
+            fl.unlink(missing_ok=True)
     else:
         (cache / "mix_raw.m4a").unlink(missing_ok=True)
         _raw_mix(p, mixwav, ["-c:a", "pcm_s16le"], lambda f: progress(f * 0.8))
@@ -371,11 +381,7 @@ def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progr
         mix = cache / "mix.wav"
         ai = nxt
         args += ["-ss", f"{t0:.4f}", "-t", f"{D:.4f}", "-i", str(mix)]
-        af = "aresample=48000"
-        tgt = loudness.target(s)
-        if tgt:
-            meas = loudness.measure(mix, t0, D, *tgt)
-            af = loudness.filter_for(meas, *tgt) + ",aresample=48000"
+        af = loudness.chain(mix, s, t0, D)
         fc.append(f"[{ai}:a]{af},apad,atrim=0:{D:.4f}[aud]")
         nxt = ai + 1
     logo = s.get("logo_file") if logo else None
