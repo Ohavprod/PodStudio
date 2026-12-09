@@ -737,7 +737,9 @@ def build_audio(p, out_wav, T0=0.0, T1=None, progress=lambda f: None, cancel=Non
                 continue
             args += ["-ss", f"{src_in:.4f}", "-t", f"{src_span(c, src_in, length):.4f}", "-i", str(store.media_path(p, it))]
         i = len(labels)
-        f = f"[{_n_inputs(args) - 1}:a]aformat=sample_fmts=fltp:channel_layouts=stereo,aresample=48000,asetpts=PTS-STARTPTS"
+        ch = c.get("ch")
+        pick = f"pan=stereo|c0=c{int(ch)}|c1=c{int(ch)}," if ch is not None and c["src"] != "pod" else ""  # one channel of the file
+        f = f"[{_n_inputs(args) - 1}:a]{pick}aformat=sample_fmts=fltp:channel_layouts=stereo,aresample=48000,asetpts=PTS-STARTPTS"
         if VX.vox_filter(c.get("vox")):
             f += "," + VX.vox_filter(c.get("vox"))
         if ramp_segs(c):
