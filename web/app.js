@@ -1165,16 +1165,19 @@ class Player {
   styleLayer(e) {
     const c0 = e.c, c = effC(c0, this._T), sc = Math.min(this.w, this.h) / 1080;
     const fg = c0.track === 'V1' ? 1 : Math.round(fadeG(c0, this._T) * 50) / 50;
-    const key = JSON.stringify([c.x, c.y, c.s, c.op, c.rad, c.fit, c.text, c.font, c.size, c.color, c.bg, this.w, c.col, c.col && this.p.luts?.length, fg]);
+    const an = c0.src === 'text' && (c0.ain || c0.aout) && !c0.kf?.length ? textAnim(c0, this._T - c0.start) : null;
+    const ak = an ? [an.op, an.s, an.dy, an.ch].map(v => Math.round(v * 200) / 200).join() : '';
+    const key = JSON.stringify([c.x, c.y, c.s, c.op, c.rad, c.fit, c.text, c.font, c.size, c.color, c.bg, this.w, c.col, c.col && this.p.luts?.length, fg, ak]);
     if (key === e.key) return; e.key = key;
     if (c.src === 'text') {
       const inner = e.box.firstChild, sp = inner.firstChild, size = (c.size || 90) * sc, f = fontCSS(c.font || 'Heebo Black');
-      Object.assign(e.box.style, { left: (c.x ?? 0.5) * this.w + 'px', top: (c.y ?? 0.5) * this.h + 'px', opacity: (c.op ?? 1) * fg });
-      Object.assign(inner.style, { fontFamily: f.fontFamily, fontWeight: f.fontWeight, fontSize: size + 'px', color: c.color || '#fff', scale: c0.kf?.length ? String(c.s) : '' });
+      Object.assign(e.box.style, { left: (c.x ?? 0.5) * this.w + 'px', top: (c.y ?? 0.5) * this.h + 'px', opacity: (c.op ?? 1) * (an ? an.op : fg) });
+      Object.assign(inner.style, { fontFamily: f.fontFamily, fontWeight: f.fontWeight, fontSize: size + 'px', color: c.color || '#fff', scale: c0.kf?.length ? String(c.s) : an && an.s !== 1 ? String(an.s) : '', translate: an?.dy ? `0 ${an.dy * this.h}px` : '' });
       const pad = Math.max(2, size * 0.25), bord = Math.max(1, size * 0.05);
       Object.assign(sp.style, c.bg ? { background: c.bg, padding: `${pad * 0.35}px ${pad}px`, webkitTextStroke: '0', textShadow: 'none' }
         : { background: 'none', padding: '0', webkitTextStroke: `${bord * 2}px #000`, textShadow: 'none' });
-      sp.textContent = c.text || '';
+      if (an && an.ch < 1) { const ch = Array.from(c.text || ''), nn = ch.filter(x => x !== '\n').length, k = Math.round(nn * an.ch); let i = 0, cut = ch.length; for (let j = 0; j < ch.length; j++) { if (i === k) { cut = j; break; } if (ch[j] !== '\n') i++; } sp.innerHTML = esc(ch.slice(0, cut).join('')) + `<span style="visibility:hidden">${esc(ch.slice(cut).join(''))}</span>`; }
+      else sp.textContent = c.text || '';
       return;
     }
     this.colorEl(e.box, c);
@@ -2310,6 +2313,40 @@ function talkAt(T) {
   }
   return d;
 }
+/* text animations (server/timeline.py text_anim): c.ain / c.aout in TANIMS, c.ad seconds */
+const TANIMS = [['', 'בלי'], ['fade', 'הופעה'], ['pop', 'קפיצה'], ['slide', 'החלקה'], ['zoom', 'זום'], ['type', 'הקלדה']];
+const animD = (c, k) => c[k] === 'type' ? (c.ad || Math.max(0.5, Math.min(2, Array.from(String(c.text || '').replace(/\n/g, '')).length * 0.045))) : (c.ad || 0.5);
+function textAnim(c, u) {
+  const st = { op: 1, s: 1, dy: 0, ch: 1 }, L = clipLen(c);
+  const one = (a, p, out) => {
+    const e = 1 - (1 - p) * (1 - p);
+    if (a === 'fade') st.op *= p;
+    else if (a === 'pop') { st.s *= out ? 0.4 + 0.6 * p : (p < 0.6 ? 0.4 + 0.7 * p / 0.6 : 1.1 - 0.1 * (p - 0.6) / 0.4); st.op *= out ? p : Math.min(1, p / 0.3); }
+    else if (a === 'slide') { st.dy += (out ? -0.06 : 0.06) * (1 - e); st.op *= p; }
+    else if (a === 'zoom') { st.s *= 1.5 - 0.5 * e; st.op *= p; }
+    else if (a === 'type') st.ch = Math.min(st.ch, p);
+  };
+  if (c.ain) { const d = Math.min(animD(c, 'ain'), L / 2); if (u < d) one(c.ain, Math.max(0, u / d), false); }
+  if (c.aout) { const d = Math.min(animD(c, 'aout'), L / 2); if (u > L - d) one(c.aout, Math.max(0, (L - u) / d), true); }
+  return st;
+}
+/* ready-made titles for the "Text" button */
+const TTPL = [
+  ['title', 'כותרת ראשית', { text: 'כותרת ראשית', font: 'Heebo Black', size: 130, color: '#ffffff', bg: '', x: 0.5, y: 0.45, ain: 'pop', aout: 'fade' }],
+  ['lower', 'שם ותפקיד (למטה)', { text: 'שם הדובר\nתפקיד', font: 'Heebo Black', size: 64, color: '#ffffff', bg: '#16223d', x: 0.5, y: 0.82, ain: 'slide', aout: 'slide' }],
+  ['quote', 'ציטוט מוקלד', { text: '״המשפט החשוב מהפרק״', font: 'Heebo Bold', size: 80, color: '#ffffff', bg: '', x: 0.5, y: 0.5, ain: 'type', aout: 'fade' }],
+  ['chapter', 'כותרת פרק', { text: 'פרק 1', font: 'Heebo Black', size: 72, color: '#0b0d10', bg: '#c6f432', x: 0.5, y: 0.14, ain: 'slide', aout: 'fade' }],
+  ['cta', 'הירשמו לערוץ', { text: 'הירשמו לערוץ', font: 'Heebo Black', size: 76, color: '#ffffff', bg: '#FF6B4A', x: 0.5, y: 0.7, ain: 'zoom', aout: 'pop' }],
+  ['plain', 'טקסט פשוט', { text: 'טקסט חדש', font: 'Heebo Black', size: 90, color: '#ffffff', bg: '', x: 0.5, y: 0.5 }],
+];
+function textMenu(btn) {
+  closeFloat();
+  const r = btn.getBoundingClientRect(), m = document.createElement('div'); m.className = 'menu float';
+  m.style.cssText = `display:block;position:fixed;left:${r.left}px;top:${r.top - 6}px;transform:translateY(-100%)`;
+  m.innerHTML = `<div class="dim" style="font-size:calc(11.5px*var(--fk));padding:4px 10px 6px">הוספת טקסט בנקודה הנוכחית</div>` + TTPL.map(([k, l, o]) => `<button data-tt="${k}"><span class="ttsw" style="background:${o.bg || '#2a3142'};color:${o.bg ? o.color : '#fff'}">א</span><span>${l}</span></button>`).join('');
+  document.body.appendChild(m);
+  m.onclick = ev => { const b = ev.target.closest('[data-tt]'); if (!b) return; closeFloat(); addText(TTPL.find(x => x[0] === b.dataset.tt)[2]); };
+}
 /* fade in / out of a clip (c.fi, c.fo seconds): 0..1 at timeline time T (server: timeline.fade_gain) */
 function fadeG(c, T) {
   if (!c || !(c.fi > 0 || c.fo > 0)) return 1;
@@ -2448,7 +2485,11 @@ function renderClipProps() {
       <div class="prop"><label>גופן</label><select id="cFont" style="grid-column:2/-1">${fontOpts(c.font || 'Heebo Black')}</select></div>
       ${sl('size', 'גודל', 20, 260, 1, c.size || 90, v => Math.round(v))}
       <div class="prop chk"><label>צבע</label>${colorCtl('color', c.color || '#ffffff')}</div>
-      <div class="prop chk"><label>רקע</label>${colorCtl('bg', c.bg || '', ['', '#000000', '#16223d', '#FFFFFF', '#c6f432', '#FFD84D', '#FF6B4A'])}</div>` : ''}
+      <div class="prop chk"><label>רקע</label>${colorCtl('bg', c.bg || '', ['', '#000000', '#16223d', '#FFFFFF', '#c6f432', '#FFD84D', '#FF6B4A'])}</div>
+      <div class="sublbl">אנימציה</div>
+      <div class="prop chk"><label>כניסה</label><div class="segc anims" data-anim="ain">${TANIMS.map(([k, l]) => `<button data-v="${k}" class="${(c.ain || '') === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+      <div class="prop chk"><label>יציאה</label><div class="segc anims" data-anim="aout">${TANIMS.filter(x => x[0] !== 'type' || true).map(([k, l]) => `<button data-v="${k}" class="${(c.aout || '') === k ? 'on' : ''}">${k === 'type' ? 'מחיקה' : l}</button>`).join('')}</div></div>
+      ${c.ain || c.aout ? sl('ad', 'משך האנימציה', 0.2, 2, 0.05, c.ad || (c.ain === 'type' ? animD(c, 'ain') : 0.5), v => (+v).toFixed(2) + 's') : ''}` : ''}
     ${layer ? `<div class="prop"><label>במסך</label><div class="segc" id="cFit" style="grid-column:2/-1"><button data-v="fit" class="${c.fit !== 'fill' ? 'on' : ''}">התאמה</button><button data-v="fill" class="${c.fit === 'fill' ? 'on' : ''}">מילוי</button></div></div>
       ${sl('s', 'גודל', 0.1, 1.5, 0.01, ce.s ?? 1, pct)}` : ''}
     ${layer || kind === 'text' ? `<div class="prop"><label>מיקום</label><div class="segc pos5" id="cPos" style="grid-column:2/-1" title="מקום מהיר. אפשר גם לגרור על התצוגה">
@@ -2501,6 +2542,7 @@ function renderClipProps() {
       if (k.startsWith('key.')) { c.key = { ...(c.key || {}), [k.slice(4)]: r4(+r.value) }; $(`[data-cpv="${k}"]`, box).textContent = pct(+r.value); live(); return; }
       if (k.startsWith('col.')) { const kk = k.slice(4); c.col = { ...(c.col || {}), [kk]: r4(+r.value) }; if (kk !== 'li') delete c.col.look; $(`[data-cpv="${k}"]`, box).textContent = kk === 'li' ? pct(+r.value) : Math.round(r.value * 100); $$('[data-look]', box).forEach(b => b.classList.toggle('on', (c.col.look || '') === b.dataset.look)); live(); return; }
       if (KFK.includes(k)) { setProp(c, k, +r.value); $(`[data-cpv="${k}"]`, box).textContent = pct(+r.value); live(); return; }
+      if (k === 'ad') { c.ad = +r.value; $('[data-cpv="ad"]', box).textContent = (+r.value).toFixed(2) + 's'; live(); return; }
       if (k === 'fi' || k === 'fo') { c[k] = +r.value >= 0.05 ? +r.value : undefined; $(`[data-cpv="${k}"]`, box).textContent = +r.value >= 0.05 ? (+r.value).toFixed(2) + 's' : 'כבוי'; live(); return; }
       if (k === 'vox' || k === 'duck') { c[k] = +r.value > 0 ? +r.value : undefined; $(`[data-cpv="${k}"]`, box).textContent = +r.value > 0 ? (k === 'vox' ? pct(+r.value) : `−${r.value}dB`) : 'כבוי'; live(); return; }
       if (k === 'trd') { c.tr.d = r4(+r.value); $('[data-cpv="trd"]', box).textContent = (+r.value).toFixed(2); live(); return; }
@@ -2508,6 +2550,11 @@ function renderClipProps() {
   });
   const dk = $('[data-cp="duck"]', box); if (dk) dk.onchange = () => renderClipProps();
   $$('#cFit button').forEach(b => b.onclick = () => tlEdit(() => { c.fit = b.dataset.v; }));
+  $$('[data-anim]', box).forEach(g => $$('button', g).forEach(b => b.onclick = () => {
+    tlEdit(() => { c[g.dataset.anim] = b.dataset.v || undefined; });
+    const k = g.dataset.anim, d = Math.min(animD(c, k), clipLen(c) / 2);
+    if (b.dataset.v) S.player.seekT(k === 'ain' ? c.start : c.start + clipLen(c) - d - 0.05), setTimeout(() => S.player.play(), 50), setTimeout(() => S.player.pause(), 50 + (d + 0.3) * 1000);
+  }));
   if ($('#cFace')) {
     $('#cFace').onclick = async () => {
       const st = () => $('#cFaceSt'), b = $('#cFace'); b.disabled = true;
@@ -2597,10 +2644,10 @@ function placeClip(c, pos) {
   c.x = r4(pos.endsWith('s') ? 1 - mx - fw / 2 : mx + fw / 2);
   c.y = r4(pos.startsWith('t') ? my + fh / 2 : 1 - my - fh / 2);
 }
-function addText() {
+function addText(tpl) {
   const p = S.p, T = S.player.T, len = 4;
   tlEdit(() => {
-    const c = { id: newId(), track: '', src: 'text', start: r4(T), in: 0, out: len, text: 'טקסט חדש', font: 'Heebo Black', size: 90, color: '#ffffff', bg: '', x: 0.5, y: 0.5 };
+    const c = { id: newId(), track: '', src: 'text', start: r4(T), in: 0, out: len, text: 'טקסט חדש', font: 'Heebo Black', size: 90, color: '#ffffff', bg: '', x: 0.5, y: 0.5, ...(tpl || {}) };
     c.track = tlOf(p).tracks.filter(x => x.kind === 'video' && x.id !== 'V1').reverse().find(x => S.tl.fits(x.id, T, len, c.id) === T)?.id || newTrack('video');
     tlOf(p).clips.push(c); S.tl.clipSel = c.id;
   });
@@ -2934,7 +2981,7 @@ function editTab() {
   $('#libSec').ontoggle = e => { S.libOpen = e.target.open; };
   $('#silSec').ontoggle = e => { S.silOpen = e.target.open; }; renderSil();
   $('#tSplit').onclick = splitClip; $('#tDel').onclick = deleteClip; $('#tRange').onclick = deleteRange;
-  $('#tAddV').onclick = () => addTrack('video'); $('#tAddA').onclick = () => addTrack('audio'); $('#tAddT').onclick = addText; $('#tFrz').onclick = () => freezeFrame(); $('#tTr').onclick = () => addTransition();
+  $('#tAddV').onclick = () => addTrack('video'); $('#tAddA').onclick = () => addTrack('audio'); $('#tAddT').onclick = e => textMenu(e.currentTarget); $('#tFrz').onclick = () => freezeFrame(); $('#tTr').onclick = () => addTransition();
   const info = () => { const g = segAt(p.segments, S.player.t); $('#vinfo').textContent = g ? '· ' + shotName(g.shot) + (g.zoom ? ' · תקריב' : '') : ''; };
   let lastSeg = null;
   S.player.cbs.push(t => { const g = segAt(p.segments, t); if (g !== lastSeg) { lastSeg = g; info(); refreshShotRows(); } });
