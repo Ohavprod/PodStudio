@@ -1032,7 +1032,7 @@ class Player {
     const it = libItem(this.p, c.src); if (!it) return null;
     const url = clipURL(this.p, c, it);
     e = { c, it, url };
-    if (it.kind === 'audio') { e.media = new Audio(url); e.media.preload = 'auto'; }
+    if (it.kind === 'audio' || trackOf(this.p, c.track)?.kind === 'audio') { e.media = new Audio(url); e.media.preload = 'auto'; }
     else {
       e.box = document.createElement('div'); e.box.className = 'clipl'; e.box.style.inset = 'auto';
       if (it.kind === 'video') { e.media = document.createElement('video'); e.media.preload = 'auto'; e.media.playsInline = true; e.media.src = url; e.box.appendChild(e.media); }
@@ -1408,16 +1408,17 @@ class Player {
     const p = this.p, set = p.settings, T = S.gfxT; if (!T) return;
     this.el.classList.toggle('voff', !!set.video_off);
     const act = set.gfx_off || !pod ? [] : liveGfx(p).filter(g => t >= g.start && t < g.end);
-    const logo = set.logo_on && set.logo_file ? `${set.logo_file}|${set.logo_pos}|${set.logo_size}|${set.logo_opacity}` : '';
+    const logo = set.logo_on && set.logo_file ? `${set.logo_file}|${set.logo_pos}|${set.logo_size}|${set.logo_opacity}|${set.logo_fx}|${set.logo_fy}` : '';
     const key = act.map(g => JSON.stringify(g)).join('|') + logo + set.gfx_accent + set.gfx_bg + set.gfx_fg + set.gfx_font + (S.gfxSel || '');
     if (key !== this.gfxKey) {
       this.gfxKey = key; const sc = Math.min(this.w, this.h) / 1080;
       let h = act.map(g => gfxHTML(g, sc, set.gfx_accent, T, g.id === S.gfxSel)).join('');
       if (logo) { const m = Math.round(Math.min(this.w, this.h) * 0.045), pos = set.logo_pos || 'te';
-        h += `<img class="glogo" src="/files/${p.id}/${set.logo_file}" style="width:${this.w * (set.logo_size || 0.14)}px;opacity:${set.logo_opacity ?? 0.9};${pos.endsWith('s') ? 'right' : 'left'}:${m}px;${pos.startsWith('t') ? 'top' : 'bottom'}:${m}px">`; }
+        const free = set.logo_fx != null && set.logo_fy != null;
+        h += `<img class="glogo ${S.gfxSel === 'logo' ? 'sel' : ''}" draggable="false" src="/files/${p.id}/${set.logo_file}" style="width:${this.w * (set.logo_size || 0.14)}px;opacity:${set.logo_opacity ?? 0.9};${free ? `left:${set.logo_fx * 100}%;top:${set.logo_fy * 100}%` : `${pos.endsWith('s') ? 'right' : 'left'}:${m}px;${pos.startsWith('t') ? 'top' : 'bottom'}:${m}px`}">`; }
       this.gfx.innerHTML = h;
     }
-    $$('.gfxi', this.gfx).forEach((el, i) => { const g = act[i]; if (g) el.style.opacity = Math.max(0, Math.min(1, (t - g.start) / 0.25, (g.end - t) / 0.25)); });
+    $$('.gfxi', this.gfx).forEach((el, i) => { const g = act[i]; if (g) el.style.opacity = Math.max(0, Math.min(1, (t - g.start) / 0.25, (g.end - t) / 0.25)) * (g.op ?? 1); });
   }
   destroy() {
     cancelAnimationFrame(this.raf); this.audio.pause(); this.audio.src = ''; for (const s of Object.values(this.slots)) { s.v.pause(); s.v.src = ''; }
@@ -1646,7 +1647,7 @@ class Timeline {
     new ResizeObserver(() => this.resize()).observe(this.sc);
     this.cv.onmousedown = e => this.down(e);
     this.cv.onmousemove = e => this.hover(e);
-    this.cv.oncontextmenu = e => { if (this.withPod(e.offsetX, () => this.actMenu(e))) return; this.clipMenu(e); };
+    this.cv.oncontextmenu = e => { if (this.withPod(e.offsetX, () => this.actMenu(e) || this.gfxMenu(e))) return; this.clipMenu(e); };
     this.cv.ondblclick = e => { if (e.offsetY < TL.ruler && this.markerHit(e.offsetX)) return editMarker(this.markerHit(e.offsetX)); this.withPod(e.offsetX, async () => {
       if (!this.inSubs(e.offsetY)) return; const h = this.subHit(e.offsetX); if (!h) return;
       const s = this.p.subtitles[h[0]]; const v = await modal({ title: 'עריכת כתובית', text: `${tc(s.start)} – ${tc(s.end)}`, input: s.text, ok: 'שמירה' });
@@ -1763,6 +1764,49 @@ class Timeline {
   boundaryAt(x) { const s = this.p.segments; for (let i = 1; i < s.length; i++) if (Math.abs(this.tToX(s[i].start) - x) < 5) return i; return -1; }
   inSubs(y) { return y >= TL.subY - 2 && y <= TL.subY + TL.subH + 2; }
   inAct(y) { return y >= TL.actY - 3 && y <= TL.actY + TL.actH + 3; }
+  inGfx(y) { return y >= TL.gfxY - 3 && y <= TL.gfxY + TL.gfxH + 3; }
+  /* a graphic on the graphics lane (inside a podcast piece): [graphic, 'start' | 'end' | 'move'] */
+  gfxHit(x) {
+    const t = this.xToT(x), gs = this.p.graphics || [];
+    for (const g of gs.slice().reverse()) {
+      const a = this.tToX(g.start), b = this.tToX(g.end);
+      if (x < a - 6 || x > b + 6) continue;
+      if (b - a > 14 && Math.abs(x - a) <= 6) return [g, 'start'];
+      if (b - a > 14 && Math.abs(x - b) <= 6) return [g, 'end'];
+      if (t >= g.start && t <= g.end) return [g, 'move'];
+    }
+    return null;
+  }
+  dragGfx(g, mode, e, loc) {
+    const o = { ...g }, t0 = loc(e), dur = podDur(this.p);
+    let moved = false;
+    this.gSel = g.id; S.gfxSel = g.id; this.actSel = null; this.subSel = -1; this.sel = -1; this.selClip(null); refreshShotRows();
+    const r2 = v => Math.round(v * 100) / 100;
+    const move = ev => {
+      const d = loc(ev) - t0; if (!moved && Math.abs(d * this.pps) < 3) return;
+      if (!moved) { pushUndo(); moved = true; this.cv.style.cursor = mode === 'move' ? 'grabbing' : 'ew-resize'; }
+      if (mode === 'start') g.start = r2(Math.max(0, Math.min(o.end - 0.3, o.start + d)));
+      else if (mode === 'end') g.end = r2(Math.min(dur, Math.max(o.start + 0.3, o.end + d)));
+      else { const len = o.end - o.start, st = Math.max(0, Math.min(dur - len, o.start + d)); g.start = r2(st); g.end = r2(st + len); }
+      this.player.gfxKey = ''; this.player.seek(mode === 'end' ? g.end - 0.1 : g.start + 0.3); this.draw();
+    };
+    const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); this.cv.style.cursor = ''; if (moved) { this.p.graphics.sort((a, b) => a.start - b.start); saveGfx(); } else this.player.seek(t0); this.draw(); };
+    addEventListener('mousemove', move); addEventListener('mouseup', up);
+  }
+  gfxMenu(e) {
+    if (!this.inGfx(e.offsetY)) return false;
+    const h = this.gfxHit(e.offsetX); if (!h) return false;
+    e.preventDefault();
+    const g = h[0]; this.gSel = g.id; S.gfxSel = g.id; this.actSel = null; this.draw();
+    this.player.seek(this.xToT(e.offsetX));
+    closeFloat();
+    const m = document.createElement('div'); m.className = 'menu float cmenu'; m.style.cssText = `display:block;position:fixed;left:${e.clientX}px;top:${e.clientY}px`;
+    m.innerHTML = `<div class="dim" style="font-size:calc(11.5px*var(--fk));padding:4px 10px 6px" dir="auto">${esc((g.text || '').split('\n')[0])}</div>
+      <button data-m="split">${ICON.cut}<span>פיצול בנקודת הניגון</span><kbd>B</kbd></button><button data-m="dup">${ICON.copy}<span>שכפול</span></button><button data-m="del">${ICON.trash}<span>מחיקה</span><kbd>Del</kbd></button>`;
+    document.body.appendChild(m);
+    m.onclick = ev => { const b = ev.target.closest('[data-m]'); if (!b) return; closeFloat(); ({ split: splitGfx, del: deleteGfx, dup: () => { pushUndo(); const c = { ...g, id: 'g' + Math.random().toString(36).slice(2, 8), start: g.end, end: Math.min(podDur(this.p), g.end + (g.end - g.start)) }; this.p.graphics.push(c); this.p.graphics.sort((a, b) => a.start - b.start); this.gSel = c.id; saveGfx(); this.draw(); this.player.gfxKey = ''; this.player.frame(true); } })[b.dataset.m](); };
+    return true;
+  }
   /* a clip edge under x on a row: [clip, 'in' | 'out'] (left of a boundary = end of the left clip) */
   edgeHit(rowId, x) {
     for (const c of tlOf(this.p).clips) {
@@ -1804,6 +1848,7 @@ class Timeline {
     } else this.withPod(x, () => {
       if (this.inSubs(y)) { const h = this.subHit(x); c = h ? (h[1] === 'move' ? 'grab' : 'ew-resize') : 'default'; }
       else if (this.inAct(y) && this.actBoundary(x) > 0) c = 'ew-resize';
+      else if (this.inGfx(y)) { const h = this.gfxHit(x); c = h ? (h[1] === 'move' ? 'grab' : 'ew-resize') : 'default'; }
     });
     this.cv.style.cursor = c;
   }
@@ -1845,9 +1890,10 @@ class Timeline {
     const opts = [...this.p.speakers.map(sp => [sp.id, sp.name, sp.color]), ['both', 'שניהם יחד', SPLIT_COLOR], ['', 'מחיקת הסימון (אף אחד לא מדבר)', '#3a4256']];
     closeFloat();
     const m = document.createElement('div'); m.className = 'menu float'; m.style.cssText = `display:block;position:fixed;left:${e.clientX}px;top:${e.clientY - 8}px;transform:translateY(-100%)`;
-    m.innerHTML = `<div class="dim" style="font-size:calc(11.5px*var(--fk));padding:4px 10px 6px"><span dir="ltr">${tcs(run.a * act.hop)}–${tcs(run.b * act.hop)}</span> · מי מדבר כאן?</div>` + opts.map(([id, n, c]) => `<button data-l="${id}"><span style="width:12px;height:12px;border-radius:4px;background:${c};flex:none"></span><span>${esc(n)}</span>${id === run.l ? ICON.check : ''}</button>`).join('');
+    this.actSel = run.l ? { a: run.a, b: run.b } : null; this.player.seek(this.xToT(e.offsetX)); this.draw();
+    m.innerHTML = `${run.l ? `<button data-split>${ICON.cut}<span>פיצול בנקודת הניגון</span><kbd>B</kbd></button>` : ''}<div class="dim" style="font-size:calc(11.5px*var(--fk));padding:4px 10px 6px"><span dir="ltr">${tcs(run.a * act.hop)}–${tcs(run.b * act.hop)}</span> · מי מדבר כאן?</div>` + opts.map(([id, n, c]) => `<button data-l="${id}"><span style="width:12px;height:12px;border-radius:4px;background:${c};flex:none"></span><span>${esc(n)}</span>${id === run.l ? ICON.check : ''}</button>`).join('');
     document.body.appendChild(m);
-    m.onclick = ev => { const b = ev.target.closest('[data-l]'); if (!b) return; closeFloat(); if (b.dataset.l === run.l) return; pushUndo(); act.labels.fill(b.dataset.l, run.a, run.b); act.labels = act.labels.slice(); saveAct(); this.draw(); spkEdited(); };
+    m.onclick = ev => { if (ev.target.closest('[data-split]')) { closeFloat(); return splitAct(); } const b = ev.target.closest('[data-l]'); if (!b) return; closeFloat(); if (b.dataset.l === run.l) return; pushUndo(); act.labels.fill(b.dataset.l, run.a, run.b); act.labels = act.labels.slice(); saveAct(); this.draw(); spkEdited(); };
     return true;
   }
   selClip(id, keep) {
@@ -1921,6 +1967,9 @@ class Timeline {
       n ? it('dup', ICON.plus, 'שכפול', 'Ctrl+D') : '',
       c && !c.frz && (c.src === 'pod' || clipInfo(this.p, c).kind === 'video') ? it('frz', ICON.snow, 'הקפאת פריים', 'F') : '',
       pod ? it('shots', ICON.film, 'הפרדה לקליפים לפי השוטים', '') : '',
+      n > 1 && !this.selList().every(k => k.grp && k.grp === this.selList()[0].grp) ? it('grp', ICON.link || ICON.copy, `קיבוץ (${n}) – יזוזו יחד`, 'Ctrl+G') : '',
+      this.selList().some(k => k.grp) ? it('ungrp', ICON.x, 'ביטול קיבוץ', 'Ctrl+Shift+G') : '',
+      c && c.src !== 'pod' && c.src !== 'text' && !c.frz && clipInfo(this.p, c).kind === 'video' && (libItem(this.p, c.src)?.has_audio ?? true) && trackOf(this.p, c.track)?.kind !== 'audio' && (c.vol ?? 1) > 0 ? it('detach', ICON.mic, 'הפרדת האודיו לערוץ נפרד', '') : '',
       n ? it('del', ICON.trash, n > 1 ? `מחיקה (${n})` : 'מחיקה', 'Del') : '',
       '<div class="sep"></div>',
       it('mk', ICON.marker, 'סמן כאן', 'M'),
@@ -1934,7 +1983,7 @@ class Timeline {
     const r = m.getBoundingClientRect(); if (r.bottom > innerHeight - 8) m.style.top = Math.max(8, e.clientY - r.height) + 'px'; if (r.right > innerWidth - 8) m.style.left = Math.max(8, e.clientX - r.width) + 'px';
     m.onclick = ev => {
       const b = ev.target.closest('[data-m]'); if (!b || b.disabled) return; closeFloat();
-      ({ split: splitClip, copy: () => copyClips(), cut: () => copyClips(true), paste: () => pasteClips(), dup: duplicateClips, frz: () => freezeFrame(), shots: () => splitShots(c), del: deleteClip,
+      ({ split: splitClip, copy: () => copyClips(), cut: () => copyClips(true), paste: () => pasteClips(), dup: duplicateClips, frz: () => freezeFrame(), shots: () => splitShots(c), del: deleteClip, grp: groupClips, ungrp: ungroupClips, detach: () => detachAudio(c),
         mk: toggleMarker, snap: toggleSnap, all: () => this.selectClips(tlOf(this.p).clips.slice()) })[b.dataset.m]();
     };
     return true;
@@ -1975,6 +2024,20 @@ class Timeline {
     for (let i = 0; i < others.length; i++) { const L = clipLen(others[i]); if (T < acc + L / 2) { idx = i; break; } acc += L; }
     others.splice(idx, 0, c); c.track = 'V1';
     let s = 0; for (const k of others) { k.start = s; s += clipLen(k); }
+  }
+  /* a main-track clip of a group: the clips of the group on other tracks keep their place relative to it */
+  dragClipFollow(c, mates, e) {
+    const s0 = c.start, o = new Map(mates.map(k => [k, k.start]));
+    this.dragClip(c, e);
+    const up = () => {
+      removeEventListener('mouseup', up);
+      setTimeout(() => {
+        const d = c.start - s0; if (Math.abs(d) < 1e-4 || !mates.length) return;
+        for (const k of mates) k.start = r4(Math.max(0, o.get(k) + d));
+        tlNorm(this.p); saveTL(); this.player.seqChanged(); this.draw();
+      }, 0);
+    };
+    addEventListener('mouseup', up);
   }
   dragClip(c, e) {
     const r0 = this.cv.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY, T0 = this.Tx(e.clientX - r0.left);
@@ -2066,6 +2129,12 @@ class Timeline {
       if (c && (c.src !== 'pod' || c.frz || y < row.y + 17)) {
         e.preventDefault();
         if (mod) return this.toggleSel(c);
+        if (c.grp) {
+          const mates = tlOf(this.p).clips.filter(k => k.grp === c.grp);
+          this.selectClips([c, ...mates.filter(k => k !== c)]);
+          if (c.track !== 'V1') return this.dragGroup(c, e);
+          return this.dragClipFollow(c, mates.filter(k => k.track !== 'V1'), e);
+        }
         if (this.msel.size && this.isSel(c.id)) return this.dragGroup(c, e);
         return this.dragClip(c, e);
       }
@@ -2091,6 +2160,8 @@ class Timeline {
           this.subMulti.clear(); return this.dragSub(h[0], h[1], e, loc);
         }
       }
+      if (this.inGfx(y)) { const h = this.gfxHit(x); if (h) { e.preventDefault(); return this.dragGfx(h[0], h[1], e, loc); } this.gSel = null; }
+      else this.gSel = null;
       if (this.inAct(y)) { const k = this.actBoundary(x); if (k > 0) { e.preventDefault(); return this.dragAct(k, e, loc); } }
       const b = this.inShots(y) ? this.boundaryAt(x) : -1;
       if (b > 0) {
@@ -2282,7 +2353,7 @@ class Timeline {
     }
     c.fillStyle = '#00000045'; c.fillRect(x, y, w, 16);
     if (kind === 'text' && w > 20) { c.fillStyle = '#fff'; c.font = '800 13px Heebo'; c.textAlign = 'left'; c.direction = 'rtl'; c.fillText('T  ' + (k.text || '').replace(/\n/g, ' '), x + 8, y + 16 + (h - 16) / 2); c.direction = 'ltr'; }
-    if (w > 30) { c.fillStyle = '#fff'; c.font = '600 10.5px Heebo'; c.textAlign = 'left'; c.direction = 'rtl'; c.fillText(`${k.frz ? '❄ הקפאה' : kind === 'text' ? 'טקסט' : name} · ${tcs(clipLen(k))}${spLabel(k) ? ' · \u2066' + spLabel(k) + '\u2069' : ''}`, x + 8, y + 8.5); c.direction = 'ltr'; }
+    if (w > 30) { c.fillStyle = '#fff'; c.font = '600 10.5px Heebo'; c.textAlign = 'left'; c.direction = 'rtl'; c.fillText(`${k.grp ? '🔗 ' : ''}${k.frz ? '❄ הקפאה' : kind === 'text' ? 'טקסט' : name} · ${tcs(clipLen(k))}${spLabel(k) ? ' · \u2066' + spLabel(k) + '\u2069' : ''}`, x + 8, y + 8.5); c.direction = 'ltr'; }
     c.restore();
     if (this.isSel(k.id)) { c.strokeStyle = COL.acc; c.lineWidth = 2.5; rr(c, x + 1.25, y + 1.25, w - 2.5, h - 2.5, 7); c.stroke(); } if (k.id === this.clipSel) { c.fillStyle = COL.acc; rr(c, x + 3, y + h / 2 - 8, 3, 16, 1.5); c.fill(); rr(c, x + w - 6, y + h / 2 - 8, 3, 16, 1.5); c.fill(); }
     c.globalAlpha = 1;
@@ -2297,6 +2368,7 @@ class Timeline {
       if (g.end < t0 || g.start > t1) continue;
       const x = this.tToX(g.start), w = Math.max(2, (g.end - g.start) * pps - 1);
       c.fillStyle = g.spk ? (spkColor(g.spk) + '99') : COL.acc; rr(c, x, TL.gfxY + 1, w, TL.gfxH - 2, 5); c.fill();
+      if (g.id && g.id === this.gSel) { c.strokeStyle = '#fff'; c.lineWidth = 2; rr(c, x + 1, TL.gfxY + 2, w - 2, TL.gfxH - 4, 4); c.stroke(); c.fillStyle = '#fff'; c.fillRect(x + 2, TL.gfxY + 5, 2, TL.gfxH - 10); c.fillRect(x + w - 4, TL.gfxY + 5, 2, TL.gfxH - 10); }
       if (w > 30) { c.save(); c.beginPath(); c.rect(x + 3, TL.gfxY, w - 6, TL.gfxH); c.clip(); c.fillStyle = g.spk ? '#fff' : '#11160a'; c.textAlign = 'right'; c.direction = 'rtl'; c.fillText((g.text || '').split('\n')[0], x + w - 6, TL.gfxY + TL.gfxH / 2 + 0.5); c.restore(); c.direction = 'ltr'; }
     }
     c.globalAlpha = 1;
@@ -2412,6 +2484,7 @@ document.addEventListener('keydown', e => {
     if (k === 'KeyV') { e.preventDefault(); return pasteClips(); }
     if (k === 'KeyD') { e.preventDefault(); return duplicateClips(); }
     if (k === 'KeyA') { e.preventDefault(); return S.tl.selectClips(tlOf(S.p).clips.slice()); }
+    if (k === 'KeyG') { e.preventDefault(); return e.shiftKey ? ungroupClips() : groupClips(); }
   }
   if (e.ctrlKey || e.metaKey) return;
   if (k === 'ArrowLeft' || k === 'ArrowRight') { e.preventDefault(); P.seekT(P.T + (e.shiftKey ? 5 : 1 / 30) * (k === 'ArrowRight' ? 1 : -1)); return; }
@@ -2439,6 +2512,7 @@ document.addEventListener('keydown', e => {
   if (k === 'Delete' || k === 'Backspace') {
     e.preventDefault();
     if (S.tl.actSel) return clearActRun();
+    if (S.tl.gSel && deleteGfx()) return;
     if (S.tl.msel.size || (S.tl.clipSel && S.tl.sel < 0)) return deleteClip();
     return removeCut();
   }
@@ -2481,8 +2555,31 @@ function addClip(it, track, T) {
   });
 }
 /* B / Ctrl+B: split the selected clip (or the main-track clip) at the playhead */
+/* split the selected speaker run at the playhead: a tiny gap makes two parts, each with its own edges */
+function splitAct() {
+  const act = S.p.activity, tl = S.tl, r = tl?.actSel; if (!act || !r) return false;
+  const i = Math.round(S.player.t / act.hop);
+  if (i <= r.a + 1 || i >= r.b - 1) { toast('מזיזים את נקודת הניגון לתוך הקטע של הדובר ואז מפצלים'); return true; }
+  pushUndo(); act.labels[i] = ''; act.labels = act.labels.slice(); tl.actSel = { a: i + 1, b: r.b }; saveAct(); tl.draw(); spkEdited(); S.player.gfxKey = ''; S.player.frame(true);
+  return true;
+}
+function splitGfx() {
+  const p = S.p, tl = S.tl, g = (p.graphics || []).find(x => x.id === tl?.gSel); if (!g) return false;
+  const t = +S.player.t.toFixed(2);
+  if (t <= g.start + 0.2 || t >= g.end - 0.2) { toast('מזיזים את נקודת הניגון לתוך הכיתוב ואז מפצלים'); return true; }
+  pushUndo(); const n = { ...g, id: 'g' + Math.random().toString(36).slice(2, 8), start: t }; g.end = t; p.graphics.push(n); p.graphics.sort((a, b) => a.start - b.start);
+  tl.gSel = n.id; S.gfxSel = n.id; saveGfx(); tl.draw(); S.player.gfxKey = ''; S.player.frame(true);
+  return true;
+}
+function deleteGfx() {
+  const p = S.p, tl = S.tl, i = (p.graphics || []).findIndex(x => x.id === tl?.gSel); if (i < 0) return false;
+  pushUndo(); p.graphics.splice(i, 1); tl.gSel = null; S.gfxSel = null; saveGfx(); tl.draw(); S.player.gfxKey = ''; S.player.frame(true);
+  return true;
+}
 function splitClip() {
   const p = S.p, tl = S.tl; if (!tl) return;
+  if (tl.gSel && splitGfx()) return;
+  if (tl.actSel && splitAct()) return;
   const T = S.player.T, inside = k => k && T > k.start + 0.05 && T < k.start + clipLen(k) - 0.05;
   let c = clipById(p, tl.clipSel);
   if (!inside(c)) c = clipAt(p, 'V1', T);
@@ -2631,9 +2728,10 @@ function pasteClips(T) {
   if (T == null) T = S.player.T;
   const out = [];
   tlEdit(() => {
-    const t = tlOf(p); let v1 = T;
+    const t = tlOf(p); let v1 = T; const gmap = {};
     for (const o of cb) {
       const c = { ...JSON.parse(JSON.stringify(o)), id: newId() }; delete c.off;
+      if (c.grp) c.grp = gmap[c.grp] ||= 'g' + Math.random().toString(36).slice(2, 7);
       if (c.src !== 'pod' && c.src !== 'text' && !libItem(p, c.src)) continue;
       if (c.track === 'V1' || !trackOf(p, c.track)) {
         if (c.track === 'V1' || clipInfo(p, c).kind !== 'audio') {
@@ -2650,6 +2748,33 @@ function pasteClips(T) {
     tl.msel = new Set(out.slice(1).map(c => c.id)); tl.clipSel = out[0]?.id || null;
   });
   if (out.length) toast(out.length > 1 ? `הודבקו ${out.length} קליפים` : 'הקליפ הודבק');
+}
+/* groups: clips with the same c.grp are selected and moved together (also across tracks) */
+function groupClips() {
+  const list = S.tl.selList(); if (list.length < 2) return toast('בוחרים כמה קליפים (Shift+קליק או גרירת מלבן) ואז Ctrl+G');
+  const g = 'g' + Math.random().toString(36).slice(2, 7);
+  tlEdit(() => list.forEach(c => { c.grp = g; }));
+  toast(`${list.length} קליפים בקבוצה אחת. לחיצה על אחד בוחרת את כולם וגוררת אותם יחד`);
+}
+function ungroupClips() {
+  const list = S.tl.selList().filter(c => c.grp); if (!list.length) return;
+  const gs = new Set(list.map(c => c.grp));
+  tlEdit(() => tlOf(S.p).clips.forEach(c => { if (gs.has(c.grp)) delete c.grp; }));
+  toast('הקבוצה בוטלה');
+}
+/* the sound of a video clip goes to a clip of its own on an audio track (same timing); the video clip is
+   muted, and both are grouped so they stay together */
+function detachAudio(c) {
+  const p = S.p;
+  tlEdit(() => {
+    const t = tlOf(p), free = t.tracks.find(tr => tr.kind === 'audio' && !t.clips.some(k => k.track === tr.id && k.start < c.start + clipLen(c) - 1e-3 && k.start + clipLen(k) > c.start + 1e-3));
+    const a = JSON.parse(JSON.stringify(c));
+    Object.assign(a, { id: newId(), track: free ? free.id : newTrack('audio'), vol: c.vol ?? 1 });
+    for (const k of ['x', 'y', 's', 'op', 'rad', 'fit', 'kf', 'col', 'fx', 'key', 'bgr', 'face', 'stab', 'tr']) delete a[k];
+    c.vol = 0; const g = c.grp || 'g' + Math.random().toString(36).slice(2, 7); c.grp = g; a.grp = g;
+    a.start = r4(c.start); t.clips.push(a); S.tl.clipSel = a.id;
+  });
+  toast('האודיו הופרד לערוץ משלו. הוא מקובץ עם הווידאו (Ctrl+Shift+G מבטל)');
 }
 function duplicateClips() {
   const list = S.tl.selList(); if (!list.length) return toast('בוחרים קודם קליפ');
@@ -2900,7 +3025,8 @@ function renderClipProps() {
   const p = S.p, c = clipById(p, S.tl?.clipSel);
   $('#clipSec').hidden = !c;
   if (!c) { box.innerHTML = ''; return; }
-  const { kind, name, it } = clipInfo(p, c), pod = kind === 'pod', aud = pod || it?.has_audio, layer = kind === 'video' || kind === 'image';
+  const ci = clipInfo(p, c), { name, it } = ci, kind = trackOf(p, c.track)?.kind === 'audio' && ci.kind === 'video' ? 'audio' : ci.kind;  // a video's detached sound is an audio clip
+  const pod = kind === 'pod', aud = pod || it?.has_audio, layer = kind === 'video' || kind === 'image';
   const canSp = !c.frz && (pod || kind === 'video' || kind === 'audio');
   const hasPrev = c.track === 'V1' && tlV1(p).indexOf(c) > 0;
   const pic = pod || kind === 'video' || kind === 'image', ce = effC(c, S.player.T);
@@ -3763,7 +3889,7 @@ function gfxHTML(g, sc, acc, T, sel) {
 const MIN_TURN = 1.5;
 function spkCards(p) {
   const s = p.settings, act = p.activity; if (!s.spk_on || !act) return [];
-  const key = act.labels.length + '|' + JSON.stringify([s.spk_mode, s.spk_dur, s.spk_tpl, s.spk_anchor, s.spk_fx, s.spk_fy, s.spk_scale, p.speakers]);
+  const key = act.labels.length + '|' + JSON.stringify([s.spk_mode, s.spk_dur, s.spk_tpl, s.spk_anchor, s.spk_fx, s.spk_fy, s.spk_scale, s.spk_acc, s.spk_bg, s.spk_fg, s.spk_op, p.speakers]);
   if (spkCards.L === act.labels && spkCards.key === key) return spkCards.out;
   const hop = act.hop, L = act.labels, sp = Object.fromEntries(p.speakers.map(x => [x.id, x])), turns = []; let st = 0;
   for (let i = 1; i <= L.length; i++) if (i === L.length || L[i] !== L[st]) {
@@ -3771,7 +3897,7 @@ function spkCards(p) {
     st = i;
   }
   const mode = sid => sp[sid].card || s.spk_mode || 'always';  // per speaker: always / turn / off
-  const out = turns.map(([sid, a], k) => [sid, a, k]).filter(([sid]) => mode(sid) !== 'off').map(([sid, a, k]) => { const nxt = k + 1 < turns.length ? turns[k + 1][1] : L.length * hop, always = mode(sid) === 'always'; return { id: 'spk', spk: sid, kind: 'text', template: s.spk_tpl || 'lower', text: sp[sid].name, sub: sp[sid].role || '', anchor: s.spk_anchor || 'bs', scale: s.spk_scale || 1, fx: s.spk_fx, fy: s.spk_fy, start: +a.toFixed(2), end: +(always ? nxt : Math.min(nxt, a + (+s.spk_dur || 5))).toFixed(2) }; });
+  const out = turns.map(([sid, a], k) => [sid, a, k]).filter(([sid]) => mode(sid) !== 'off').map(([sid, a, k]) => { const nxt = k + 1 < turns.length ? turns[k + 1][1] : L.length * hop, always = mode(sid) === 'always'; return { id: 'spk', spk: sid, kind: 'text', template: s.spk_tpl || 'lower', text: sp[sid].name, sub: sp[sid].role || '', anchor: s.spk_anchor || 'bs', scale: s.spk_scale || 1, fx: s.spk_fx, fy: s.spk_fy, ...Object.fromEntries(['acc', 'bg', 'fg', 'op'].filter(k => s['spk_' + k] != null && s['spk_' + k] !== '').map(k => [k, s['spk_' + k]])), start: +a.toFixed(2), end: +(always ? nxt : Math.min(nxt, a + (+s.spk_dur || 5))).toFixed(2) }; });
   Object.assign(spkCards, { L: act.labels, key, out }); return out;
 }
 /* turns of talk [speaker, start, end] from the speaker lane (short blips ignored), same as server graphics.turns */
@@ -3825,6 +3951,7 @@ async function gfxTab() {
   const p = S.p, set = p.settings; p.graphics = p.graphics || [];
   if (!p.sync) return needSync('גרפיקה');
   const T = await loadGfxT();
+  if (p.graphics.some(g => !g.acc || !g.bg || !g.fg)) { const b = bakeLook(); p.graphics.forEach(g => { for (const k of ['acc', 'bg', 'fg']) if (!g[k]) g[k] = b[k]; }); saveGfx(); }
   $('#tab').innerHTML = `<div class="subgrid" style="grid-template-columns:1fr var(--gap) 440px">
     <div class="panel"><div class="ph"><span class="t">תצוגה</span><span class="dim" id="gfxinfo"></span></div><div class="viewer"><div class="stage" id="stage"></div></div><canvas class="gscrub" id="gscrub" title="לחיצה או גרירה: מעבר לנקודה בסרטון"></canvas>${transportHTML()}</div>
     <div class="gutter"></div>
@@ -3835,6 +3962,7 @@ async function gfxTab() {
         <details class="sec" open><summary>תבניות טקסט</summary><div class="in"><div class="dim" style="font-size:calc(11.5px*var(--fk));margin:-2px 0 8px">לוחצים כדי להוסיף בנקודת הניגון, או גוררים תבנית ישר למקום על הווידאו. אחר כך מגדילים ומקטינים בנקודות שבפינות.</div>
           <div class="gcards">${Object.entries(T).map(([id, t]) => `<button class="gcard" draggable="true" data-tpl="${id}" title="לחיצה: הוספה בנקודת הניגון · גרירה: למקום על הווידאו"><div class="pv">${gfxHTML({ template: id, text: t.sample[0], sub: t.sample[1] || '', anchor: 'c' }, 0.26, set.gfx_accent, T)}</div><b>${t.label}</b></button>`).join('')}</div>
           <div class="gmine" id="gmine"></div>
+          <div class="dim" style="font-size:calc(11.5px*var(--fk));margin-top:10px">הצבעים כאן הם של כרטיסים חדשים. כל כרטיס שכבר בפרויקט משנים בנפרד (לוחצים עליו ברשימה "בפרויקט").</div>
           <div class="prop chk" style="margin-top:8px"><label>צבע הדגשה</label>${colorCtl('gfx_accent', set.gfx_accent || '#c6f432', ['#c6f432', '#d4a84b', '#7FE3FF', '#FF9EC7', '#FF6B4A', '#ffffff'])}</div>
           <div class="prop chk"><label>צבע הכרטיס</label>${colorCtl('gfx_bg', set.gfx_bg || '#16223d', ['#16223d', '#000000', '#ffffff', '#7b1e2b', '#1f5f4a', '#3d2a6b'])}</div>
           <div class="prop chk"><label>צבע הטקסט</label>${colorCtl('gfx_fg', set.gfx_fg || '#ffffff', ['#ffffff', '#000000', '#FFD84D', '#c6f432', '#7FE3FF'])}</div>
@@ -3872,7 +4000,7 @@ async function gfxTab() {
   S.gfxMine = mine;
   const add = (tpl, at, extra = {}) => {
     const t = T[tpl], st = +(at ?? S.player.t).toFixed(2);
-    const g = { id: 'g' + Math.random().toString(36).slice(2, 8), kind: 'text', template: tpl, text: t.sample[0], sub: t.sample[1] || '', start: st, end: +Math.min(p.sync.duration, st + (tpl === 'title' ? 3 : 4.5)).toFixed(2), anchor: t.anchor, scale: 1, ...extra };
+    const g = { id: 'g' + Math.random().toString(36).slice(2, 8), kind: 'text', template: tpl, text: t.sample[0], sub: t.sample[1] || '', start: st, end: +Math.min(p.sync.duration, st + (tpl === 'title' ? 3 : 4.5)).toFixed(2), anchor: t.anchor, scale: 1, ...bakeLook(), ...extra };
     p.graphics.push(g); p.graphics.sort((a, b) => a.start - b.start); return g;
   };
   $$('[data-tpl]').forEach(b => b.onclick = () => {
@@ -3908,7 +4036,7 @@ async function gfxTab() {
   const pick = () => { const f = $('#fpick'); f.accept = 'image/png,image/jpeg,image/webp,image/svg+xml'; f.onchange = () => uploadFiles([...f.files], 'logo', gfxReload); f.click(); };
   $('#pickLogo').onclick = pick; bindDrop([$('#logoDrop')], files => uploadFiles(files, 'logo', gfxReload));
   if ($('#rmLogo')) $('#rmLogo').onclick = async () => { await api('/api/projects/' + p.id, 'PATCH', { settings: { logo_file: null, logo_on: false } }); await loadP(p.id); gfxReload(); };
-  $$('#logoPos button').forEach(b => b.onclick = () => { set.logo_pos = b.dataset.v; saveP({ settings: { logo_pos: b.dataset.v } }); $$('#logoPos button').forEach(x => x.classList.toggle('on', x === b)); S.player.frame(true); });
+  $$('#logoPos button').forEach(b => b.onclick = () => { set.logo_pos = b.dataset.v; set.logo_fx = set.logo_fy = null; saveP({ settings: { logo_pos: b.dataset.v, logo_fx: null, logo_fy: null } }); $$('#logoPos button').forEach(x => x.classList.toggle('on', x === b)); S.player.frame(true); });
   bindSettings(() => S.player.frame(true));
 }
 /* speaker name cards: a name + role per speaker, shown automatically whenever that speaker talks */
@@ -3924,10 +4052,14 @@ function spkBox() {
     <div class="prop chk"><label>עיצוב</label><select data-set="spk_tpl">${tpls.map(([k, x]) => `<option value="${k}" ${set.spk_tpl === k ? 'selected' : ''}>${x.label}</option>`).join('')}</select></div>
     <div class="prop chk"><label>מיקום</label><select id="spkAnchor">${set.spk_fx != null ? '<option value="" selected>מיקום חופשי (נגרר)</option>' : ''}${ANCHORS.map(([v, l]) => `<option value="${v}" ${set.spk_fx == null && (set.spk_anchor || 'bs') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
     ${prop('spk_scale', 'גודל', 0.6, 1.8, 0.05, v => Math.round(v * 100) + '%')}
+    <div class="glook"><span class="dim">צבעי כרטיסי השם</span>${[['acc', 'הדגשה', set.gfx_accent || '#c6f432'], ['bg', 'רקע', set.gfx_bg || '#16223d'], ['fg', 'טקסט', set.gfx_fg || '#ffffff']].map(([k, l, d]) => `<label class="gcol ${set['spk_' + k] ? 'set' : ''}"><input type="color" data-spc="${k}" value="${set['spk_' + k] || d}"><span>${l}</span></label>`).join('')}</div>
+    <div class="prop"><label>אטימות</label><input type="range" min="0.1" max="1" step="0.05" value="${set.spk_op ?? 1}" id="spkOp"><span class="v">${Math.round((set.spk_op ?? 1) * 100)}%</span></div>
     <div class="dim" style="font-size:calc(11.5px*var(--fk));margin-top:6px">הכרטיס מתחלף לבד לפי הדובר שמדבר. כדי למקם אותו גוררים אותו על המסך.</div>`;
   const upd = () => { S.player.gfxKey = ''; S.player.frame(true); S.tl?.draw(); };
   $$('[data-sn]', box).forEach(e => e.oninput = () => { p.speakers[+e.dataset.sn].name = e.value; saveSpk(); upd(); });
   $$('[data-sr]', box).forEach(e => e.oninput = () => { p.speakers[+e.dataset.sr].role = e.value; saveSpk(); upd(); });
+  $$('[data-spc]', box).forEach(el => { el.oninput = () => { saveSet({ ['spk_' + el.dataset.spc]: el.value }); el.parentElement.classList.add('set'); upd(); }; });
+  $('#spkOp', box).oninput = e => { saveSet({ spk_op: +e.target.value }); e.target.nextElementSibling.textContent = Math.round(e.target.value * 100) + '%'; upd(); };
   $$('#spkMode button', box).forEach(b => b.onclick = () => { p.speakers.forEach(sp => delete sp.card); saveSpk(); saveSet({ spk_mode: b.dataset.v }); spkBox(); upd(); });
   $$('[data-sm]', box).forEach(g => $$('button', g).forEach(b => b.onclick = () => { p.speakers[+g.dataset.sm].card = b.dataset.v; saveSpk(); spkBox(); upd(); }));
   $('#spkAnchor', box).onchange = e => { if (!e.target.value) return; saveSet({ spk_anchor: e.target.value, spk_fx: null, spk_fy: null }); spkBox(); upd(); };
@@ -3944,6 +4076,7 @@ function spkBox() {
 /* drag a graphic on the preview to place it freely (stored as the top-left corner, as a fraction of the frame) */
 function gfxDrag(stage) {
   stage.onmousedown = e => {
+    const lg = e.target.closest('.glogo'); if (lg && e.button === 0) return logoDrag(stage, lg, e);
     const el = e.target.closest('.gfxi'); if (!el || e.button !== 0) return;
     const id = el.dataset.gid, p = S.p, g = id === 'spk' ? null : (p.graphics || []).find(x => x.id === id);
     if (id !== 'spk' && !g) return;
@@ -3968,6 +4101,26 @@ function gfxDrag(stage) {
     };
     addEventListener('mousemove', move); addEventListener('mouseup', up);
   };
+}
+/* the logo: drag it anywhere on the picture (settings logo_fx / logo_fy = its top-left corner) */
+function logoDrag(stage, el, e) {
+  e.preventDefault();
+  const sr = stage.getBoundingClientRect(), er = el.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY;
+  let moved = false, fx, fy;
+  const move = ev => {
+    const dx = ev.clientX - x0, dy = ev.clientY - y0; if (!moved && Math.hypot(dx, dy) < 3) return;
+    if (!moved) { moved = true; document.body.classList.add('dragging'); }
+    const L = Math.max(0, Math.min(sr.width - er.width, er.left - sr.left + dx)), T = Math.max(0, Math.min(sr.height - er.height, er.top - sr.top + dy));
+    fx = L / sr.width; fy = T / sr.height;
+    Object.assign(el.style, { left: L + 'px', top: T + 'px', right: 'auto', bottom: 'auto' });
+  };
+  const up = () => {
+    removeEventListener('mousemove', move); removeEventListener('mouseup', up); document.body.classList.remove('dragging');
+    if (!moved) return;
+    saveSet({ logo_fx: +fx.toFixed(4), logo_fy: +fy.toFixed(4) }); $$('#logoPos button').forEach(x => x.classList.remove('on'));
+    S.player.gfxKey = ''; S.player.frame(true);
+  };
+  addEventListener('mousemove', move); addEventListener('mouseup', up);
 }
 /* corner handles: drag to scale a graphic / the speaker card; the opposite corner stays where it is */
 function gfxResize(stage, el, c, g, e) {
@@ -4004,6 +4157,8 @@ function fitCards() {
 }
 function gfxReload() { if (S.player) { S.player.destroy(); S.player = null; } gfxTab(); }
 function subAtT(t) { return S.p.subtitles.find(s => t >= s.start && t < s.end); }
+/* the colours a new card starts with (the pickers under the templates); after that each card has its own */
+function bakeLook() { const s = S.p.settings; return { acc: s.gfx_accent || '#c6f432', bg: s.gfx_bg || '#16223d', fg: s.gfx_fg || '#ffffff' }; }
 function gfxList() {
   const p = S.p, T = S.gfxT, box = $('#gfxlist'); if (!box) return;
   if ($('#gfxcount')) $('#gfxcount').textContent = p.graphics.length;
@@ -4020,6 +4175,7 @@ function gfxList() {
           <select data-f="template" style="flex:1">${Object.entries(T).map(([k, x]) => `<option value="${k}" ${g.template === k ? 'selected' : ''}>${x.label}</option>`).join('')}</select></div>
         <div class="prop"><label>גודל</label><input type="range" min="0.3" max="4" step="0.05" value="${g.scale || 1}" data-f="scale"><span class="v">${Math.round((g.scale || 1) * 100)}%</span></div>
         <div class="glook"><span class="dim">צבעים לכיתוב הזה</span>${[['acc', 'הדגשה', p.settings.gfx_accent || '#c6f432'], ['bg', 'רקע', p.settings.gfx_bg || '#16223d'], ['fg', 'טקסט', p.settings.gfx_fg || '#ffffff']].map(([k, l, d]) => `<label class="gcol ${g[k] ? 'set' : ''}" title="${l}"><input type="color" data-gc="${k}" value="${g[k] || d}"><span>${l}</span></label>`).join('')}${g.acc || g.bg || g.fg ? `<button class="btn sm ico ghost" data-act="lookreset" title="חזרה לצבעים הכלליים">${ICON.x}</button>` : ''}</div>
+        <div class="prop"><label>אטימות</label><input type="range" min="0.1" max="1" step="0.05" value="${g.op ?? 1}" data-f="op"><span class="v">${Math.round((g.op ?? 1) * 100)}%</span></div>
         <div class="prop chk"><label>גופן</label><select data-gfont>${fontOpts(g.font || '', 'כמו כל הגרפיקה')}</select></div>
         <div class="row"><button class="btn sm" data-act="dup">${ICON.copy} שכפול</button><button class="btn sm" data-act="mine">${ICON.plus} שמירה כתבנית שלי</button><span class="spacer"></span><button class="btn sm danger" data-act="del">${ICON.trash} מחיקה</button></div></div>` : ''}</div>`;
   }).join('');
