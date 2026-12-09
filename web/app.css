@@ -563,3 +563,16 @@ body.popout #view{padding:0}
 .updbar{height:8px;border-radius:6px;background:rgba(255,255,255,.08);margin-top:12px;overflow:hidden;min-width:340px}
 .updbar i{display:block;height:100%;width:2%;background:var(--acc,#c6f432);border-radius:6px;transition:width .6s ease}
 .modal .grow{flex:1}
+
+/* missing media */
+tr.miss td{background:#e5484d0d}
+tr.miss .thumb{display:grid;place-items:center;color:#ff8a8d;background:#e5484d18}
+.missrow{display:flex;gap:6px;align-items:center;margin-top:4px;flex-wrap:wrap}
+.libi.miss .th{background:#2a1416;outline:1px dashed #e5484d80;outline-offset:-1px}
+.lmiss{all:unset;cursor:pointer;display:grid;place-items:center;gap:2px;color:#ff8a8d;font-size:calc(10.5px*var(--fk));font-weight:700;text-align:center;padding:4px}
+.lmiss:hover{color:#fff}
+#missTag button{cursor:pointer;border:0;font-family:inherit}
+/* recording options */
+.recopt{display:grid;gap:8px}
+.recopt .row{gap:6px;flex-wrap:wrap}
+.recdir{text-align:start;font-size:calc(11.5px*var(--fk));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}

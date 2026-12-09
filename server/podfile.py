@@ -154,18 +154,30 @@ def dialog(save, initial_name="episode.pod", initial_dir=None):
         return {"error": "no-dialog"}
 
 
-def pick_folder(initial_dir=None):
-    """Native folder picker (where exports are saved). Returns {"path"} / {"path": None} / {"error"}."""
+MEDIA_TYPES = {
+    "video": [("וידאו", "*.mp4 *.mov *.mts *.m2ts *.mxf *.mkv *.avi *.webm *.MP4 *.MOV *.MTS"), ("כל הקבצים", "*.*")],
+    "audio": [("אודיו", "*.wav *.mp3 *.m4a *.aif *.aiff *.flac *.ogg *.WAV *.MP3"), ("וידאו", "*.mp4 *.mov *.mkv"), ("כל הקבצים", "*.*")],
+    "image": [("תמונה", "*.png *.jpg *.jpeg *.webp *.bmp *.gif"), ("כל הקבצים", "*.*")],
+    "any": [("מדיה", "*.mp4 *.mov *.mts *.mkv *.wav *.mp3 *.m4a *.flac *.png *.jpg *.jpeg"), ("כל הקבצים", "*.*")],
+}
+
+
+def _ask(mode, title, initial_dir):
+    """Run one native dialog in a helper process. mode: dir | media:<kind>."""
+    if mode == "dir":
+        call = f"p=filedialog.askdirectory(initialdir={initial_dir!r},title={title!r},mustexist=True)\n"
+    else:
+        ft = MEDIA_TYPES.get(mode.split(":", 1)[-1], MEDIA_TYPES["any"])
+        call = f"p=filedialog.askopenfilename(initialdir={initial_dir!r},title={title!r},filetypes={ft!r})\n"
     code = ("import sys,tkinter as tk\nfrom tkinter import filedialog\n"
-            "r=tk.Tk();r.withdraw();r.attributes('-topmost',True)\n"
-            f"p=filedialog.askdirectory(initialdir={initial_dir!r},title='לאן לשמור את הקבצים המיוצאים?',mustexist=True)\n"
+            "r=tk.Tk();r.withdraw();r.attributes('-topmost',True)\n" + call +
             "sys.stdout.buffer.write((p or '').encode('utf-8'))\n")
     try:
         if FROZEN:
             import tempfile
             fd, res = tempfile.mkstemp(suffix=".txt"); os.close(fd)
             try:
-                rc = subprocess.run([sys.executable, "--file-dialog", "dir", res, "", initial_dir or ""],
+                rc = subprocess.run([sys.executable, "--file-dialog", mode, res, title or "", initial_dir or ""],
                                     timeout=600).returncode
                 txt = Path(res).read_text("utf-8").strip()
             finally:
@@ -180,6 +192,16 @@ def pick_folder(initial_dir=None):
         return {"error": "no-dialog"}
 
 
+def pick_folder(initial_dir=None, title="לאן לשמור את הקבצים המיוצאים?"):
+    """Native folder picker. Returns {"path"} / {"path": None} / {"error"}."""
+    return _ask("dir", title, initial_dir)
+
+
+def pick_media(kind="any", initial_dir=None, title="בחירת קובץ"):
+    """Native open-file picker for a video / audio / image file."""
+    return _ask("media:" + kind, title, initial_dir)
+
+
 def dialog_main(mode, out_file, initial_name, initial_dir):
     """Body of the dialog process in the installed app (PodStudio.exe --file-dialog ...)."""
     import tkinter as tk
@@ -187,7 +209,10 @@ def dialog_main(mode, out_file, initial_name, initial_dir):
     r = tk.Tk(); r.withdraw(); r.attributes("-topmost", True)
     ft = [("PodStudio project", "*.pod")]
     if mode == "dir":
-        p = filedialog.askdirectory(initialdir=initial_dir or None, title="לאן לשמור את הקבצים המיוצאים?", mustexist=True)
+        p = filedialog.askdirectory(initialdir=initial_dir or None, title=initial_name or "בחירת תיקייה", mustexist=True)
+    elif mode.startswith("media"):
+        p = filedialog.askopenfilename(initialdir=initial_dir or None, title=initial_name or "בחירת קובץ",
+                                       filetypes=MEDIA_TYPES.get(mode.split(":", 1)[-1], MEDIA_TYPES["any"]))
     elif mode == "save":
         p = filedialog.asksaveasfilename(defaultextension=".pod", filetypes=ft, initialfile=initial_name or "episode.pod",
                                          initialdir=initial_dir or None, title="שמירת פרויקט")

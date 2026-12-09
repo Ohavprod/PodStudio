@@ -69,12 +69,132 @@ async def create(req: Request):
     return store.new_project(b.get("name"))
 
 
+def _mark_missing(p):
+    """Flag media whose file is gone (moved, renamed, other computer) so the UI can offer to pick it again."""
+    for key in ("cameras", "audio", "library"):
+        for it in p.get(key) or []:
+            try:
+                ok = store.media_path(p, it).is_file()
+            except Exception:
+                ok = False
+            if ok:
+                it.pop("missing", None)
+            else:
+                it["missing"] = True
+    return p
+
+
 @app.get("/api/projects/{pid}")
 def get_project(pid: str):
     try:
-        return store.load(pid)
+        return _mark_missing(store.load(pid))
     except FileNotFoundError:
         raise HTTPException(404)
+
+
+def _find_item(p, mid):
+    for key in ("cameras", "audio", "library"):
+        for it in p.get(key) or []:
+            if it["id"] == mid:
+                return key, it
+    return None, None
+
+
+def _relink_one(pid, mid, path):
+    """Point a media item at a new file on disk. Keeps everything else (speaker, channel map, sync, edits)."""
+    p = store.load(pid)
+    key, it = _find_item(p, mid)
+    if not it:
+        raise HTTPException(404, "הקובץ לא נמצא בפרויקט")
+    path = os.path.abspath(path)
+    try:
+        info = media.probe(Path(path))
+    except Exception as e:
+        raise HTTPException(400, f"לא הצלחתי לקרוא את הקובץ: {e}")
+    kind = it.get("kind") or ("video" if key == "cameras" else "audio")
+    if kind in ("video", "image") and not info["video"]:
+        raise HTTPException(400, "בקובץ שבחרת אין וידאו. צריך לבחור קובץ וידאו")
+    if kind == "audio" and not info["audio"]:
+        raise HTTPException(400, "בקובץ שבחרת אין אודיו")
+    old_dur = it.get("duration") or 0
+    upd = {"file": path}
+    if kind != "image":
+        upd["duration"] = info["duration"]
+    if info["video"] and kind != "audio":
+        upd.update(width=info["video"]["width"], height=info["video"]["height"])
+        if key == "cameras":
+            upd.update(info["video"])
+    if key == "cameras":
+        upd["has_audio"] = bool(info["audio"])
+    if key == "library":
+        upd["has_audio"] = bool(info["audio"])
+    if key == "audio":
+        ch = info["audio"]["channels"]
+        cm = list(it.get("channel_map") or [])
+        upd["channels"] = ch
+        upd["channel_map"] = (cm + [None] * ch)[:ch]
+
+    # the same file moved (same length): keep its preview, masks and stabilized copies
+    same = kind == "image" or abs((upd.get("duration") or old_dur) - old_dur) <= 1.0
+    keep = key == "audio" or (same and (kind == "image" or (it.get("proxy") and store.path(pid, it["proxy"]).is_file())))
+
+    def fn(q):
+        for x in q.get(key) or []:
+            if x["id"] == mid:
+                x.update(upd)
+                x.pop("missing", None)
+                if not keep:
+                    for k in ("proxy", "mask", "stab"):
+                        x.pop(k, None)
+                    if kind != "image":
+                        x.pop("thumb", None)
+                if kind == "image":
+                    x["thumb"] = None if os.path.isabs(path) else path
+    store.update(pid, fn)
+    _, fresh = _find_item(store.load(pid), mid)
+    if not keep or (kind == "image" and not fresh.get("thumb")):
+        start_proxy(pid, fresh, key)
+    return {"id": mid, "name": it["name"], "changed": abs((upd.get("duration") or old_dur) - old_dur) > 1.0}
+
+
+@app.post("/api/projects/{pid}/relink")
+async def relink(pid: str, req: Request):
+    """Pick the file of a missing (or any) media item again. Without "path" a native file dialog opens.
+    Other missing files with the same name in the chosen folder are relinked too."""
+    b = await req.json()
+    p = store.load(pid)
+    key, it = _find_item(p, b.get("mid"))
+    if not it:
+        raise HTTPException(404, "הקובץ לא נמצא בפרויקט")
+    path = (b.get("path") or "").strip().strip('"')
+    if not path:
+        old = store.media_path(p, it)
+        start = str(old.parent) if old.parent.is_dir() else (str(Path(p["pod_path"]).parent) if p.get("pod_path") else None)
+        kind = it.get("kind") or ("video" if key == "cameras" else "audio")
+        r = podfile.pick_media(kind, start, f"איפה נמצא הקובץ {Path(it['file']).name}?")
+        if r.get("error") or not r.get("path"):
+            return r
+        path = r["path"]
+    if not os.path.isfile(path):
+        raise HTTPException(400, "הקובץ לא נמצא בנתיב הזה")
+    done = [_relink_one(pid, it["id"], path)]
+    folder = Path(path).parent
+    for k2 in ("cameras", "audio", "library"):  # the rest of the missing files are often in the same folder
+        for x in _mark_missing(store.load(pid)).get(k2) or []:
+            if x.get("missing"):
+                cand = folder / Path(x["file"]).name
+                if cand.is_file():
+                    try:
+                        done.append(_relink_one(pid, x["id"], str(cand)))
+                    except HTTPException:
+                        pass
+    return {"relinked": done, "project": _mark_missing(store.load(pid))}
+
+
+@app.post("/api/pick_dir")
+async def pick_dir(req: Request):
+    b = await req.json() if (await req.body()) else {}
+    return podfile.pick_folder(b.get("initial") or None, b.get("title") or "בחירת תיקייה")
 
 
 EDITABLE_TOP = ("name", "speakers", "segments", "subtitles", "graphics", "timeline", "chapters", "markers")
@@ -1197,12 +1317,36 @@ async def rec_start(req: Request):
     pid = b.get("project")
     if not pid:
         pid = store.new_project(b.get("name") or "הקלטה " + time.strftime("%d.%m %H:%M"))["id"]
-    rel = f"media/rec_{time.strftime('%Y%m%d_%H%M%S')}.wav"
+    fmt = b.get("fmt") if b.get("fmt") in ("wav", "flac", "mp3") else "wav"
+    bits = int(b.get("bits") or 24)
+    record = [int(c) for c in b.get("record", [])]
+    if fmt == "mp3" and len(record) > 2:
+        raise HTTPException(400, "MP3 שומר עד 2 ערוצים. כשמקליטים ערוץ לכל מיקרופון בוחרים WAV או FLAC")
+    out_dir = (b.get("dir") or "").strip()
+    if out_dir:  # the user's own folder for this project's recordings
+        try:
+            Path(out_dir).mkdir(parents=True, exist_ok=True)
+            probe = Path(out_dir) / ".podstudio_write_test"
+            probe.write_bytes(b""); probe.unlink()
+        except Exception:
+            raise HTTPException(400, f"אי אפשר לשמור בתיקייה {out_dir}. בוחרים תיקייה אחרת")
+    stamp = time.strftime('%Y%m%d_%H%M%S')
+    name = f"rec_{stamp}.{fmt}"
+    final = str(Path(out_dir) / name) if out_dir else f"media/{name}"  # absolute = linked, relative = inside the project
+    # MP3 can't be written while recording: record a WAV next to the project and convert it when recording stops
+    rec_path = store.path(pid, "cache", f"rec_{stamp}.wav") if fmt == "mp3" else (Path(final) if out_dir else store.path(pid, final))
+    subtype = {16: "PCM_16", 24: "PCM_24", 32: "FLOAT"}.get(bits, "PCM_24")
+    if fmt == "flac" and subtype == "FLOAT":
+        subtype = "PCM_24"  # FLAC has no float
+    if fmt == "mp3":
+        subtype = "PCM_24"
     try:
-        REC.start(store.path(pid, rel), [int(c) for c in b.get("record", [])])
+        Path(rec_path).parent.mkdir(parents=True, exist_ok=True)
+        REC.start(rec_path, record, subtype)
     except Exception as e:
         raise HTTPException(400, str(e))
-    REC.cfg.update(project=pid, rel=rel, assign=b.get("assign", []), names=b.get("names", []))
+    REC.cfg.update(project=pid, rel=final, tmp=str(rec_path) if fmt == "mp3" else None, fmt=fmt, bits=bits,
+                   assign=b.get("assign", []), names=b.get("names", []))
     return REC.status()
 
 
@@ -1226,6 +1370,14 @@ def rec_stop():
     if not res:
         raise HTTPException(400, "לא מקליט")
     pid = cfg["project"]
+    if cfg.get("tmp"):  # MP3: convert the recorded WAV, then drop it
+        dst = Path(cfg["rel"]) if os.path.isabs(cfg["rel"]) else store.path(pid, cfg["rel"])
+        try:
+            media.run_ffmpeg(["-i", cfg["tmp"], "-c:a", "libmp3lame", "-b:a", "320k", str(dst)], res["duration"], None)
+            Path(cfg["tmp"]).unlink(missing_ok=True)
+        except Exception as e:  # keep the WAV rather than lose the recording
+            print("MP3 conversion failed, keeping WAV:", e)
+            cfg["rel"] = cfg["tmp"]
     item = _add_media(pid, "audio", cfg["rel"], "הקלטת אולפן " + time.strftime("%H:%M"))
     assign = cfg.get("assign") or []
 
