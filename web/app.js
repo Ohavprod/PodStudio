@@ -186,7 +186,7 @@ async function previewPage(pid) {
 }
 
 /* ---------------- tool rail ---------------- */
-const RAIL = [['media', 'מדיה', 'media'], ['edit', 'עריכה', 'film'], ['subs', 'כתוביות', 'cc'], ['gfx', 'גרפיקה', 'type'], ['shorts', 'שורטס', 'bolt'], ['export', 'ייצוא', 'out']];
+const RAIL = [['media', 'מדיה', 'media'], ['edit', 'עריכה', 'film'], ['subs', 'כתוביות', 'cc'], ['text', 'תמלול', 'news'], ['gfx', 'גרפיקה', 'type'], ['shorts', 'שורטס', 'bolt'], ['export', 'ייצוא', 'out']];
 function curTab() { const h = location.hash.replace(/^#\/?/, '').split('/'); return h[0] === 'p' ? (h[2] || 'media') : h[0] === 'rec' ? 'rec' : 'home'; }
 function renderRail(h = location.hash.replace(/^#\/?/, '').split('/')) {
   const pid = h[0] === 'p' ? h[1] : (S.p?.id || S.lastPid);
@@ -445,7 +445,7 @@ async function projectPage(pid, tab) {
   histButtons();
   $('#view').innerHTML = `<div class="ws"><div class="wsbody" id="tab"></div></div>`;
   $('#autoBtn').onclick = () => runSteps(['sync', 'speakers', 'mix', 'edit', 'subs']);
-  ({ media: mediaTab, edit: editTab, subs: subsTab, gfx: gfxTab, shorts: shortsTab, export: exportTab })[tab]?.();
+  ({ media: mediaTab, edit: editTab, subs: subsTab, text: textTab, gfx: gfxTab, shorts: shortsTab, export: exportTab })[tab]?.();
   pollJobs();
 }
 
@@ -1900,6 +1900,11 @@ class Timeline {
       for (let k = 1; k < 5; k++) { const xm = Math.round(this.X(t + st * k / 5)); c.fillRect(xm, 19, 1, 5); }
       c.fillStyle = COL.mute; c.fillText(tc(t, st < 1), x + 4, 9);
     }
+    // chapters: small flags on the ruler
+    for (const ch of p.chapters || []) {
+      const x = Math.round(this.X(ch.t)) + 0.5; if (x < -2 || x > W + 2) continue;
+      c.fillStyle = '#7FE3FF'; c.fillRect(x, 0, 1.5, TL.ruler); c.beginPath(); c.moveTo(x, 0); c.lineTo(x + 7, 3.5); c.lineTo(x, 7); c.fill();
+    }
     // in/out
     if (S.inT != null || S.outT != null) {
       const a = this.X(S.inT ?? 0), b = this.X(S.outT ?? tlDur(p));
@@ -2081,17 +2086,18 @@ function rr(c, x, y, w, h, r) { r = Math.min(r, w / 2, h / 2); c.beginPath(); c.
 /* ---------------- edit operations ---------------- */
 function rle(a) { const o = []; for (const x of a) { const l = o[o.length - 1]; if (l && l[0] === x) l[1]++; else o.push([x, 1]); } return o; }
 function unrle(o) { const a = []; for (const [x, n] of o) for (let i = 0; i < n; i++) a.push(x); return a; }
-function snap() { return JSON.stringify({ segments: S.p.segments, subtitles: S.p.subtitles, graphics: S.p.graphics || [], act: S.p.activity ? rle(S.p.activity.labels) : null, tl: S.p.timeline || null }); }
+function snap() { return JSON.stringify({ segments: S.p.segments, subtitles: S.p.subtitles, graphics: S.p.graphics || [], act: S.p.activity ? rle(S.p.activity.labels) : null, tl: S.p.timeline || null, ch: S.p.chapters || [] }); }
 function pushUndo() { if (!S.p) return; S.undo.push(snap()); if (S.undo.length > 150) S.undo.shift(); S.redo = []; histButtons(); }
 function histButtons() { const u = $('#bUndo'), r = $('#bRedo'); if (u) u.disabled = !S.undo.length; if (r) r.disabled = !S.redo.length; }
 function restore(json) {
   const o = JSON.parse(json); S.p.segments = o.segments; S.p.subtitles = o.subtitles; S.p.graphics = o.graphics || [];
   const tlChanged = JSON.stringify(o.tl ?? null) !== JSON.stringify(S.p.timeline ?? null);
   if (tlChanged) { S.p.timeline = o.tl; saveTL(); if (S.tl) S.tl.clipSel = null; S.player?.seqChanged(); S.tl?.relayout(); renderClipProps(); }
+  if (o.ch && JSON.stringify(o.ch) !== JSON.stringify(S.p.chapters || [])) { S.p.chapters = o.ch; saveCh(); if ($('#chBox')) renderChapters(); }
   if (o.act && S.p.activity) { const l = unrle(o.act); if (l.join() !== S.p.activity.labels.join()) { S.p.activity.labels = l; saveAct(); } }
   saveHist(); histButtons();
   if (S.tl && S.player) { S.tl.sel = -1; S.player.frame(true); S.tl.draw(); refreshShotRows(); }
-  else if (S.player) { S.player.subKey = ''; S.player.frame(true); if ($('#sublist')) renderSubList(); if ($('#gfxlist')) gfxList(); }
+  else if (S.player) { S.player.subKey = ''; S.player.frame(true); if ($('#sublist')) renderSubList(); if ($('#gfxlist')) gfxList(); if ($('#tx')) renderTx(); }
 }
 function undo() { if (!S.p) return; const s = S.undo.pop(); if (!s) return toast('אין מה לבטל'); S.redo.push(snap()); restore(s); }
 function redo() { if (!S.p) return; const s = S.redo.pop(); if (!s) return toast('אין מה לבצע מחדש'); S.undo.push(snap()); restore(s); }
@@ -2130,6 +2136,7 @@ document.addEventListener('keydown', e => {
   if (k === 'Enter' && $('#sublist') && S.p.subtitles.length) { e.preventDefault(); const i = S.p.subtitles.indexOf(P.curSub); playLine(i >= 0 ? i : Math.max(0, S.p.subtitles.findIndex(x => x.start > P.t))); return; }
   if (k === 'KeyI') { S.inT = P.ioT; S.tl?.draw(); return; }
   if (k === 'KeyO') { S.outT = P.ioT; S.tl?.draw(); return; }
+  if ((k === 'Delete' || k === 'Backspace') && $('#tx')) { e.preventDefault(); return txDelete(); }
   if (!S.tl) return;
   if (/^Digit[1-9]$/.test(k)) { const s = shotList(S.p)[+k.slice(5) - 1]; if (s && P.inPod()) applyShot(s.id); return; }
   if (k === 'KeyB' || (k === 'KeyS' && !P.inPod())) return splitClip();  // B: split the clip (S: camera cut inside the podcast)
@@ -2308,6 +2315,10 @@ function rippleV1(a, b) {
     c.start = r4(a); return true;
   });
   t.clips.push(...add);
+  if (S.p.chapters?.length) {  // chapters move with the cut
+    for (const ch of S.p.chapters) { if (ch.t >= b) ch.t = r4(ch.t - L); else if (ch.t > a) ch.t = r4(a); }
+    saveCh();
+  }
 }
 /* the "remove silences" panel */
 function renderSil() {
@@ -2580,6 +2591,211 @@ async function importClips(files) {
   await uploadFiles(files, 'clip', () => { });
   renderLib(); S.tl?.loadWaves();
   return (S.p.library || []).filter(x => !before.has(x.id));
+}
+
+/* ---------------- transcript editing, chapters, thumbnail ---------------- */
+const FILL_JS = new Set(['אממ', 'אמ', 'אממממ', 'אמממ', 'אה', 'אהה', 'אההה', 'אהם', 'הממ', 'ממ', 'מממ', 'אום', 'אהמ', 'אמם', 'um', 'umm', 'uh', 'uhh', 'uhm', 'hmm', 'hm', 'erm', 'er', 'ah', 'eh']);
+const isFill = w => FILL_JS.has(String(w).replace(/[֑-ׇ"'.,!?…:;\-–—()\[\]]/g, '').trim().toLowerCase());
+async function loadWords(p) {
+  if (S.words?.pid === p.id) return S.words.list;
+  let w = []; try { w = await api(`/api/projects/${p.id}/words`); } catch (e) { }
+  if (!w.length) w = (p.subtitles || []).flatMap(x => wordTimes(x).map(([text, a, b]) => ({ start: a, end: b, text })));
+  S.words = { pid: p.id, list: w }; return w;
+}
+/* the words that are on the timeline now, in timeline time */
+function txWords(p) {
+  const out = [], act = p.activity;
+  for (const w of S.words?.list || []) {
+    const T = m2T(p, w.start); if (T == null) continue;
+    const Te = m2T(p, Math.max(w.start, w.end - 0.01)) ?? T + (w.end - w.start);
+    const sp = act ? act.labels[Math.floor(((w.start + w.end) / 2) / act.hop)] || '' : '';
+    out.push({ T, Te: Math.max(T + 0.02, Te), text: w.text, sp });
+  }
+  return out.sort((a, b) => a.T - b.T);
+}
+const hms = t => { t = Math.max(0, Math.floor(t + 1e-6)); const h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, s = t % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s).padStart(2, '0'); };
+const unhms = v => { const a = String(v).trim().split(':').map(Number); if (a.some(isNaN)) return null; return a.reduce((x, y) => x * 60 + y, 0); };
+function renderTx() {
+  const box = $('#tx'); if (!box) return;
+  const p = S.p, W = S.tx = txWords(p), q = (S.txFind || '').trim();
+  if (!W.length) { box.innerHTML = `<div class="emptyp"><div>${ICON.cc}${S.words?.list?.length ? 'אין מילים בקטעים שבציר הזמן' : 'עוד אין תמלול'}<br><span style="font-size:calc(12px*var(--fk))">${S.words?.list?.length ? '' : 'יוצרים כתוביות בלשונית "כתוביות", והתמלול יופיע כאן.'}</span></div></div>`; return; }
+  const spk = Object.fromEntries((p.speakers || []).map(x => [x.id, x]));
+  let html = '', open = false, last = null, n = 0;
+  W.forEach((w, i) => {
+    const brk = !last || (w.sp && last.sp && w.sp !== last.sp) || w.T - last.Te > 1.6 || (n > 70 && /[.?!]$/.test(last.text));
+    if (brk) {
+      if (open) html += '</p></div>';
+      const sp = spk[w.sp];
+      html += `<div class="para"><div class="who"><b style="color:${sp?.color || 'var(--mute)'}">${esc(sp?.name || '')}</b><span class="mono" dir="ltr">${hms(w.T)}</span></div><p>`;
+      open = true; n = 0;
+    }
+    const hit = q && w.text.includes(q);
+    html += `<span class="w${isFill(w.text) ? ' fl' : ''}${hit ? ' hit' : ''}" data-i="${i}">${esc(w.text)}</span> `;
+    last = w; n++;
+  });
+  box.innerHTML = html + (open ? '</p></div>' : '');
+  S.txCur = -1;
+  const nh = q ? W.filter(w => w.text.includes(q)).length : 0;
+  if ($('#txInfo')) $('#txInfo').textContent = q ? `${nh} תוצאות` : `${W.length} מילים · ${hms(tlDur(p))}`;
+}
+/* cut the selected words out of the timeline (with the pause after them, so the speech flows on) */
+function txDelete() {
+  const sel = getSelection(), W = S.tx || [];
+  if (!sel.rangeCount || sel.isCollapsed) return toast('מסמנים קודם מילים בטקסט (גוררים עם העכבר)');
+  const idx = [...$$('#tx .w')].filter(x => sel.containsNode(x, true)).map(x => +x.dataset.i).sort((a, b) => a - b);
+  if (!idx.length) return;
+  const runs = [];
+  for (const i of idx) { const r = runs[runs.length - 1]; if (r && i === r[1] + 1) r[1] = i; else runs.push([i, i]); }
+  const cuts = runs.map(([i, j]) => {
+    const prev = W[i - 1], next = W[j + 1];
+    let a = W[i].T - 0.03, b = W[j].Te + 0.12;
+    if (prev) a = Math.max(a, prev.Te + 0.02);
+    if (next) b = next.T - W[j].Te < 0.8 ? next.T - 0.04 : Math.min(b, next.T - 0.04);
+    return { a: r4(Math.max(0, a)), b: r4(Math.max(a + 0.05, b)) };
+  }).sort((x, y) => y.a - x.a);
+  const tot = cuts.reduce((s, r) => s + r.b - r.a, 0);
+  tlEdit(() => { for (const r of cuts) rippleV1(r.a, r.b); });
+  sel.removeAllRanges(); renderTx(); renderChapters();
+  S.player.seekT(Math.min(cuts[cuts.length - 1].a, tlDur(S.p)));
+  toast(`נחתכו ${idx.length} מילים (${tcs(tot)}). Ctrl+Z מבטל`);
+}
+/* chapters: p.chapters = [{t, title}] in timeline time */
+const saveCh = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { chapters: S.p.chapters || [] }).catch(e => toast('שמירה נכשלה: ' + e.message)), 400);
+function suggestChapters() {
+  const W = S.tx || [], dur = tlDur(S.p);
+  if (W.length < 20) return toast('צריך תמלול כדי להציע פרקים');
+  const target = Math.max(dur < 300 ? 12 : 45, Math.min(300, dur / 7)), out = [], title = k => {
+    const ws = []; for (let i = k; i < W.length && ws.length < 6; i++) { if (isFill(W[i].text)) continue; ws.push(W[i].text); if (/[.?!]$/.test(W[i].text) && ws.length >= 3) break; }
+    return ws.join(' ').replace(/[.,!?…:;]+$/, '');
+  };
+  out.push({ t: 0, title: title(0) || 'פתיחה' });
+  for (let i = 1; i < W.length; i++) {
+    const c0 = out[out.length - 1].t, pause = W[i].T - W[i - 1].Te >= 0.7 || /[.?!]$/.test(W[i - 1].text);
+    if (pause && W[i].T - c0 >= target && dur - W[i].T >= Math.min(20, target)) out.push({ t: Math.max(0, Math.floor(W[i].T - 0.2)), title: title(i) });
+  }
+  S.p.chapters = out; saveCh(); renderChapters(); S.player.frame(true);
+  toast(`הוצעו ${out.length} פרקים. אפשר לשנות שמות וזמנים`);
+}
+function chText() { return (S.p.chapters || []).slice().sort((a, b) => a.t - b.t).map(c => `${hms(c.t)} ${c.title || ''}`.trim()).join('\n'); }
+function renderChapters() {
+  const box = $('#chBox'); if (!box) return;
+  const C = (S.p.chapters ||= []).sort((a, b) => a.t - b.t), dur = tlDur(S.p);
+  const warn = C.length && (C[0].t > 0.5 ? 'הפרק הראשון צריך להתחיל ב-0:00.' : C.length < 3 ? 'ביוטיוב צריך לפחות 3 פרקים.' : C.some((c, i) => (C[i + 1]?.t ?? dur) - c.t < 10) ? 'כל פרק צריך להיות לפחות 10 שניות.' : '');
+  box.innerHTML = `<div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px"><button class="btn sm" id="chAuto">${ICON.wand} הצעה אוטומטית</button><button class="btn sm" id="chAdd">${ICON.plus} בנקודה הנוכחית</button>${C.length ? `<button class="btn sm pri" id="chCopy">${ICON.copy} העתקה ליוטיוב</button>` : ''}</div>
+    ${C.length ? `<div class="chl">${C.map((c, i) => `<div class="chr"><button class="btn sm ghost mono" data-chgo="${i}" dir="ltr" title="מעבר לפרק">${hms(c.t)}</button><input type="text" data-cht="${i}" value="${esc(c.title || '')}" placeholder="שם הפרק"><button class="btn sm ico ghost" data-chdel="${i}" title="מחיקה">${ICON.x}</button></div>`).join('')}</div>` : '<div class="note">"הצעה אוטומטית" מחלק את הפרק לפי ההפסקות בדיבור ונותן לכל חלק שם מהמשפט הראשון שלו. אחר כך מעתיקים לתיאור ביוטיוב.</div>'}
+    ${warn ? `<div class="note" style="margin-top:6px;color:var(--warn,#ffb02e)">${warn}</div>` : ''}`;
+  $('#chAuto').onclick = suggestChapters;
+  $('#chAdd').onclick = () => { const t = Math.floor(S.player.T); if (C.some(c => Math.abs(c.t - t) < 1)) return; C.push({ t, title: '' }); saveCh(); renderChapters(); S.player.frame(true); setTimeout(() => $(`[data-cht="${S.p.chapters.findIndex(c => c.t === t)}"]`)?.focus(), 20); };
+  if ($('#chCopy')) $('#chCopy').onclick = async () => { const t = chText(); try { await navigator.clipboard.writeText(t); } catch (e) { const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select(); document.execCommand('copy'); a.remove(); } toast('הפרקים הועתקו. מדביקים בתיאור של הסרטון ביוטיוב'); };
+  $$('[data-chgo]', box).forEach(b => b.onclick = () => S.player.seekT(C[+b.dataset.chgo].t + 0.01));
+  $$('[data-cht]', box).forEach(r => r.oninput = () => { C[+r.dataset.cht].title = r.value; saveCh(); });
+  $$('[data-chdel]', box).forEach(b => b.onclick = () => { C.splice(+b.dataset.chdel, 1); saveCh(); renderChapters(); S.player.frame(true); });
+}
+/* thumbnail: a finished frame from the server + big title, drawn on a 1280x720 canvas */
+const THUMB_STYLES = [['yellow', 'צהוב בולט'], ['box', 'פס כהה'], ['brand', 'צבע המותג'], ['clean', 'נקי']];
+function thumbOpt() { return S.p.settings.thumb ||= { text: S.p.name || '', sub: '', style: 'yellow', pos: 'bottom', size: 1, zoom: 1, dark: 0.45 }; }
+async function drawThumb() {
+  const cv = $('#thCv'); if (!cv) return;
+  const o = thumbOpt(), g = cv.getContext('2d'), W = 1280, H = 720, im = S.thumbImg;
+  await document.fonts.load('900 100px Heebo').catch(() => { });
+  g.save(); g.fillStyle = '#0b0d10'; g.fillRect(0, 0, W, H);
+  if (im) {
+    const iw = im.naturalWidth, ih = im.naturalHeight, z = o.zoom || 1;
+    if (iw / ih < 1.3) {  // portrait / square frame: blurred fill behind it
+      const k = Math.max(W / iw, H / ih); g.filter = 'blur(28px) brightness(0.6)'; g.drawImage(im, (W - iw * k) / 2, (H - ih * k) / 2, iw * k, ih * k); g.filter = 'none';
+      const k2 = (H / ih) * z; g.drawImage(im, (W - iw * k2) / 2, (H - ih * k2) / 2, iw * k2, ih * k2);
+    } else { const k = Math.max(W / iw, H / ih) * z; g.drawImage(im, (W - iw * k) / 2, (H - ih * k) / 2, iw * k, ih * k); }
+  }
+  const top = o.pos === 'top', d = o.dark ?? 0.45;
+  if (d > 0) { const gr = g.createLinearGradient(0, top ? 0 : H, 0, top ? H * 0.75 : H * 0.25); gr.addColorStop(0, `rgba(0,0,0,${d})`); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, W, H); }
+  const fs = 118 * (o.size || 1), lines = [], words = String(o.text || '').split(/\s+/).filter(Boolean);
+  g.font = `900 ${fs}px Heebo`; g.direction = 'rtl'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+  for (const w of words) { const l = lines[lines.length - 1]; if (l && g.measureText(l + ' ' + w).width <= W - 120) lines[lines.length - 1] = l + ' ' + w; else lines.push(w); }
+  const lh = fs * 1.08, subFs = fs * 0.42, subH = o.sub ? subFs * 1.5 : 0, blockH = lines.length * lh + subH;
+  let y = top ? 60 + lh / 2 : H - 60 - blockH + lh / 2;
+  const st = o.style || 'yellow';
+  for (const l of lines) {
+    const tw = g.measureText(l).width;
+    if (st === 'box' || st === 'brand') { g.fillStyle = st === 'box' ? 'rgba(10,12,16,0.85)' : '#c6f432'; const ph = fs * 0.16; g.beginPath(); g.roundRect(W / 2 - tw / 2 - ph * 1.6, y - lh / 2 + 4, tw + ph * 3.2, lh - 8, 14); g.fill(); g.fillStyle = st === 'box' ? '#ffffff' : '#0b0d10'; g.fillText(l, W / 2, y + fs * 0.04); }
+    else if (st === 'yellow') { g.lineWidth = fs * 0.16; g.strokeStyle = '#000'; g.strokeText(l, W / 2, y); g.fillStyle = '#FFD84D'; g.fillText(l, W / 2, y); }
+    else { g.shadowColor = 'rgba(0,0,0,0.6)'; g.shadowBlur = 24; g.fillStyle = '#fff'; g.fillText(l, W / 2, y); g.shadowBlur = 0; }
+    y += lh;
+  }
+  if (o.sub) { g.font = `800 ${subFs}px Heebo`; g.lineWidth = subFs * 0.18; g.strokeStyle = '#000'; g.strokeText(o.sub, W / 2, y - lh / 2 + subH / 2 + 6); g.fillStyle = '#fff'; g.fillText(o.sub, W / 2, y - lh / 2 + subH / 2 + 6); }
+  g.restore();
+}
+async function grabThumb() {
+  const b = $('#thGrab'), st = $('#thSt'); b.disabled = true; st.textContent = 'מכין את הפריים…';
+  try {
+    const t = S.player.T, r = await fetch(`/api/projects/${S.p.id}/frame?t=${t.toFixed(2)}`);
+    if (!r.ok) { let d = r.statusText; try { d = (await r.json()).detail || d; } catch (e) { } throw new Error(d); }
+    const url = URL.createObjectURL(await r.blob()), im = new Image(); im.src = url; await im.decode();
+    S.thumbImg = im; thumbOpt().t = r4(t); saveSet({ thumb: thumbOpt() }); st.textContent = `פריים מ-${hms(t)}`; await drawThumb();
+  } catch (e) { st.textContent = 'לא הצלחתי: ' + e.message; }
+  b.disabled = false;
+}
+function renderThumb() {
+  const box = $('#thBox'); if (!box) return;
+  const o = thumbOpt();
+  box.innerHTML = `<canvas id="thCv" width="1280" height="720" class="thcv"></canvas>
+    <div class="row" style="gap:6px;margin:8px 0;flex-wrap:wrap"><button class="btn sm" id="thGrab">${ICON.photo} צילום מהנקודה הנוכחית</button><button class="btn sm pri" id="thDl">${ICON.dl} הורדה</button><span class="dim" id="thSt" style="font-size:calc(11.5px*var(--fk))">${S.thumbImg ? '' : 'עוצרים על רגע טוב בסרטון ולוחצים "צילום".'}</span></div>
+    <div class="prop chk"><label>כותרת</label><input type="text" id="thText" dir="auto" value="${esc(o.text || '')}"></div>
+    <div class="prop chk"><label>שורה קטנה</label><input type="text" id="thSub" dir="auto" value="${esc(o.sub || '')}" placeholder="למשל: פרק 12"></div>
+    <div class="prop chk"><label>סגנון</label><div class="segc" id="thStyle" style="flex-wrap:wrap">${THUMB_STYLES.map(([k, l]) => `<button data-v="${k}" class="${o.style === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
+    <div class="prop chk"><label>מיקום</label><div class="segc" id="thPos"><button data-v="top" class="${o.pos === 'top' ? 'on' : ''}">למעלה</button><button data-v="bottom" class="${o.pos !== 'top' ? 'on' : ''}">למטה</button></div></div>
+    <div class="prop"><label>גודל</label><input type="range" min="0.5" max="1.6" step="0.02" value="${o.size}" data-th="size"><span class="v">${Math.round(o.size * 100)}%</span></div>
+    <div class="prop"><label>הגדלה</label><input type="range" min="1" max="2" step="0.02" value="${o.zoom}" data-th="zoom"><span class="v">${Math.round(o.zoom * 100)}%</span></div>
+    <div class="prop"><label>הכהיה</label><input type="range" min="0" max="0.9" step="0.01" value="${o.dark}" data-th="dark"><span class="v">${Math.round(o.dark * 100)}%</span></div>`;
+  const ch = () => { saveSet({ thumb: o }); drawThumb(); };
+  $('#thText').oninput = e => { o.text = e.target.value; ch(); };
+  $('#thSub').oninput = e => { o.sub = e.target.value; ch(); };
+  $$('#thStyle button').forEach(b => b.onclick = () => { o.style = b.dataset.v; $$('#thStyle button').forEach(x => x.classList.toggle('on', x === b)); ch(); });
+  $$('#thPos button').forEach(b => b.onclick = () => { o.pos = b.dataset.v; $$('#thPos button').forEach(x => x.classList.toggle('on', x === b)); ch(); });
+  $$('[data-th]', box).forEach(r => r.oninput = () => { o[r.dataset.th] = +r.value; r.nextElementSibling.textContent = Math.round(r.value * 100) + '%'; ch(); });
+  $('#thGrab').onclick = grabThumb;
+  $('#thDl').onclick = () => $('#thCv').toBlob(b => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `${(S.p.name || 'thumbnail').replace(/[\\/:*?"<>|]/g, '')} - thumbnail.jpg`; document.body.appendChild(a); a.click(); a.remove(); }, 'image/jpeg', 0.92);
+  drawThumb();
+}
+async function textTab() {
+  const p = S.p;
+  if (!p.sync && !(p.library || []).length) return needSync('תמלול');
+  $('#tab').innerHTML = `<div class="subgrid txgrid" style="grid-template-columns:1fr var(--gap) 460px">
+    <div class="panel"><div class="ph"><span class="t">תמלול</span><span class="dim" id="txInfo"></span><span class="spacer"></span>
+      <input type="search" id="txFind" placeholder="חיפוש בטקסט" style="height:28px;width:150px" value="${esc(S.txFind || '')}">
+      <button class="btn sm" id="txDel" title="מוחק את המילים המסומנות מהסרטון (Delete)">${ICON.cut} מחיקת הטקסט המסומן<kbd>Del</kbd></button></div>
+      <div class="note" style="margin:10px 14px 0">עורכים את הסרטון כמו מסמך: מסמנים מילים עם העכבר ולוחצים Delete, והקטע יוצא מהסרטון. לחיצה על מילה מנגנת משם. <span style="color:#ffb02e">כתום</span> = "אממ" ו"אה".</div>
+      <div class="pb tx" id="tx" tabindex="0" dir="rtl"><div class="emptyp"><div><span class="spin"></span></div></div></div></div>
+    <div class="gutter"></div>
+    <div class="sv">
+      <div class="panel" style="flex:1;min-height:260px"><div class="ph"><span class="t">תצוגה</span></div><div class="viewer"><div class="stage" id="stage"></div></div>${transportHTML()}</div>
+      <div class="gutter"></div>
+      <div class="panel" style="flex:none;height:54%"><div class="pb" style="padding:0;overflow:auto">
+        <details class="sec" ${S.chOpen === false ? '' : 'open'} id="chSec"><summary>פרקים ליוטיוב</summary><div class="in" id="chBox"></div></details>
+        <details class="sec" ${S.thOpen ? 'open' : ''} id="thSec"><summary>תמונה ממוזערת</summary><div class="in" id="thBox"></div></details>
+      </div></div>
+    </div></div>`;
+  S.tl = null;
+  renderChapters(); renderThumb();
+  S.player = new Player($('#stage'), p, true);
+  bindTransport();
+  $('#chSec').ontoggle = e => { S.chOpen = e.target.open; };
+  $('#thSec').ontoggle = e => { S.thOpen = e.target.open; if (e.target.open) drawThumb(); };
+  await loadWords(p);
+  if (S.p !== p || !$('#tx')) return;
+  renderTx();
+  const tx = $('#tx');
+  tx.onclick = e => { const w = e.target.closest('.w'); if (!w || !getSelection().isCollapsed) return; S.player.seekT(S.tx[+w.dataset.i].T + 0.01); };
+  $('#txDel').onmousedown = e => e.preventDefault();  // keep the text selection
+  $('#txDel').onclick = txDelete;
+  $('#txFind').oninput = e => { S.txFind = e.target.value; renderTx(); $('#tx .hit')?.scrollIntoView({ block: 'center' }); };
+  S.player.cbs.push(() => {
+    const W = S.tx || [], T = S.player.T; let i = -1;
+    let lo = 0, hi = W.length - 1; while (lo <= hi) { const m = (lo + hi) >> 1; if (W[m].T <= T) { i = m; lo = m + 1; } else hi = m - 1; }
+    if (i >= 0 && T > W[i].Te + 0.3) i = -1;
+    if (i === S.txCur) return;
+    $('#tx .w.cur')?.classList.remove('cur'); S.txCur = i;
+    const el = i >= 0 && $(`#tx .w[data-i="${i}"]`); if (el) { el.classList.add('cur'); if (S.player.playing) el.scrollIntoView({ block: 'nearest' }); }
+  });
 }
 
 /* ---------------- shared ---------------- */

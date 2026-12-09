@@ -484,3 +484,19 @@ body.popout #view{padding:0}
 .trg.looks{grid-template-columns:repeat(4,1fr);margin-bottom:6px}
 .clipl .keycv{position:absolute;inset:0;width:100%;height:100%}
 .stage.picking,.stage.picking *{cursor:crosshair!important}
+/* transcript editing (text tab) */
+.tx{padding:14px 18px 40px;font-size:calc(15.5px*var(--fk));line-height:1.95;outline:none;user-select:text}
+.tx .para{margin:0 0 14px}
+.tx .who{display:flex;gap:10px;align-items:baseline;font-size:calc(12px*var(--fk));margin-bottom:2px}
+.tx .who .mono{color:var(--dim)}
+.tx p{margin:0}
+.tx .w{border-radius:4px;padding:1px 0;cursor:text}
+.tx .w:hover{background:var(--bg3,#ffffff14)}
+.tx .w.fl{color:#ffb02e}
+.tx .w.hit{background:#ffd84d40;box-shadow:0 0 0 2px #ffd84d40}
+.tx .w.cur{background:var(--acc);color:#0b0d10}
+.tx ::selection{background:#ff4a4a66}
+.chl{display:flex;flex-direction:column;gap:4px}
+.chr{display:grid;grid-template-columns:auto 1fr auto;gap:6px;align-items:center}
+.chr input{height:28px}
+.thcv{width:100%;aspect-ratio:16/9;border-radius:10px;display:block;background:#0b0d10}
