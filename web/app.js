@@ -1854,6 +1854,12 @@ class Timeline {
     }
     // drop target
     if (this.dropAt) { const [dx, dy] = this.dropAt, r = this.rowAt(dy); c.fillStyle = COL.acc; c.fillRect(dx - 1, r ? r.y - 3 : TL.ruler, 2, r ? r.h + 6 : this.H); }
+    // silences / fillers found (to be cut)
+    if (S.sil?.length) for (const r of S.sil) {
+      const a = this.X(r.a), b = this.X(r.b); if (b < 0 || a > W) continue;
+      c.fillStyle = r.kind === 'silence' ? '#ff4a4a38' : '#ffb02e40'; c.fillRect(a, TL.ruler, Math.max(1, b - a), this.H);
+      c.fillStyle = r.kind === 'silence' ? '#ff4a4a' : '#ffb02e'; c.fillRect(a, TL.ruler, Math.max(1, b - a), 3);
+    }
     // playhead
     const px = Math.round(this.X(this.player.T)) + 0.5;
     c.fillStyle = '#fff'; c.fillRect(px - 0.5, 4, 1.5, this.H);
@@ -2128,6 +2134,59 @@ function deleteClip() {
   const p = S.p, c = clipById(p, S.tl?.clipSel); if (!c) return toast('לא נבחר קליפ');
   tlEdit(() => { tlOf(p).clips = tlOf(p).clips.filter(k => k !== c); S.tl.clipSel = null; });
 }
+/* cut [a, b) out of the main track and pull everything after it closer (other tracks are moved, not cut:
+   music keeps playing across the cut) */
+function rippleV1(a, b) {
+  const t = tlOf(S.p), L = b - a, add = [];
+  t.clips = t.clips.filter(c => {
+    const s = c.start, e = s + clipLen(c);
+    if (c.track !== 'V1') { if (s >= b - 1e-4) c.start = r4(s - L); else if (s > a) c.start = r4(a); return true; }
+    if (e <= a + 1e-4) return true;
+    if (s >= b - 1e-4) { c.start = r4(s - L); return true; }
+    if (s >= a - 1e-4 && e <= b + 1e-4) return false;
+    const k = c.frz ? 0 : clipSp(c);
+    if (s < a && e > b) {
+      const n = { ...c, id: newId(), in: r4(c.in + (b - s) * k), start: r4(a + 1e-4), tr: undefined };
+      if (c.frz) n.out = r4(c.in + (e - b));
+      add.push(n); c.out = r4(c.in + (a - s) * (k || 1)); return true;
+    }
+    if (s < a) { c.out = r4(c.in + (a - s) * (k || 1)); return true; }
+    if (c.frz) c.out = r4(c.in + (e - b)); else c.in = r4(c.in + (b - s) * k);
+    c.start = r4(a); return true;
+  });
+  t.clips.push(...add);
+}
+/* the "remove silences" panel */
+function renderSil() {
+  const box = $('#silBox'); if (!box) return;
+  const o = S.silOpt ||= { thr: -38, min: 0.6, pad: 0.15, fillers: true };
+  const found = S.sil, tot = found ? found.reduce((x, r) => x + r.b - r.a, 0) : 0, nf = found ? found.filter(r => r.kind !== 'silence').length : 0;
+  box.innerHTML = `<div class="note" style="margin:0 0 8px">מוצא שתיקות ומילות מילוי ("אממ", "אה") בערוץ הראשי ומוריד אותן. אפשר לבטל עם Ctrl+Z.</div>
+    <div class="prop"><label>שקט מתחת ל- (dB)</label><input type="range" min="-55" max="-25" step="1" value="${o.thr}" data-so="thr"><span class="v">${o.thr}</span></div>
+    <div class="prop"><label>שתיקה מעל (שנ׳)</label><input type="range" min="0.3" max="2" step="0.05" value="${o.min}" data-so="min"><span class="v">${o.min}</span></div>
+    <div class="prop"><label>להשאיר אוויר (שנ׳)</label><input type="range" min="0" max="0.4" step="0.01" value="${o.pad}" data-so="pad"><span class="v">${o.pad}</span></div>
+    <div class="prop chk"><label>גם "אממ" ו"אה"</label><div><input type="checkbox" id="silF" ${o.fillers ? 'checked' : ''}></div></div>
+    <div class="row" style="gap:6px;margin-top:8px;flex-wrap:wrap"><button class="btn sm pri" id="silFind">${ICON.search} חיפוש</button>
+      ${found?.length ? `<button class="btn sm" id="silCut">${ICON.cut} חיתוך הכל</button><button class="btn sm ghost" id="silClr">ניקוי סימון</button>` : ''}</div>
+    ${found ? `<div class="note" style="margin-top:8px">${found.length ? `נמצאו ${found.length - nf} שתיקות${o.fillers ? ` ו-${nf} מילות מילוי` : ''}, יחד <b dir="ltr">${tcs(tot)}</b>. הן מסומנות באדום ובכתום בציר הזמן.` : 'לא נמצאו שתיקות לפי ההגדרות האלה.'}${o.fillers && S.silNoWords ? '<br>מילות מילוי מזוהות רק אחרי תמלול (כתוביות).' : ''}</div>` : ''}`;
+  $$('[data-so]', box).forEach(r => r.oninput = () => { o[r.dataset.so] = +r.value; r.nextElementSibling.textContent = r.value; });
+  $('#silF').onchange = e => { o.fillers = e.target.checked; };
+  $('#silFind').onclick = async () => {
+    const b = $('#silFind'); b.disabled = true; b.innerHTML = '<span class="spin"></span> מחפש…';
+    try {
+      const r = await api(`/api/projects/${S.p.id}/silences`, 'POST', { ...o, timeline: tlOf(S.p) });
+      S.sil = r.ranges; S.silNoWords = !r.words;
+    } catch (e) { toast(e.message); }
+    renderSil(); S.tl?.draw();
+  };
+  if ($('#silCut')) $('#silCut').onclick = () => {
+    const rs = S.sil.slice().sort((x, y) => y.a - x.a);
+    tlEdit(() => { for (const r of rs) rippleV1(r.a, r.b); });
+    toast(`נחתכו ${rs.length} קטעים (${tcs(tot)}). Ctrl+Z מבטל`);
+    S.sil = null; renderSil(); S.player.seekT(Math.min(S.player.T, tlDur(S.p)));
+  };
+  if ($('#silClr')) $('#silClr').onclick = () => { S.sil = null; renderSil(); S.tl?.draw(); };
+}
 /* delete the In-Out range from every track and close the gap */
 function deleteRange() {
   const p = S.p, a = S.inT ?? 0, b = Math.min(S.outT ?? tlDur(p), tlDur(p)), L = b - a;
@@ -2401,6 +2460,7 @@ function editTab() {
         ${prop('clean_hpf', 'High-pass', 0, 200, 10, v => v ? v + 'Hz' : 'כבוי')}
         <div class="note" style="margin:6px 0 8px">כל מיקרופון מנוקה בנפרד. הרעש מופחת, והמיקרופון יורד בכל פעם שהדובר שלו לא מדבר. ההשתקה צריכה ערוץ נפרד לכל דובר כדי לעבוד הכי טוב. השוואה: במצב <b>שמע</b> בוחרים "מיקס מקורי".</div>
         <button class="btn sm pri" id="cleanBtn">${ICON.wand} החל ועבד מחדש</button></div></details>
+      <details class="sec" id="silSec" ${S.silOpen ? 'open' : ''}><summary>הסרת שתיקות ו"אממ"</summary><div class="in" id="silBox"></div></details>
       <details class="sec" ${pod ? '' : 'hidden'}><summary>עריכה אוטומטית</summary><div class="in">
         ${prop('intro_split', 'שוט משותף בפתיחה', 0, 30, 1, v => v + 's')}${prop('min_shot', 'אורך שוט מינימלי', 0.5, 6, 0.1, v => v + 's')}
         ${prop('switch_delay', 'השהיית החלפה', 0.1, 2, 0.05, v => v + 's')}${prop('punch_every', 'תקריב כל', 4, 30, 1, v => v + 's')}
@@ -2431,6 +2491,7 @@ function editTab() {
   if (pod) audioView.init(p); else { $('#awave').style.display = 'none'; $('#awinfo').style.display = 'none'; }
   renderLib(); renderClipProps(); updTlInfo();
   $('#libSec').ontoggle = e => { S.libOpen = e.target.open; };
+  $('#silSec').ontoggle = e => { S.silOpen = e.target.open; }; renderSil();
   $('#tSplit').onclick = splitClip; $('#tDel').onclick = deleteClip; $('#tRange').onclick = deleteRange;
   $('#tAddV').onclick = () => addTrack('video'); $('#tAddA').onclick = () => addTrack('audio'); $('#tAddT').onclick = addText; $('#tFrz').onclick = () => freezeFrame(); $('#tTr').onclick = () => addTransition();
   const info = () => { const g = segAt(p.segments, S.player.t); $('#vinfo').textContent = g ? '· ' + shotName(g.shot) + (g.zoom ? ' · תקריב' : '') : ''; };

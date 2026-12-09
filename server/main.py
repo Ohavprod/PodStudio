@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import store, media, sync, speakers, edit, subtitles, render, podfile, update, loudness, graphics, shorts, fonts
-from . import timeline, color, matte
+from . import timeline, color, matte, silence
 from .recorder import REC
 
 from .appdirs import ROOT, FROZEN
@@ -828,6 +828,17 @@ def files(pid: str, rel: str):
     if not f.exists():
         raise HTTPException(404)
     return FileResponse(f)
+
+
+# ---------------- silences and filler sounds ----------------
+@app.post("/api/projects/{pid}/silences")
+async def find_silences(pid: str, req: Request):
+    b = await req.json()
+    p = store.load(pid)
+    rs = silence.find(p, b.get("timeline"), float(b.get("thr", -38)), float(b.get("min", 0.6)),
+                      float(b.get("pad", 0.15)), bool(b.get("fillers", True)))
+    return {"ranges": rs, "total": round(sum(r["b"] - r["a"] for r in rs), 2),
+            "words": store.path(pid, "cache", "words.json").exists()}
 
 
 # ---------------- smart background removal ----------------
