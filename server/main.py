@@ -71,7 +71,7 @@ def get_project(pid: str):
 
 
 EDITABLE_TOP = ("name", "speakers", "segments", "subtitles", "graphics", "timeline")
-CAM_FIELDS = ("speaker", "name", "fx", "fy", "manual_offset")
+CAM_FIELDS = ("speaker", "name", "fx", "fy", "face", "manual_offset")
 AUD_FIELDS = ("channel_map", "name", "gain_db", "muted", "manual_offset", "ch_muted")
 
 
