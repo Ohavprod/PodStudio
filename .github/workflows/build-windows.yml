@@ -87,6 +87,19 @@ jobs:
         run: |
           $s = Get-ChildItem build\PodStudio-Setup-*.exe | Select-Object -First 1
           ./packaging/ci/screenshots.ps1 -Setup $s.FullName -Out build\shots
+      - name: Update while another program holds our files (like an antivirus)
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: |
+          $s = Get-ChildItem build\PodStudio-Setup-*.exe | Select-Object -First 1
+          $f = Get-ChildItem "$env:LOCALAPPDATA\Programs\PodStudio\_internal" -Filter *.dll | Select-Object -First 1
+          $h = [IO.File]::Open($f.FullName, 'Open', 'Read', 'ReadWrite,Delete')
+          # same switches an older PodStudio uses for in-app updates
+          $p = Start-Process $s.FullName -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/UPDATE=1',"/LOG=$PWD\locked.log" -PassThru -Wait
+          $h.Close()
+          Get-Content locked.log | Select-String 'RestartManager|could not|canceled|Abort|succeeded|Log closed'
+          Write-Host "setup exit code: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { exit 1 }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
