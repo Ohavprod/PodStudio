@@ -674,6 +674,75 @@ function colMatrix(p, col) {
 }
 const LOOKS = [['', 'ללא', {}], ['warm', 'חם', { tmp: 0.5, sat: 0.1 }], ['cool', 'קר', { tmp: -0.5 }], ['vivid', 'חי', { sat: 0.35, ct: 0.15 }],
   ['matte', 'דהוי', { ct: -0.25, br: 0.05, sat: -0.2 }], ['drama', 'דרמטי', { ct: 0.35, sat: -0.15, br: -0.03 }], ['vintage', 'וינטג׳', { tmp: 0.35, sat: -0.3, ct: -0.1, tint: -0.15 }], ['bw', 'שחור־לבן', { sat: -1, ct: 0.15 }]];
+/* smart background removal (c.bgr = {on, soft}): MediaPipe's selfie segmenter in this window (WebAssembly).
+   Live for the preview; once over the whole file for the export (server/matte.py keeps the mask video). */
+const SEG = {};
+let segTs = 0;
+async function getSeg(kind = 'live') {
+  if (SEG[kind]) return SEG[kind];
+  SEG[kind + 'P'] ||= (async () => {
+    const st = await api('/api/ai/bg');
+    if (!st.ready) { toast('מוריד את רכיב הסרת הרקע (פעם אחת, כ-15MB)…', 9000); await api('/api/ai/bg/setup', 'POST'); }
+    const mp = await import('/vendor/mp/vision_bundle.mjs');
+    const fs = await mp.FilesetResolver.forVisionTasks('/vendor/mp');
+    const opt = d => ({ baseOptions: { modelAssetPath: '/vendor/mp/selfie.tflite', delegate: d }, runningMode: 'VIDEO', outputConfidenceMasks: true, outputCategoryMask: false });
+    let seg; try { seg = await mp.ImageSegmenter.createFromOptions(fs, opt('GPU')); } catch (e) { seg = await mp.ImageSegmenter.createFromOptions(fs, opt('CPU')); }
+    return (SEG[kind] = seg);
+  })().catch(e => { SEG[kind + 'P'] = null; toast('הסרת הרקע לא זמינה: ' + e.message, 8000); throw e; });
+  return SEG[kind + 'P'];
+}
+/* person mask of a picture or video frame -> Uint8Array w*h (0 = background) */
+function segFrame(seg, src, w, h) {
+  let out = null;
+  segTs = Math.max(segTs + 1, Math.round(performance.now()));
+  seg.segmentForVideo(src, segTs, r => {
+    const m = r.confidenceMasks?.[0]; if (!m) return;
+    const f = m.getAsFloat32Array(), mw = m.width, mh = m.height; out = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) { const row = Math.min(mh - 1, Math.floor((y + 0.5) * mh / h)) * mw; for (let x = 0; x < w; x++) out[y * w + x] = Math.round(f[row + Math.min(mw - 1, Math.floor((x + 0.5) * mw / w))] * 255); }
+  });
+  return out;
+}
+/* the mask of a whole library file, for the export */
+async function buildMask(it, onProg = () => { }) {
+  const p = S.p; if (S.maskJobs?.[it.id]) return S.maskJobs[it.id];
+  S.maskJobs ||= {};
+  return (S.maskJobs[it.id] = (async () => {
+    const seg = await getSeg('build'), img = it.kind === 'image';
+    const el = document.createElement(img ? 'img' : 'video');
+    Object.assign(el.style, { position: 'fixed', left: '-10px', top: '-10px', width: '4px', height: '4px', opacity: '0', pointerEvents: 'none' });
+    el.src = img ? `/files/${p.id}/media:${it.id}` : `/files/${p.id}/${it.proxy || 'media:' + it.id}`;
+    document.body.appendChild(el);
+    try {
+      if (img) await el.decode(); else { el.muted = true; el.playsInline = true; el.preload = 'auto'; await new Promise((res, rej) => { el.oncanplay = res; el.onerror = () => rej(new Error('לא הצלחתי לפתוח את הקובץ')); }); }
+      const vw = el.videoWidth || el.naturalWidth, vh = el.videoHeight || el.naturalHeight;
+      const w = 256, h = Math.max(2, Math.round(256 * vh / vw / 2) * 2), frames = [], times = [];
+      if (img) { frames.push(segFrame(seg, el, w, h)); times.push(0); }
+      else await new Promise((res, rej) => {
+        const step = (now, md) => {
+          const m = segFrame(seg, el, w, h); if (m) { frames.push(m); times.push(md.mediaTime); }
+          onProg(Math.min(0.99, md.mediaTime / (el.duration || 1)));
+          if (!el.ended) el.requestVideoFrameCallback(step);
+        };
+        el.requestVideoFrameCallback(step);
+        el.onended = () => setTimeout(res, 100); el.onerror = () => rej(new Error('הניגון נעצר'));
+        el.playbackRate = 2; el.play().catch(rej);
+      });
+      if (!frames.length) throw new Error('לא התקבלה מסכה');
+      const all = new Uint8Array(frames.length * w * h); frames.forEach((f, i) => all.set(f, i * w * h));
+      const gz = await new Response(new Blob([all]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+      const fd = new FormData(); fd.append('meta', JSON.stringify({ w, h, times })); fd.append('data', gz, 'mask.gz');
+      const r = await fetch(`/api/projects/${p.id}/mask/${it.id}`, { method: 'POST', body: fd });
+      if (!r.ok) { let d = r.statusText; try { d = (await r.json()).detail || d; } catch (e) { } throw new Error(d); }
+      const q = await r.json(); p.library = q.library; onProg(1);
+      return true;
+    } finally { el.remove(); delete S.maskJobs[it.id]; }
+  })());
+}
+/* before an export: masks for every clip that removes its background */
+async function ensureMasks() {
+  const p = S.p, need = [...new Set(tlOf(p).clips.filter(c => c.bgr?.on && !libItem(p, c.src)?.mask).map(c => c.src))];
+  for (const id of need) { const it = libItem(p, id); toast(`מכין הסרת רקע: ${it.name}…`, 4000); await buildMask(it); }
+}
 /* keyframes: c.kf = [{t, x, y, s, op}], t = seconds from the clip's start; linear in between (as on the server).
    For a podcast clip, s >= 1 zooms the picture in around the point x, y. */
 const KFK = ['x', 'y', 's', 'op'], KFD = { x: 0.5, y: 0.5, s: 1, op: 1 };
@@ -935,7 +1004,7 @@ class Player {
      (same maths as ffmpeg colorkey + despill in the export, server/color.py key_filt) */
   keyAll() {
     for (const e of Object.values(this.ext)) {
-      const k = e.c.key, on = !!k?.on && e.box && e.box.style.display === 'block';
+      const k = e.c.key || {}, bg = e.c.bgr?.on, on = (!!k.on || bg) && e.box && e.box.style.display === 'block';
       const src = e.box?.firstChild?.tagName === 'CANVAS' ? e.box.children[1] : e.box?.firstChild;
       if (!on) { if (e.cv) { e.cv.remove(); e.cv = null; if (src) src.style.visibility = ''; } continue; }
       if (!e.cv) { e.cv = document.createElement('canvas'); e.cv.className = 'keycv'; e.box.insertBefore(e.cv, e.box.firstChild); }
@@ -943,10 +1012,23 @@ class Player {
       const dpr = Math.min(2, devicePixelRatio || 1), sc = Math.min(1, 520 / Math.max(1, e.box.clientWidth * dpr));
       const w = Math.max(2, Math.round(e.box.clientWidth * dpr * sc)), h = Math.max(2, Math.round(e.box.clientHeight * dpr * sc));
       const vw = src.videoWidth || src.naturalWidth, vh = src.videoHeight || src.naturalHeight; if (!vw) continue;
-      const sig = [w, h, src.currentTime ?? 0, JSON.stringify(k)].join('|'); if (sig === e.kSig) continue; e.kSig = sig;
+      const seg = bg && SEG.live; if (bg && !seg) getSeg('live').catch(() => { });
+      const sig = [w, h, src.currentTime ?? 0, JSON.stringify(k), JSON.stringify(e.c.bgr || 0), !!seg].join('|'); if (sig === e.kSig) continue; e.kSig = sig;
       if (e.cv.width !== w || e.cv.height !== h) { e.cv.width = w; e.cv.height = h; }
-      const g = e.cv.getContext('2d', { willReadFrequently: true }), f = Math.max(w / vw, h / vh);
-      g.clearRect(0, 0, w, h); g.drawImage(src, (w - vw * f) / 2, (h - vh * f) / 2, vw * f, vh * f);
+      const g = e.cv.getContext('2d', { willReadFrequently: true }), f = Math.max(w / vw, h / vh), dx = (w - vw * f) / 2, dy = (h - vh * f) / 2;
+      g.clearRect(0, 0, w, h); g.drawImage(src, dx, dy, vw * f, vh * f);
+      if (seg) {
+        const mw = 256, mh = Math.max(2, Math.round(256 * vh / vw)), m = segFrame(seg, src, mw, mh);
+        if (m) {
+          e.mcv ||= document.createElement('canvas'); e.mcv.width = mw; e.mcv.height = mh;
+          const mg = e.mcv.getContext('2d'), md = mg.createImageData(mw, mh);
+          for (let q = 0; q < m.length; q++) { md.data[q * 4] = md.data[q * 4 + 1] = md.data[q * 4 + 2] = 255; md.data[q * 4 + 3] = m[q]; }
+          mg.putImageData(md, 0, 0);
+          g.save(); g.globalCompositeOperation = 'destination-in'; g.filter = `blur(${(e.c.bgr.soft ?? 0.3) * 6 * w / 1000}px)`;
+          g.drawImage(e.mcv, dx, dy, vw * f, vh * f); g.restore();
+        }
+      }
+      if (!k.on) continue;
       const im = g.getImageData(0, 0, w, h), d = im.data, hex = (k.color || '#00ff00').replace('#', '');
       const kr = parseInt(hex.slice(0, 2), 16), kg = parseInt(hex.slice(2, 4), 16), kb = parseInt(hex.slice(4, 6), 16);
       const sim = Math.max(0.01, k.sim ?? 0.3), bl = k.blend ?? 0.1, sp = k.spill ?? 0.5, green = kg >= kb, N = 255 * 255 * 3;
@@ -2116,7 +2198,11 @@ function renderClipProps() {
       </div>
       <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:6px"><button class="btn sm ghost" data-kfp="in">זום פנימה</button><button class="btn sm ghost" data-kfp="out">זום החוצה</button>${kind === 'text' ? '<button class="btn sm ghost" data-kfp="pop">הופעה</button>' : '<button class="btn sm ghost" data-kfp="pan">תנועה</button>'}</div>
       <div class="note" style="margin:0 0 8px">אחרי שיש נקודה אחת, כל שינוי של מיקום, גודל או שקיפות (גם בגרירה על התצוגה) נשמר כנקודה בזמן הנוכחי.</div></div>` : ''}
-    ${kind === 'video' || kind === 'image' ? `<div id="cKeySec"><div class="sublbl">הסרת רקע (מסך ירוק)</div>
+    ${kind === 'video' || kind === 'image' ? `<div id="cBgrSec"><div class="sublbl">הסרת רקע חכמה (בלי מסך ירוק)</div>
+      <div class="prop chk"><label>הפעלה</label><div><input type="checkbox" id="bOn" ${c.bgr?.on ? 'checked' : ''}></div></div>
+      ${c.bgr?.on ? `${sl('bgr.soft', 'ריכוך שוליים', 0, 1, 0.01, c.bgr.soft ?? 0.3, pct)}
+        <div class="note" id="bState" style="margin:0 0 8px">${it?.mask ? 'מוכן לייצוא ✓' : S.maskJobs?.[it?.id] ? 'מכין לייצוא…' : '<button class="btn sm" id="bBuild">הכנה לייצוא</button> מעבר אחד על הקליפ כדי שהייצוא יסיר את הרקע.'}</div>` : ''}</div>
+      <div id="cKeySec"><div class="sublbl">הסרת רקע (מסך ירוק)</div>
       <div class="prop chk"><label>הפעלה</label><div><input type="checkbox" id="kOn" ${c.key?.on ? 'checked' : ''}></div></div>
       ${c.key?.on ? `<div class="prop chk"><label>צבע הרקע</label>${colorCtl('kcol', c.key.color || '#00ff00', ['#00ff00', '#00b140', '#0047bb', '#0000ff'])}</div>
         <div class="row" style="gap:6px;margin:0 0 6px"><button class="btn sm" id="kPick" title="לוחצים על הרקע בתצוגה כדי לבחור את הצבע שלו">בחירת צבע מהתצוגה</button></div>
@@ -2136,6 +2222,7 @@ function renderClipProps() {
     r.oninput = () => {
       const k = r.dataset.cp;
       if (k === 'sp') { setSpeed(c, +r.value); tlNorm(p); S.player.seqChanged(); S.tl.resize(); updTlInfo(); $('[data-cpv="sp"]', box).textContent = spLabel(c) || '1×'; $$('#cSp button').forEach(b => b.classList.toggle('on', Math.abs(clipSp(c) - b.dataset.sp) < 1e-3)); saveTL(); return; }
+      if (k.startsWith('bgr.')) { c.bgr = { ...(c.bgr || {}), [k.slice(4)]: r4(+r.value) }; $(`[data-cpv="${k}"]`, box).textContent = pct(+r.value); live(); return; }
       if (k.startsWith('key.')) { c.key = { ...(c.key || {}), [k.slice(4)]: r4(+r.value) }; $(`[data-cpv="${k}"]`, box).textContent = pct(+r.value); live(); return; }
       if (k.startsWith('col.')) { const kk = k.slice(4); c.col = { ...(c.col || {}), [kk]: r4(+r.value) }; if (kk !== 'li') delete c.col.look; $(`[data-cpv="${k}"]`, box).textContent = kk === 'li' ? pct(+r.value) : Math.round(r.value * 100); $$('[data-look]', box).forEach(b => b.classList.toggle('on', (c.col.look || '') === b.dataset.look)); live(); return; }
       if (KFK.includes(k)) { setProp(c, k, +r.value); $(`[data-cpv="${k}"]`, box).textContent = pct(+r.value); live(); return; }
@@ -2152,6 +2239,15 @@ function renderClipProps() {
     bindColors(box, (k, v) => tlEdit(() => { c[k] = v; }));
   }
   $$('[data-tr]', box).forEach(b => b.onclick = () => { tlEdit(() => { if (!b.dataset.tr) c.tr = undefined; else c.tr = { t: b.dataset.tr, d: c.tr?.d || 0.6 }; }); if (b.dataset.tr) previewTr(c); });
+  if ($('#bOn')) {
+    const build = () => {
+      const st = () => $('#bState');
+      buildMask(it, f => { if (st()) st().textContent = `מכין לייצוא… ${Math.round(f * 100)}%`; })
+        .then(() => { if (st()) st().textContent = 'מוכן לייצוא ✓'; }).catch(e => { if (st()) st().textContent = 'ההכנה נכשלה: ' + e.message; });
+    };
+    $('#bOn').onchange = e => { tlEdit(() => { c.bgr = e.target.checked ? { soft: 0.3, ...(c.bgr || {}), on: 1 } : c.bgr ? { ...c.bgr, on: 0 } : undefined; }); if (e.target.checked && !it.mask) build(); };
+    if ($('#bBuild')) $('#bBuild').onclick = build;
+  }
   if ($('#kOn')) {
     $('#kOn').onchange = e => tlEdit(() => { c.key = e.target.checked ? { color: '#00ff00', sim: 0.3, blend: 0.1, spill: 0.5, ...(c.key || {}), on: 1 } : c.key ? { ...c.key, on: 0 } : undefined; });
     if ($('#kPick')) $('#kPick').onclick = () => { S.pickKey = c.id; S.player.el.classList.add('picking'); toast('לוחצים על הרקע בתצוגה'); };
@@ -2917,7 +3013,7 @@ async function exportTab() {
   $('#xgo').onclick = async () => {
     const body = { format: st.format, short: st.short, subs: $('#xsubs').checked, srt: $('#xsrt').checked, intro: $('#xintro').checked, name: $('#xname').value };
     if (st.range === 'io') { body.t0 = S.inT ?? 0; body.t1 = S.outT ?? total; if (body.t1 <= body.t0) return toast('נקודת ה-Out לפני ה-In'); }
-    try { await api(`/api/projects/${p.id}/export`, 'POST', body); toast('הרינדור התחיל'); pollJobs(); } catch (e) { toast(e.message); }
+    try { await ensureMasks(); await api(`/api/projects/${p.id}/export`, 'POST', body); toast('הרינדור התחיל'); pollJobs(); } catch (e) { toast(e.message); }
   };
   $('#openF').onclick = () => api(`/api/projects/${p.id}/open_folder`, 'POST');
   if ($('#rmIntro')) $('#rmIntro').onclick = async () => { await api('/api/projects/' + p.id, 'PATCH', { settings: { intro_file: null } }); await loadP(p.id); exportTab(); };

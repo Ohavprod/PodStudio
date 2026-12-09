@@ -87,7 +87,7 @@ def read(path):
                 it["missing"] = True
                 missing.append(it["name"])
             it.pop("abs", None); it.pop("rel", None)
-            for k in ("proxy", "thumb"):
+            for k in ("proxy", "thumb", "mask"):
                 if it.get(k) and not (store.PROJECTS / p["id"] / it[k]).exists():
                     it.pop(k, None)
     intro = p["settings"].get("intro_file")

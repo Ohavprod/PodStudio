@@ -13,7 +13,7 @@ graphics and cleaned mix. Everything else is a file from the library. Times are 
 """
 import uuid
 from pathlib import Path
-from . import store, media, loudness, subtitles, graphics, color
+from . import store, media, loudness, subtitles, graphics, color, matte
 
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
 IMAGE_LEN = 5.0
@@ -413,6 +413,24 @@ def _input(p, c, src_in, length):
     return ["-ss", f"{src_in:.4f}", "-t", f"{length * speed(c):.4f}", "-i", path], it
 
 
+def _src(p, c, it, a, L, add, fc, cache, lab):
+    """Start of a library clip's picture chain: its input, speed/freeze and, with smart background removal,
+    the person mask as alpha; then the key and colour filters. Returns the chain's head to continue with
+    the placement filters."""
+    i = add(a)
+    head = f"[{i}:v]setpts=PTS-STARTPTS,{_tchain(c, L)}"
+    mf = matte.wanted(p, c)
+    if mf:
+        j = add(a[:-1] + [str(mf)])
+        w, h = int(it.get("width") or 0), int(it.get("height") or 0)
+        sz = f"scale={w}:{h}," if w and h else ""
+        fc.append(f"{head}format=rgba[{lab}s]")
+        fc.append(f"[{j}:v]setpts=PTS-STARTPTS,{_tchain(c, L)}{sz}format=gray,{matte.soft_filter(c)}null[{lab}k]")
+        fc.append(f"[{lab}s][{lab}k]alphamerge[{lab}a]")
+        head = f"[{lab}a]"
+    return f"{head}{color.key_filt(c)}{color.filt(p, c, cache)}"
+
+
 # ---------------- audio ----------------
 
 def build_audio(p, out_wav, T0=0.0, T1=None, progress=lambda f: None, cancel=None, tl=None):
@@ -559,9 +577,8 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
                 elif h0 > 0:
                     pre = 0.0 if it["kind"] == "image" or c.get("frz") else h0
                 a, it = _input(p, c, a0, L - pre)
-                i = add(a)
                 vf, X, Y = _visual(W, H, c, it, h0 - pre, h0)
-                fc.append(f"[{i}:v]setpts=PTS-STARTPTS,{_tchain(c, L)}{color.key_filt(c)}{color.filt(p, c, cache)}{vf},fps={fps},setpts=PTS-STARTPTS,"
+                fc.append(f"{_src(p, c, it, a, L, add, fc, cache, lab)}{vf},fps={fps},setpts=PTS-STARTPTS,"
                           f"tpad=start_mode=clone:start_duration={pre:.4f}:stop_mode=clone:stop_duration={L:.4f}[{lab}l]")
                 fc.append(f"color=c=black:s={W}x{H}:r={fps}:d={L:.4f}[{lab}b]")
                 fc.append(f"[{lab}b][{lab}l]overlay=x={X}:y={Y}:eof_action=repeat:format=auto,"
@@ -599,9 +616,8 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
                     continue
                 rel, src_in, length = part
                 a, it = _input(p, c, src_in, length)
-                i = add(a)
                 vf, X, Y = _visual(W, H, c, it, 0.0, rel)
-                fc.append(f"[{i}:v]setpts=PTS-STARTPTS,{_tchain(c, length)}{color.key_filt(c)}{color.filt(p, c, cache)}{vf},fps={fps},setpts=PTS-STARTPTS+{rel:.4f}/TB[ov{k}]")
+                fc.append(f"{_src(p, c, it, a, length, add, fc, cache, f'o{k}')}{vf},fps={fps},setpts=PTS-STARTPTS+{rel:.4f}/TB[ov{k}]")
                 fc.append(f"[{vlast}][ov{k}]overlay=x={X}:y={Y}:eof_action=pass:format=auto:"
                           f"enable='between(t,{rel:.4f},{rel + length:.4f})'[vo{k}]")
                 vlast = f"vo{k}"

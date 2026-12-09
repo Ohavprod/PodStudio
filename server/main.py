@@ -3,12 +3,12 @@ import json, os, shutil, subprocess, sys, threading, time, traceback, uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request, UploadFile, File
+from fastapi import FastAPI, HTTPException, Request, UploadFile, File, Form
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import store, media, sync, speakers, edit, subtitles, render, podfile, update, loudness, graphics, shorts, fonts
-from . import timeline, color
+from . import timeline, color, matte
 from .recorder import REC
 
 from .appdirs import ROOT, FROZEN
@@ -828,6 +828,39 @@ def files(pid: str, rel: str):
     if not f.exists():
         raise HTTPException(404)
     return FileResponse(f)
+
+
+# ---------------- smart background removal ----------------
+@app.get("/api/ai/bg")
+def bg_status():
+    return {"ready": matte.ready()}
+
+
+@app.post("/api/ai/bg/setup")
+def bg_setup():
+    try:
+        matte.setup()
+    except Exception as e:
+        raise HTTPException(400, f"לא הצלחתי להוריד את רכיב הסרת הרקע (צריך חיבור לאינטרנט): {e}")
+    return {"ready": True}
+
+
+@app.get("/vendor/mp/{name}")
+def bg_file(name: str):
+    f = (matte.vdir() / name).resolve()
+    if f.parent != matte.vdir().resolve() or not f.exists():
+        raise HTTPException(404)
+    mt = {"wasm": "application/wasm", "mjs": "text/javascript", "js": "text/javascript"}.get(name.rsplit(".", 1)[-1])
+    return FileResponse(f, media_type=mt)
+
+
+@app.post("/api/projects/{pid}/mask/{lid}")
+async def bg_mask(pid: str, lid: str, meta: str = Form(...), data: UploadFile = File(...)):
+    try:
+        rel = matte.save_mask(pid, lid, json.loads(meta), await data.read())
+    except Exception as e:
+        raise HTTPException(400, str(e))
+    return {"mask": rel, "library": store.load(pid).get("library") or []}
 
 
 # ---------------- jobs api ----------------
