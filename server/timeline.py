@@ -13,7 +13,7 @@ graphics and cleaned mix. Everything else is a file from the library. Times are 
 """
 import uuid
 from pathlib import Path
-from . import store, media, loudness, subtitles, graphics
+from . import store, media, loudness, subtitles, graphics, color
 
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
 IMAGE_LEN = 5.0
@@ -159,7 +159,7 @@ def is_trivial(p):
         return not tl["clips"] and pod_duration(p) > 0
     c = tl["clips"][0]
     return (c["src"] == "pod" and c["in"] <= 0.01 and abs(c["out"] - pod_duration(p)) < 0.01
-            and not c.get("frz") and abs(speed(c) - 1) < 1e-4)
+            and not c.get("frz") and abs(speed(c) - 1) < 1e-4 and not color.active(c.get("col")))
 
 
 def duration(p, tl=None):
@@ -437,7 +437,7 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
             elif c["src"] == "pod":
                 i = add(["-i", str(pod_files[c["id"]])])
                 pre = pod_pre[c["id"]]
-                fc.append(f"[{i}:v]setpts=PTS-STARTPTS,{_tchain(c, L)}fps={fps},format=yuv420p,setsar=1,"
+                fc.append(f"[{i}:v]setpts=PTS-STARTPTS,{_tchain(c, L)}{color.filt(p, c, cache)}fps={fps},format=yuv420p,setsar=1,"
                           f"tpad=start_mode=clone:start_duration={pre:.4f}:stop_mode=clone:stop_duration={L + 1:.4f},"
                           f"trim=0:{L:.4f},setpts=PTS-STARTPTS,settb=AVTB[{lab}]")
             else:
@@ -451,7 +451,7 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
                 a, it = _input(p, c, a0, L - pre)
                 i = add(a)
                 vf, X, Y = _visual(W, H, c, it)
-                fc.append(f"[{i}:v]{_tchain(c, L)}{vf},fps={fps},setpts=PTS-STARTPTS,"
+                fc.append(f"[{i}:v]{_tchain(c, L)}{color.filt(p, c, cache)}{vf},fps={fps},setpts=PTS-STARTPTS,"
                           f"tpad=start_mode=clone:start_duration={pre:.4f}:stop_mode=clone:stop_duration={L:.4f}[{lab}l]")
                 fc.append(f"color=c=black:s={W}x{H}:r={fps}:d={L:.4f}[{lab}b]")
                 fc.append(f"[{lab}b][{lab}l]overlay=x={X}:y={Y}:eof_action=repeat:format=auto,"
@@ -491,7 +491,7 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
                 a, it = _input(p, c, src_in, length)
                 i = add(a)
                 vf, X, Y = _visual(W, H, c, it)
-                fc.append(f"[{i}:v]{_tchain(c, length)}{vf},fps={fps},setpts=PTS-STARTPTS+{rel:.4f}/TB[ov{k}]")
+                fc.append(f"[{i}:v]{_tchain(c, length)}{color.filt(p, c, cache)}{vf},fps={fps},setpts=PTS-STARTPTS+{rel:.4f}/TB[ov{k}]")
                 fc.append(f"[{vlast}][ov{k}]overlay=x={X}:y={Y}:eof_action=pass:format=auto:"
                           f"enable='between(t,{rel:.4f},{rel + length:.4f})'[vo{k}]")
                 vlast = f"vo{k}"

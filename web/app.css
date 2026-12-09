@@ -481,3 +481,4 @@ body.popout #view{padding:0}
 .trg button.on{background:var(--acc);color:#10140a;border-color:var(--acc)}
 .sublbl{font-size:calc(11.5px*var(--fk));color:var(--mute);margin:8px 0 6px;font-weight:600}
 #cTrSec .trg{margin-bottom:8px}
+.trg.looks{grid-template-columns:repeat(4,1fr);margin-bottom:6px}
