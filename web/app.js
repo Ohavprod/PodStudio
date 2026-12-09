@@ -1035,7 +1035,7 @@ class Player {
       }
     }
     this._wasPod = inPod;
-    for (const s of Object.values(this.slots)) this.colorEl(s.slot, inPod ? c1 : null);
+    for (const s of Object.values(this.slots)) { this.colorEl(s.slot, inPod ? c1 : null); this.fxEl(s.slot, inPod ? c1 : null, T, s.v); }
     if (!this.veil) { this.veil = document.createElement('div'); Object.assign(this.veil.style, { position: 'absolute', inset: '0', background: '#000', zIndex: 3, pointerEvents: 'none', opacity: 0 }); this.el.appendChild(this.veil); }
     const vg = 1 - fadeG(c1, T); if (this.veil.style.opacity !== String(vg)) this.veil.style.opacity = vg;
     const order = tl.tracks.filter(t => t.kind === 'video').map(t => t.id), live = new Set();
@@ -1057,7 +1057,7 @@ class Player {
         const vis = on && !tr?.hidden && !(c.track === 'V1' && set.video_off) && !this.audioOnly;
         e.box.style.display = vis ? 'block' : 'none';
         e.box.style.zIndex = 2 + 2 * Math.max(0, order.indexOf(c.track));
-        if (vis) { this.styleLayer(e); this.faceLayer(e, c, on ? srcAt(c, T) : c.in); }
+        if (vis) { this.styleLayer(e); this.faceLayer(e, c, on ? srcAt(c, T) : c.in); if (c.src !== 'text') this.fxEl(e.box, c, T); }
       }
     }
     for (const [id, e] of Object.entries(this.ext)) if (!live.has(id)) { if (e.media && !e.media.paused) e.media.pause(); if (e.box) e.box.style.display = 'none'; }
@@ -1152,14 +1152,38 @@ class Player {
   }
   /* colour look of a clip on a preview element (SVG colour matrix) */
   colorEl(el, c) {
-    const on = colOn(c?.col), id = 'cf_' + c?.id;
-    if (!on) { if (el.style.filter) el.style.filter = ''; return; }
+    const on = colOn(c?.col), id = 'cf_' + c?.id, fx = fxOn(c) ? fxCSS(c.fx, el.clientWidth || this.w, el.clientHeight || this.h) : '';
+    if (!on) { if (el.style.filter !== fx) el.style.filter = fx; return; }
     if (!this.svg) { this.svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); this.svg.setAttribute('width', 0); this.svg.setAttribute('height', 0); this.svg.style.position = 'absolute'; this.el.appendChild(this.svg); }
     let f = this.svg.querySelector('#' + id);
     if (!f) { f = document.createElementNS('http://www.w3.org/2000/svg', 'filter'); f.id = id; f.setAttribute('color-interpolation-filters', 'sRGB'); f.innerHTML = '<feColorMatrix type="matrix"/>'; this.svg.appendChild(f); }
     const m = colMatrix(this.p, c.col), fm = f.firstChild;
     if (fm.getAttribute('values') !== m) fm.setAttribute('values', m);
-    if (el.style.filter !== `url("#${id}")`) el.style.filter = `url("#${id}")`;
+    const want = `url("#${id}")` + (fx ? ' ' + fx : '');
+    if (el.style.filter !== want) el.style.filter = want;
+  }
+  /* effects that move or sit on top: vignette and grain overlays, camera shake (per frame) */
+  fxEl(el, c, T, media) {
+    const fx = fxOn(c) ? c.fx : null;
+    let v = el._fxv, g = el._fxg;
+    if (fx && (fx.vig || 0) > 0.005) {
+      if (!v) { v = el._fxv = document.createElement('div'); Object.assign(v.style, { position: 'absolute', inset: '0', pointerEvents: 'none', zIndex: 5 }); el.appendChild(v); }
+      const k = fx.vig, bg = `radial-gradient(ellipse at center, rgba(0,0,0,0) ${Math.round(62 - 30 * k)}%, rgba(0,0,0,${(0.35 + 0.6 * k).toFixed(2)}) 100%)`;
+      if (v.style.background !== bg) v.style.background = bg; v.style.display = 'block';
+    } else if (v) v.style.display = 'none';
+    if (fx && (fx.grain || 0) > 0.005) {
+      if (!g) { g = el._fxg = document.createElement('div'); Object.assign(g.style, { position: 'absolute', inset: '0', pointerEvents: 'none', zIndex: 6, backgroundImage: `url(${grainURL()})`, mixBlendMode: 'overlay' }); el.appendChild(g); }
+      g.style.display = 'block'; g.style.opacity = (0.15 + 0.55 * fx.grain).toFixed(2);
+      g.style.backgroundPosition = `${Math.floor(Math.random() * 192)}px ${Math.floor(Math.random() * 192)}px`;
+    } else if (g) g.style.display = 'none';
+    const sh = fx?.shake || 0, ms = media ? [media] : [...el.children].filter(x => x !== v && x !== g && x.tagName !== 'CANVAS');
+    for (const m of ms) {
+      if (sh > 0.005) {
+        const a = 0.03 + 0.05 * sh, W = el.clientWidth, H = el.clientHeight;
+        m.style.translate = `${(W * a / 2 * 0.9 * Math.sin(T * (9 + 14 * sh)) * Math.sin(T * 3.1)).toFixed(1)}px ${(H * a / 2 * 0.9 * Math.cos(T * (11 + 12 * sh)) * Math.sin(T * 2.3)).toFixed(1)}px`;
+        m.style.scale = (1 / (1 - a)).toFixed(4);
+      } else if (m.style.translate || m.style.scale) { m.style.translate = ''; m.style.scale = ''; }
+    }
   }
   /* place a picture / text layer like the export does (timeline.box / text_ass) */
   styleLayer(e) {
@@ -1167,7 +1191,7 @@ class Player {
     const fg = c0.track === 'V1' ? 1 : Math.round(fadeG(c0, this._T) * 50) / 50;
     const an = c0.src === 'text' && (c0.ain || c0.aout) && !c0.kf?.length ? textAnim(c0, this._T - c0.start) : null;
     const ak = an ? [an.op, an.s, an.dy, an.ch].map(v => Math.round(v * 200) / 200).join() : '';
-    const key = JSON.stringify([c.x, c.y, c.s, c.op, c.rad, c.fit, c.text, c.font, c.size, c.color, c.bg, this.w, c.col, c.col && this.p.luts?.length, fg, ak]);
+    const key = JSON.stringify([c.x, c.y, c.s, c.op, c.rad, c.fit, c.text, c.font, c.size, c.color, c.bg, this.w, c.col, c.col && this.p.luts?.length, fg, ak, c.fx]);
     if (key === e.key) return; e.key = key;
     if (c.src === 'text') {
       const inner = e.box.firstChild, sp = inner.firstChild, size = (c.size || 90) * sc, f = fontCSS(c.font || 'Heebo Black');
@@ -2313,6 +2337,25 @@ function talkAt(T) {
   }
   return d;
 }
+/* video effects: c.fx = {blur, vig, grain, sharp, glitch, shake: 0..1, bw} (server/effects.py) */
+const FXK = [['blur', 'טשטוש'], ['vig', 'וינייטה (שוליים כהים)'], ['grain', 'גרעיניות (פילם)'], ['sharp', 'חידוד'], ['glitch', 'הפרדת צבעים (גליץ\')'], ['shake', 'רעידת מצלמה']];
+const fxOn = c => !!c?.fx && (!!c.fx.bw || FXK.some(([k]) => (c.fx[k] || 0) > 0.005));
+const FX_LOOKS = [['', 'בלי', {}], ['film', 'פילם', { grain: 0.45, vig: 0.4 }], ['bw', 'שחור-לבן', { bw: 1, sharp: 0.3, vig: 0.3 }], ['dream', 'חלום', { blur: 0.15, vig: 0.5 }], ['glitch', 'גליץ\'', { glitch: 0.6, grain: 0.3 }], ['action', 'אקשן', { shake: 0.5, sharp: 0.4 }]];
+function fxCSS(fx, w, h) {
+  const f = [], m = Math.min(w, h);
+  if ((fx.blur || 0) > 0.005) f.push(`blur(${(m * 0.035 * fx.blur * 0.75).toFixed(2)}px)`);
+  if ((fx.sharp || 0) > 0.005) f.push(`contrast(${(1 + 0.12 * fx.sharp).toFixed(3)})`, `saturate(${(1 + 0.08 * fx.sharp).toFixed(3)})`);
+  if (fx.bw) f.push('grayscale(1)');
+  if ((fx.glitch || 0) > 0.005) { const n = ((2 + 14 * fx.glitch) * w / 1280).toFixed(1); f.push(`drop-shadow(-${n}px 0 rgba(255,0,0,.55))`, `drop-shadow(${n}px 0 rgba(0,170,255,.55))`); }
+  return f.join(' ');
+}
+let GRAIN = null;
+function grainURL() {
+  if (GRAIN) return GRAIN;
+  const cv = document.createElement('canvas'); cv.width = cv.height = 192; const g = cv.getContext('2d'), d = g.createImageData(192, 192);
+  for (let i = 0; i < d.data.length; i += 4) { const v = Math.random() * 255; d.data[i] = d.data[i + 1] = d.data[i + 2] = v; d.data[i + 3] = 255; }
+  g.putImageData(d, 0, 0); return (GRAIN = cv.toDataURL());
+}
 /* text animations (server/timeline.py text_anim): c.ain / c.aout in TANIMS, c.ad seconds */
 const TANIMS = [['', 'בלי'], ['fade', 'הופעה'], ['pop', 'קפיצה'], ['slide', 'החלקה'], ['zoom', 'זום'], ['type', 'הקלדה']];
 const animD = (c, k) => c[k] === 'type' ? (c.ad || Math.max(0.5, Math.min(2, Array.from(String(c.text || '').replace(/\n/g, '')).length * 0.045))) : (c.ad || 0.5);
@@ -2526,6 +2569,10 @@ function renderClipProps() {
     ${layer ? `<div id="cFaceSec"><div class="sublbl">מסגור אוטומטי לפי פנים</div>
       <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:4px"><button class="btn sm" id="cFace">${ICON.wand} ${c.face ? 'זיהוי מחדש' : 'מסגור לפי פנים'}</button>${c.face ? '<button class="btn sm ghost" id="cFaceOff">ביטול</button>' : ''}</div>
       <div class="note" id="cFaceSt" style="margin:2px 0 8px">${c.face ? (c.face.length > 1 ? `המסגרת עוקבת אחרי הפנים (${c.face.length} נקודות תנועה).` : 'המסגרת ממורכזת על הפנים.') : 'התמונה ממלאת את המסגרת והחיתוך זז כך שהפנים תמיד במרכז, גם כשהן זזות. שימושי במיוחד ב-9:16.'}</div></div>` : ''}
+    ${pic ? `<div class="sublbl">אפקטים</div>
+      <div class="trg looks" id="cFxLooks">${FX_LOOKS.map(([k, l]) => `<button data-fxl="${k}" class="${(c.fx?.look || '') === k && (k || !fxOn(c)) ? 'on' : ''}">${l}</button>`).join('')}</div>
+      ${FXK.map(([k, l]) => sl('fx.' + k, l, 0, 1, 0.01, c.fx?.[k] || 0, v => +v > 0.005 ? pct(v) : 'כבוי')).join('')}
+      <div class="prop chk"><label>שחור-לבן</label><div><input type="checkbox" id="cFxBw" ${c.fx?.bw ? 'checked' : ''}></div></div>` : ''}
     ${c.frz ? `<div class="note" style="margin:2px 0 8px">פריים קפוא מ-<span dir="ltr">${tcs(c.in)}</span>. גוררים את הקצוות כדי לשנות את האורך.</div>` : ''}
     <div class="sublbl">הופעה והיעלמות</div>${sl('fi', 'הופעה הדרגתית', 0, Math.min(5, r4(clipLen(c) / 2)), 0.05, c.fi || 0, v => +v > 0 ? (+v).toFixed(2) + 's' : 'כבוי')}${sl('fo', 'היעלמות הדרגתית', 0, Math.min(5, r4(clipLen(c) / 2)), 0.05, c.fo || 0, v => +v > 0 ? (+v).toFixed(2) + 's' : 'כבוי')}
     ${aud && !c.frz ? sl('vol', 'עוצמה', 0, 1, 0.01, c.vol ?? 1, pct) + sl('vox', 'קול אולפן', 0, 1, 0.05, c.vox || 0, v => +v > 0 ? pct(v) : 'כבוי') : ''}
@@ -2542,6 +2589,7 @@ function renderClipProps() {
       if (k.startsWith('key.')) { c.key = { ...(c.key || {}), [k.slice(4)]: r4(+r.value) }; $(`[data-cpv="${k}"]`, box).textContent = pct(+r.value); live(); return; }
       if (k.startsWith('col.')) { const kk = k.slice(4); c.col = { ...(c.col || {}), [kk]: r4(+r.value) }; if (kk !== 'li') delete c.col.look; $(`[data-cpv="${k}"]`, box).textContent = kk === 'li' ? pct(+r.value) : Math.round(r.value * 100); $$('[data-look]', box).forEach(b => b.classList.toggle('on', (c.col.look || '') === b.dataset.look)); live(); return; }
       if (KFK.includes(k)) { setProp(c, k, +r.value); $(`[data-cpv="${k}"]`, box).textContent = pct(+r.value); live(); return; }
+      if (k.startsWith('fx.')) { const kk = k.slice(3); c.fx = { ...(c.fx || {}), [kk]: +r.value > 0.005 ? r4(+r.value) : undefined, look: undefined }; if (!fxOn(c)) c.fx = undefined; $(`[data-cpv="${k}"]`, box).textContent = +r.value > 0.005 ? pct(+r.value) : 'כבוי'; $$('[data-fxl]', box).forEach(b => b.classList.toggle('on', !b.dataset.fxl && !fxOn(c))); live(); return; }
       if (k === 'ad') { c.ad = +r.value; $('[data-cpv="ad"]', box).textContent = (+r.value).toFixed(2) + 's'; live(); return; }
       if (k === 'fi' || k === 'fo') { c[k] = +r.value >= 0.05 ? +r.value : undefined; $(`[data-cpv="${k}"]`, box).textContent = +r.value >= 0.05 ? (+r.value).toFixed(2) + 's' : 'כבוי'; live(); return; }
       if (k === 'vox' || k === 'duck') { c[k] = +r.value > 0 ? +r.value : undefined; $(`[data-cpv="${k}"]`, box).textContent = +r.value > 0 ? (k === 'vox' ? pct(+r.value) : `−${r.value}dB`) : 'כבוי'; live(); return; }
@@ -2550,6 +2598,8 @@ function renderClipProps() {
   });
   const dk = $('[data-cp="duck"]', box); if (dk) dk.onchange = () => renderClipProps();
   $$('#cFit button').forEach(b => b.onclick = () => tlEdit(() => { c.fit = b.dataset.v; }));
+  $$('[data-fxl]', box).forEach(b => b.onclick = () => tlEdit(() => { const L = FX_LOOKS.find(x => x[0] === b.dataset.fxl); c.fx = L[0] ? { ...L[2], look: L[0] } : undefined; }));
+  if ($('#cFxBw')) $('#cFxBw').onchange = e => tlEdit(() => { c.fx = { ...(c.fx || {}), bw: e.target.checked ? 1 : undefined, look: undefined }; if (!fxOn(c)) c.fx = undefined; });
   $$('[data-anim]', box).forEach(g => $$('button', g).forEach(b => b.onclick = () => {
     tlEdit(() => { c[g.dataset.anim] = b.dataset.v || undefined; });
     const k = g.dataset.anim, d = Math.min(animD(c, k), clipLen(c) / 2);

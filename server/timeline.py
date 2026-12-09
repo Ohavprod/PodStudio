@@ -13,7 +13,7 @@ graphics and cleaned mix. Everything else is a file from the library. Times are 
 """
 import uuid
 from pathlib import Path
-from . import store, media, loudness, subtitles, graphics, color, matte
+from . import store, media, loudness, subtitles, graphics, color, matte, effects
 
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
 IMAGE_LEN = 5.0
@@ -159,7 +159,7 @@ def is_trivial(p):
         return not tl["clips"] and pod_duration(p) > 0
     c = tl["clips"][0]
     return (c["src"] == "pod" and c["in"] <= 0.01 and abs(c["out"] - pod_duration(p)) < 0.01
-            and not c.get("frz") and abs(speed(c) - 1) < 1e-4 and not color.active(c.get("col"))
+            and not c.get("frz") and abs(speed(c) - 1) < 1e-4 and not color.active(c.get("col")) and not effects.active(c)
             and not pod_zoom(c) and not float(c.get("vox") or 0) > 0 and not fade_gain(c, 0))
 
 
@@ -581,7 +581,7 @@ def _src(p, c, it, a, L, add, fc, cache, lab):
         fc.append(f"[{j}:v]setpts=PTS-STARTPTS,{_tchain(c, L)}{sz}format=gray,{matte.soft_filter(c)}null[{lab}k]")
         fc.append(f"[{lab}s][{lab}k]alphamerge[{lab}a]")
         head = f"[{lab}a]"
-    return f"{head}{color.key_filt(c)}{color.filt(p, c, cache)}"
+    return f"{head}{effects.filt(c)}{color.key_filt(c)}{color.filt(p, c, cache)}"
 
 
 # ---------------- audio ----------------
@@ -744,7 +744,7 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
             elif c["src"] == "pod":
                 i = add(["-i", str(pod_files[c["id"]])])
                 pre = pod_pre[c["id"]]
-                fc.append(f"[{i}:v]setpts=PTS-STARTPTS,{_tchain(c, L)}{color.filt(p, c, cache)}{pod_zoom(c, W, H, h0 - pre)}fps={fps},format=yuv420p,setsar=1,"
+                fc.append(f"[{i}:v]setpts=PTS-STARTPTS,{_tchain(c, L)}{color.filt(p, c, cache)}{pod_zoom(c, W, H, h0 - pre)}{effects.filt(c, W, H)}fps={fps},format=yuv420p,setsar=1,"
                           f"tpad=start_mode=clone:start_duration={pre:.4f}:stop_mode=clone:stop_duration={L + 1:.4f},"
                           f"trim=0:{L:.4f},setpts=PTS-STARTPTS,{fade_black(c, T0 + rel - h0 - float(c['start']))}settb=AVTB[{lab}]")
             else:
