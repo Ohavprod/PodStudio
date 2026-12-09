@@ -20,6 +20,7 @@ from . import store, media
 MP_VER = "1.3.0"
 TGZ = f"https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-{MP_VER}.tgz"
 MODEL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite"
+FACE = "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/latest/blaze_face_short_range.tflite"
 FILES = {"package/vision_bundle.mjs": "vision_bundle.mjs",
          "package/wasm/vision_wasm_internal.js": "vision_wasm_internal.js",
          "package/wasm/vision_wasm_internal.wasm": "vision_wasm_internal.wasm",
@@ -35,22 +36,25 @@ def vdir():
 
 def ready():
     d = vdir()
-    return all((d / n).exists() for n in FILES.values()) and (d / "selfie.tflite").exists()
+    return all((d / n).exists() for n in FILES.values()) and (d / "selfie.tflite").exists() and (d / "face.tflite").exists()
 
 
 def setup():
-    """Download the segmenter (about 15 MB) if it is not here yet."""
+    """Download the segmenter and the face detector (about 15 MB) if they are not here yet."""
     if ready():
         return
     d = vdir()
-    with urllib.request.urlopen(urllib.request.Request(TGZ, headers=UA), timeout=120) as r:
-        data = r.read()
-    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
-        for m in tf.getmembers():
-            if m.name in FILES:
-                (d / FILES[m.name]).write_bytes(tf.extractfile(m).read())
-    with urllib.request.urlopen(urllib.request.Request(MODEL, headers=UA), timeout=60) as r:
-        (d / "selfie.tflite").write_bytes(r.read())
+    if not all((d / n).exists() for n in FILES.values()):
+        with urllib.request.urlopen(urllib.request.Request(TGZ, headers=UA), timeout=120) as r:
+            data = r.read()
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
+            for m in tf.getmembers():
+                if m.name in FILES:
+                    (d / FILES[m.name]).write_bytes(tf.extractfile(m).read())
+    for url, name in ((MODEL, "selfie.tflite"), (FACE, "face.tflite")):
+        if not (d / name).exists():
+            with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r:
+                (d / name).write_bytes(r.read())
     if not ready():
         raise RuntimeError("ההורדה של רכיב הסרת הרקע לא הושלמה")
 

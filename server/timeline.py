@@ -260,6 +260,39 @@ def pod_zoom(c, W=2, H=2, off=0.0):
             f"crop=w={W}:h={H}:x='({X})*(in_w-out_w)':y='({Y})*(in_h-out_h)',")
 
 
+def face_path(c, s0):
+    """Auto reframe of a library clip: c["face"] = [[t, u, v], ...], the face's centre (0..1 of the picture)
+    at source time t -> [(time in a chain that starts at source time s0, u, v)]."""
+    pts = sorted([x for x in c.get("face") or [] if isinstance(x, (list, tuple)) and len(x) == 3])
+    if not pts:
+        return []
+    if c.get("frz"):
+        t, u, v = min(pts, key=lambda x: abs(float(x[0]) - float(c["in"])))
+        return [(0.0, float(u), float(v))]
+    sp = speed(c)
+    return [((float(t) - s0) / sp, float(u), float(v)) for t, u, v in pts]
+
+
+def face_expr(c, s0):
+    """(u, v) expressions in t along the face path, linear between its points."""
+    P = face_path(c, s0)
+    if not P:
+        return None
+    def ex(k):
+        e = f"{P[-1][k]:.4f}"
+        for (t0, *a), (t1, *b) in reversed(list(zip(P, P[1:]))):
+            x0, x1 = a[k - 1], b[k - 1]
+            d = max(1e-3, t1 - t0)
+            e = f"if(lt(t,{t1:.3f}),{x0:.4f}+({x1 - x0:.4f})*max(0,t-({t0:.3f}))/{d:.3f},{e})"
+        return e
+    return ex(1), ex(2)
+
+
+def R_fill(*a, **k):
+    from .render import _fill
+    return _fill(*a, **k)
+
+
 def box(W, H, c, it):
     """(w, h, left, top) of a picture clip in a W x H frame. fit: the whole picture inside the box;
     fill: the box has the frame's shape and the picture covers it."""
@@ -274,7 +307,7 @@ def box(W, H, c, it):
     return bw, bh, int(round(t["x"] * W - bw / 2)), int(round(t["y"] * H - bh / 2))
 
 
-def _visual(W, H, c, it, toff=0.0, ooff=0.0):
+def _visual(W, H, c, it, toff=0.0, ooff=0.0, s0=0.0):
     """Filter chain that turns a picture clip into its layer (scaled, cropped, rounded, see-through) and
     where to overlay it: (chain, left, top). With keyframes the size, place and opacity follow them: toff is
     the clip start in the chain's own time, ooff in the overlay's time; left/top are then expressions."""
@@ -282,8 +315,12 @@ def _visual(W, H, c, it, toff=0.0, ooff=0.0):
         return _visual_kf(W, H, c, it, toff, ooff)
     t = tf(c)
     bw, bh, X, Y = box(W, H, c, it)
-    f = (f"scale={bw}:{bh}:force_original_aspect_ratio=increase:force_divisible_by=2,crop={bw}:{bh},"
-         f"setsar=1,format=rgba")
+    fe = face_expr(c, s0) if (c.get("fit") or "fit") == "fill" else None
+    if fe:
+        f = R_fill(bw, bh, face=fe) + ",format=rgba"
+    else:
+        f = (f"scale={bw}:{bh}:force_original_aspect_ratio=increase:force_divisible_by=2,crop={bw}:{bh},"
+             f"setsar=1,format=rgba")
     R = t["rad"] * min(W, H) / 1080
     if R >= 1:
         R = min(R, bw / 2, bh / 2)
@@ -600,7 +637,7 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
                 elif h0 > 0:
                     pre = 0.0 if it["kind"] == "image" or c.get("frz") else h0
                 a, it = _input(p, c, a0, L - pre)
-                vf, X, Y = _visual(W, H, c, it, h0 - pre, h0)
+                vf, X, Y = _visual(W, H, c, it, h0 - pre, h0, a0)
                 fc.append(f"{_src(p, c, it, a, L, add, fc, cache, lab)}{vf},fps={fps},setpts=PTS-STARTPTS,"
                           f"tpad=start_mode=clone:start_duration={pre:.4f}:stop_mode=clone:stop_duration={L:.4f}[{lab}l]")
                 fc.append(f"color=c=black:s={W}x{H}:r={fps}:d={L:.4f}[{lab}b]")
@@ -639,7 +676,7 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
                     continue
                 rel, src_in, length = part
                 a, it = _input(p, c, src_in, length)
-                vf, X, Y = _visual(W, H, c, it, 0.0, rel)
+                vf, X, Y = _visual(W, H, c, it, 0.0, rel, src_in)
                 fc.append(f"{_src(p, c, it, a, length, add, fc, cache, f'o{k}')}{vf},fps={fps},setpts=PTS-STARTPTS+{rel:.4f}/TB[ov{k}]")
                 fc.append(f"[{vlast}][ov{k}]overlay=x={X}:y={Y}:eof_action=pass:format=auto:"
                           f"enable='between(t,{rel:.4f},{rel + length:.4f})'[vo{k}]")

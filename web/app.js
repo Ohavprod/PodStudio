@@ -702,6 +702,87 @@ function segFrame(seg, src, w, h) {
   });
   return out;
 }
+/* auto reframe: MediaPipe face detector (same download as the background removal) */
+async function getFace() {
+  if (SEG.face) return SEG.face;
+  SEG.faceP ||= (async () => {
+    const st = await api('/api/ai/bg');
+    if (!st.ready) { toast('מוריד את רכיב זיהוי הפנים (פעם אחת)…', 9000); await api('/api/ai/bg/setup', 'POST'); }
+    const mp = await import('/vendor/mp/vision_bundle.mjs');
+    const fs = await mp.FilesetResolver.forVisionTasks('/vendor/mp');
+    const opt = d => ({ baseOptions: { modelAssetPath: '/vendor/mp/face.tflite', delegate: d }, runningMode: 'IMAGE', minDetectionConfidence: 0.45 });
+    let f; try { f = await mp.FaceDetector.createFromOptions(fs, opt('GPU')); } catch (e) { f = await mp.FaceDetector.createFromOptions(fs, opt('CPU')); }
+    return (SEG.face = f);
+  })().catch(e => { SEG.faceP = null; toast('זיהוי הפנים לא זמין: ' + e.message, 8000); throw e; });
+  return SEG.faceP;
+}
+/* the biggest face at each time: [[t, u, v] | null] with u, v = its centre as 0..1 of the picture.
+   times(duration) gives the source times to look at. */
+async function scanFaces(url, times, img = false, onProg = () => { }) {
+  const fd = await getFace();
+  const el = document.createElement(img ? 'img' : 'video');
+  Object.assign(el.style, { position: 'fixed', left: '-10px', top: '-10px', width: '4px', height: '4px', opacity: '0', pointerEvents: 'none' });
+  el.src = url; document.body.appendChild(el);
+  try {
+    if (img) await el.decode();
+    else { el.muted = true; el.preload = 'auto'; await new Promise((res, rej) => { el.onloadeddata = res; el.onerror = () => rej(new Error('לא הצלחתי לפתוח את הקובץ')); }); }
+    const vw = el.videoWidth || el.naturalWidth, vh = el.videoHeight || el.naturalHeight, T = img ? [0] : times(el.duration || 0), out = [];
+    for (let i = 0; i < T.length; i++) {
+      if (!img) await new Promise(res => { const to = setTimeout(res, 4000); el.onseeked = () => { clearTimeout(to); res(); }; el.currentTime = Math.min(T[i], Math.max(0, el.duration - 0.05)); });
+      const r = fd.detect(el), d = (r.detections || []).map(x => x.boundingBox).sort((a, b) => b.width * b.height - a.width * a.height)[0];
+      let hit = d ? [T[i], (d.originX + d.width / 2) / vw, (d.originY + d.height / 2) / vh] : null;
+      if (!hit) {  // no face (too small, turned away): fall back to the person's head from the body outline
+        const seg = await getSeg('build'), w = 96, h = Math.max(2, Math.round(96 * vh / vw)), m = segFrame(seg, el, w, h);
+        if (m) {
+          let n = 0, sx = 0, top = -1, bot = -1;
+          for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (m[y * w + x] > 128) { n++; sx += x; if (top < 0) top = y; bot = y; }
+          if (n > w * h * 0.01) {
+            let hx = 0, hn = 0; const band = top + Math.max(1, Math.round((bot - top) * 0.12));
+            for (let y = top; y <= band; y++) for (let x = 0; x < w; x++) if (m[y * w + x] > 128) { hx += x; hn++; }
+            hit = [T[i], ((hn ? hx / hn : sx / n) + 0.5) / w, (top + (bot - top) * 0.08 + 0.5) / h];
+          }
+        }
+      }
+      out.push(hit);
+      onProg((i + 1) / T.length);
+    }
+    return out;
+  } finally { el.remove(); }
+}
+/* samples -> a calm path: gaps filled, jitter removed (median), then only the points that matter */
+function facePath(sm) {
+  const ok = sm.filter(Boolean); if (!ok.length) return null;
+  const S0 = sm.map((x, i) => x || sm.slice(i).find(Boolean) || ok[ok.length - 1]).map((x, i) => [sm[i]?.[0] ?? x[0], x[1], x[2]]);
+  const med = (a) => a.slice().sort((x, y) => x - y)[a.length >> 1];
+  const P = S0.map((x, i) => { const w = S0.slice(Math.max(0, i - 2), i + 3); return [x[0], med(w.map(y => y[1])), med(w.map(y => y[2]))]; });
+  const mu = med(P.map(x => x[1])), mv = med(P.map(x => x[2]));
+  if (P.every(x => Math.abs(x[1] - mu) < 0.03 && Math.abs(x[2] - mv) < 0.03)) return [[r4(P[0][0]), r4(mu), r4(mv)]];
+  const keep = new Set([0, P.length - 1]);
+  const rdp = (a, b) => {
+    let m = 0, k = -1;
+    for (let i = a + 1; i < b; i++) {
+      const f = (P[i][0] - P[a][0]) / ((P[b][0] - P[a][0]) || 1);
+      const e = Math.max(Math.abs(P[i][1] - (P[a][1] + (P[b][1] - P[a][1]) * f)), Math.abs(P[i][2] - (P[a][2] + (P[b][2] - P[a][2]) * f)));
+      if (e > m) { m = e; k = i; }
+    }
+    if (m > 0.02) { keep.add(k); rdp(a, k); rdp(k, b); }
+  };
+  rdp(0, P.length - 1);
+  return [...keep].sort((a, b) => a - b).map(i => [r4(P[i][0]), r4(P[i][1]), r4(P[i][2])]);
+}
+function faceAt(path, t) {
+  if (!path?.length) return null;
+  if (t <= path[0][0]) return [path[0][1], path[0][2]];
+  for (let i = 1; i < path.length; i++) if (t < path[i][0]) { const a = path[i - 1], b = path[i], f = (t - a[0]) / ((b[0] - a[0]) || 1); return [a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f]; }
+  const z = path[path.length - 1]; return [z[1], z[2]];
+}
+/* object-position (px) that covers a W x H box with the picture and puts the face in the middle across and
+   40% down, as far as the picture allows (server/render.py _fill) */
+function faceCover(W, H, vw, vh, f) {
+  const k = Math.max(W / vw, H / vh), sw = vw * k, sh = vh * k;
+  const ox = Math.min(0, Math.max(W - sw, W / 2 - f[0] * sw)), oy = Math.min(0, Math.max(H - sh, H * 0.4 - f[1] * sh));
+  return { pos: `${ox}px ${oy}px`, origin: `${ox + f[0] * sw}px ${oy + f[1] * sh}px` };
+}
 /* the mask of a whole library file, for the export */
 async function buildMask(it, onProg = () => { }) {
   const p = S.p; if (S.maskJobs?.[it.id]) return S.maskJobs[it.id];
@@ -821,6 +902,7 @@ class Player {
       const slot = document.createElement('div'); slot.className = 'slot';
       const v = document.createElement('video'); v.muted = true; v.preload = 'auto'; v.playsInline = true;
       v.src = `/files/${p.id}/${c.proxy || 'media:' + c.id}`;
+      v.addEventListener('loadedmetadata', () => { this.lastKey = ''; });
       slot.appendChild(v); el.appendChild(slot); this.slots[c.id] = { slot, v, c, i };
     });
     this.ext = {};  // free-timeline clips: clip id -> {c, it, box, media}
@@ -973,7 +1055,7 @@ class Player {
         const vis = on && !tr?.hidden && !(c.track === 'V1' && set.video_off) && !this.audioOnly;
         e.box.style.display = vis ? 'block' : 'none';
         e.box.style.zIndex = 1 + Math.max(0, order.indexOf(c.track));
-        if (vis) this.styleLayer(e);
+        if (vis) { this.styleLayer(e); this.faceLayer(e, c, on ? srcAt(c, T) : c.in); }
       }
     }
     for (const [id, e] of Object.entries(this.ext)) if (!live.has(id)) { if (e.media && !e.media.paused) e.media.pause(); if (e.box) e.box.style.display = 'none'; }
@@ -1097,6 +1179,14 @@ class Player {
     Object.assign(e.box.style, { left: l + 'px', top: t + 'px', width: bw + 'px', height: bh + 'px', opacity: c.op ?? 1, borderRadius: (c.rad || 0) * sc + 'px' });
     for (const ch of e.box.children) if (ch.tagName !== 'CANVAS') ch.style.objectFit = 'cover';
   }
+  faceLayer(e, c, t) {
+    const m = e.media && e.media.tagName === 'VIDEO' ? e.media : e.box.querySelector('video,img'); if (!m) return;
+    const f = c.fit === 'fill' && c.face?.length ? faceAt(c.face, c.frz ? c.in : t) : null;
+    if (!f) { if (m.dataset.face) { m.style.objectPosition = ''; m.dataset.face = ''; } return; }
+    const vw = m.videoWidth || m.naturalWidth, vh = m.videoHeight || m.naturalHeight, W = parseFloat(e.box.style.width), H = parseFloat(e.box.style.height);
+    if (!vw || !W) return;
+    m.style.objectPosition = faceCover(W, H, vw, vh, f).pos; m.dataset.face = '1';
+  }
   /* the selected layer gets a frame on the preview: drag to move, corner to resize */
   updHandle() {
     if (!this.seq) return;
@@ -1159,6 +1249,10 @@ class Player {
       Object.assign(s.slot.style, { display: 'block', left: x + '%', top: y + '%', width: w + '%', height: h + '%' });
       const fx = (s.c.fx ?? 0.5) * 100, fy = (s.c.fy ?? 0.4) * 100;
       s.v.style.objectPosition = `${fx}% ${fy}%`; s.v.style.transformOrigin = `${fx}% ${fy}%`;
+      if (s.c.face && s.v.videoWidth && s.slot.clientWidth) {
+        const r = faceCover(s.slot.clientWidth, s.slot.clientHeight, s.v.videoWidth, s.v.videoHeight, s.c.face);
+        s.v.style.objectPosition = r.pos; s.v.style.transformOrigin = r.origin;
+      }
       s.v.style.transform = zoom ? `scale(${set.zoom})` : '';
     };
     if (seg.shot === 'split') {
@@ -2331,6 +2425,9 @@ function renderClipProps() {
       ${c.col?.lut ? sl('col.li', 'עוצמת LUT', 0, 1, 0.01, c.col.li ?? 1, pct) : ''}
       <div class="row" style="gap:6px;margin:6px 0 4px;flex-wrap:wrap"><button class="btn sm" id="cColAll" title="אותו צבע לכל הסרטונים והתמונות בציר הזמן">החלה על כל הקליפים</button><button class="btn sm ghost" id="cColReset">איפוס</button></div>
       <input type="file" id="cLutFile" accept=".cube" hidden></div>` : ''}
+    ${layer ? `<div id="cFaceSec"><div class="sublbl">מסגור אוטומטי לפי פנים</div>
+      <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:4px"><button class="btn sm" id="cFace">${ICON.wand} ${c.face ? 'זיהוי מחדש' : 'מסגור לפי פנים'}</button>${c.face ? '<button class="btn sm ghost" id="cFaceOff">ביטול</button>' : ''}</div>
+      <div class="note" id="cFaceSt" style="margin:2px 0 8px">${c.face ? (c.face.length > 1 ? `המסגרת עוקבת אחרי הפנים (${c.face.length} נקודות תנועה).` : 'המסגרת ממורכזת על הפנים.') : 'התמונה ממלאת את המסגרת והחיתוך זז כך שהפנים תמיד במרכז, גם כשהן זזות. שימושי במיוחד ב-9:16.'}</div></div>` : ''}
     ${c.frz ? `<div class="note" style="margin:2px 0 8px">פריים קפוא מ-<span dir="ltr">${tcs(c.in)}</span>. גוררים את הקצוות כדי לשנות את האורך.</div>` : ''}
     ${aud && !c.frz ? sl('vol', 'עוצמה', 0, 1, 0.01, c.vol ?? 1, pct) + sl('vox', 'קול אולפן', 0, 1, 0.05, c.vox || 0, v => +v > 0 ? pct(v) : 'כבוי') : ''}
     ${aud && !c.frz && c.track !== 'V1' ? sl('duck', 'הנמכה בדיבור', 0, 24, 1, c.duck || 0, v => +v > 0 ? `−${v}dB` : 'כבוי')
@@ -2352,6 +2449,20 @@ function renderClipProps() {
   });
   const dk = $('[data-cp="duck"]', box); if (dk) dk.onchange = () => renderClipProps();
   $$('#cFit button').forEach(b => b.onclick = () => tlEdit(() => { c.fit = b.dataset.v; }));
+  if ($('#cFace')) {
+    $('#cFace').onclick = async () => {
+      const st = () => $('#cFaceSt'), b = $('#cFace'); b.disabled = true;
+      try {
+        const img = it.kind === 'image', a = c.in, z = c.frz ? c.in : c.out, n = Math.min(160, Math.max(2, Math.ceil((z - a) / 0.4)));
+        const sm = await scanFaces(img ? `/files/${p.id}/media:${it.id}` : `/files/${p.id}/${it.proxy || 'media:' + it.id}`,
+          () => c.frz ? [c.in] : Array.from({ length: n + 1 }, (_, i) => r4(a + (z - a) * i / n)), img, f => { if (st()) st().textContent = `מחפש פנים… ${Math.round(f * 100)}%`; });
+        const path = facePath(sm);
+        if (!path) { if (st()) st().textContent = 'לא נמצאו פנים בקליפ.'; b.disabled = false; return; }
+        tlEdit(() => { c.face = path; c.fit = 'fill'; });
+      } catch (e) { if (st()) st().textContent = 'הזיהוי נכשל: ' + e.message; b.disabled = false; }
+    };
+    if ($('#cFaceOff')) $('#cFaceOff').onclick = () => tlEdit(() => { c.face = undefined; });
+  }
   $$('#cPos button').forEach(b => b.onclick = () => tlEdit(() => placeClip(c, b.dataset.pos)));
   if (kind === 'text') {
     const ta = $('#cText');
@@ -2512,7 +2623,10 @@ function editTab() {
         <button class="btn sm" id="cBtn">${ICON.cut} חיתוך<kbd>S</kbd></button><button class="btn sm" id="zBtn">${ICON.zoom} תקריב<kbd>Z</kbd></button>
         <button class="btn sm" id="dBtn">${ICON.join} מחק חיתוך<kbd>Del</kbd></button><button class="btn sm" id="uBtn">${ICON.undo} ביטול<kbd>⌃Z</kbd></button><button class="btn sm" id="rBtn">${ICON.redo} ביצוע מחדש<kbd>⌃Y</kbd></button></div>
         <div class="note" style="margin-top:10px">בזמן ניגון, המקשים <b>1–${shotList(p).length}</b> חותכים חי למצלמה. בעצירה הם מחליפים את המצלמה של השוט הנבחר. כדי להזיז נקודת חיתוך, גוררים את הגבול בין שני קליפים.</div></div></details>
-      <details class="sec" ${pod ? '' : 'hidden'}><summary>מיקוד פריים</summary><div class="in">${p.cameras.map(c => `<div style="font-weight:700;font-size:calc(12px*var(--fk));margin:6px 0 2px">${esc(c.name)}</div>
+      <details class="sec" id="focSec" ${S.focOpen ? 'open' : ''} ${pod ? '' : 'hidden'}><summary>מיקוד פריים</summary><div class="in">
+        <button class="btn sm" id="faceCams" style="width:100%;justify-content:center">${ICON.wand} מיקוד אוטומטי לפי פנים</button>
+        <div class="note" id="faceCamsSt" style="margin:6px 0 4px">מוצא את הפנים בכל מצלמה ומרכז את החיתוך עליהן, בכל פורמט ובכל תקריב. הזזת הסליידרים חוזרת למיקוד ידני.</div>
+        ${p.cameras.map(c => `<div style="font-weight:700;font-size:calc(12px*var(--fk));margin:6px 0 2px">${esc(c.name)}${c.face ? ' <span class="dim" style="font-weight:400">· לפי פנים ✓</span>' : ''}</div>
         <div class="prop"><label>אופקי</label><input type="range" min="0" max="1" step="0.01" value="${c.fx ?? 0.5}" data-focus="${c.id}" data-k="fx"><span class="v">${Math.round((c.fx ?? 0.5) * 100)}%</span></div>
         <div class="prop"><label>אנכי</label><input type="range" min="0" max="1" step="0.01" value="${c.fy ?? 0.4}" data-focus="${c.id}" data-k="fy"><span class="v">${Math.round((c.fy ?? 0.4) * 100)}%</span></div>`).join('')}</div></details>
       <details class="sec" ${S.openClean ? 'open' : ''} ${pod ? '' : 'hidden'} id="cleanSec"><summary>ניקוי סאונד</summary><div class="in">
@@ -2576,9 +2690,25 @@ function editTab() {
   };
   if ($('#swapBtn')) $('#swapBtn').onclick = swapSpeakers;
   $$('[data-focus]').forEach(r => r.oninput = () => {
-    const c = p.cameras.find(c => c.id === r.dataset.focus); c[r.dataset.k] = +r.value; r.nextElementSibling.textContent = Math.round(r.value * 100) + '%'; S.player.frame(true);
-    saveP({ cameras: [{ id: c.id, fx: c.fx ?? 0.5, fy: c.fy ?? 0.4 }] });
+    const c = p.cameras.find(c => c.id === r.dataset.focus); c[r.dataset.k] = +r.value; r.nextElementSibling.textContent = Math.round(r.value * 100) + '%'; c.face = null; S.player.lastKey = ''; S.player.frame(true);
+    saveP({ cameras: [{ id: c.id, fx: c.fx ?? 0.5, fy: c.fy ?? 0.4, face: null }] });
   });
+  $('#focSec').ontoggle = e => { S.focOpen = e.target.open; };
+  $('#faceCams').onclick = async () => {
+    const st = $('#faceCamsSt'), b = $('#faceCams'); b.disabled = true; let found = 0;
+    try {
+      for (const [k, c] of p.cameras.entries()) {
+        const sm = (await scanFaces(`/files/${p.id}/${c.proxy || 'media:' + c.id}`, d => Array.from({ length: 15 }, (_, i) => r4(Math.min(d, 1800) * (0.04 + 0.92 * i / 14))), false,
+          f => { st.textContent = `מחפש פנים ב${c.name}… ${Math.round(f * 100)}%`; })).filter(Boolean);
+        if (!sm.length) continue;
+        const med = a => a.slice().sort((x, y) => x - y)[a.length >> 1];
+        c.face = [r4(med(sm.map(x => x[1]))), r4(med(sm.map(x => x[2])))]; found++;
+      }
+      await api('/api/projects/' + p.id, 'PATCH', { cameras: p.cameras.map(c => ({ id: c.id, face: c.face || null })) });
+      S.focOpen = true; S.player.destroy(); editTab();
+      toast(found ? `המיקוד עודכן ב-${found} מתוך ${p.cameras.length} מצלמות` : 'לא נמצאו פנים במצלמות');
+    } catch (e) { st.textContent = 'הזיהוי נכשל: ' + e.message; b.disabled = false; }
+  };
   bindSettings(() => S.player.frame(true));
   $('#cleanSec').ontoggle = e => { S.openClean = e.target.open; };
   $('#cleanBtn').onclick = async () => {

@@ -230,10 +230,17 @@ def build_mix(p, progress=lambda x: None):
 
 # ---------------- video ----------------
 
-def _fill(tw, th, z=1.0, fx=0.5, fy=0.4):
+def _fill(tw, th, z=1.0, fx=0.5, fy=0.4, face=None):
+    """Cover a tw x th frame (zoomed by z). The crop follows fx/fy (0..1 of the spare room), or with face
+    = (u, v) (the face's centre, 0..1 of the picture; numbers or expressions in t) puts the face in the
+    middle across and at 40% down, as far as the picture allows."""
     sw, sh = int(tw * z) // 2 * 2, int(th * z) // 2 * 2
+    if face:
+        xy = f"x='max(0,min(iw-ow,({face[0]})*iw-ow/2))':y='max(0,min(ih-oh,({face[1]})*ih-oh*0.4))'"
+    else:
+        xy = f"(iw-{tw})*{fx}:(ih-{th})*{fy}"
     return (f"scale={sw}:{sh}:force_original_aspect_ratio=increase:force_divisible_by=2,"
-            f"crop={tw}:{th}:(iw-{tw})*{fx}:(ih-{th})*{fy},setsar=1")
+            f"crop={tw}:{th}:{xy},setsar=1")
 
 
 def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progress=lambda x: None,
@@ -289,13 +296,14 @@ def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progr
         fc.append(chain + f",split={len(outs)}" + "".join(f"[r_{o}]" for o in outs) if len(outs) > 1
                   else chain + f"[r_{outs[0]}]")
         fx, fy = float(c.get("fx", 0.5)), float(c.get("fy", 0.4))
+        face = c.get("face") if isinstance(c.get("face"), list) and len(c["face"]) == 2 else None
         for k in uses:
             z = float(s["zoom"]) if k[1] else 1.0
-            fc.append(f"[r_c{cid}_{k[1]}]{_fill(W, H, z, fx, fy)}[c{cid}_{k[1]}]")
+            fc.append(f"[r_c{cid}_{k[1]}]{_fill(W, H, z, fx, fy, face)}[c{cid}_{k[1]}]")
         if n_split:
             n = len(split_cams)
             pw, ph = ((W, H // n // 2 * 2) if s["format"] == "9:16" else (W // n // 2 * 2, H))
-            fc.append(f"[r_c{cid}_sp]{_fill(pw, ph, 1.0, fx, fy)}[sp_{cid}]")
+            fc.append(f"[r_c{cid}_sp]{_fill(pw, ph, 1.0, fx, fy, face)}[sp_{cid}]")
     if ("split", 0) in needed:
         n = len(split_cams)
         stack = "vstack" if s["format"] == "9:16" else "hstack"
