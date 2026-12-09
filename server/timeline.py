@@ -810,6 +810,11 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
     main = [(c, _cut(c, T0, T1)) for c in main_pieces(tl)]
     main = [(c, x) for c, x in main if x]
     n_pod = sum(1 for c, _ in main if c["src"] == "pod")
+    vtracks = [t["id"] for t in tl["tracks"] if t["kind"] == "video" and t["id"] != "V1" and t["id"] not in hidden]
+    # podcast pieces moved up to V2+ (picture in picture, layered podcast)
+    over_pod = [(c, x) for c in tl["clips"] if c["src"] == "pod" and c["track"] in vtracks
+                for x in [_cut(c, T0, T1)] if x]
+    n_pod += len(over_pod)
     head, tail, d_in = transitions(main)
     # steps: each podcast piece is rendered on its own (cameras + subtitles + graphics), then the final pass
     steps = n_pod + 2
@@ -835,18 +840,26 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
                 a0 = max(0.0, src_in - head[k] * sp)
                 pod_pre[c["id"]] = head[k] - (src_in - a0) / sp
                 a1 = min(pod_duration(p), src_in + (length + tail[k]) * sp)
-            jobs.append((f, a0, a1))
+            jobs.append((f, a0, a1, with_subs))
+            pod_files[c["id"]] = f
+        for c, (rel, src_in, length) in over_pod:  # layers: no burned-in subtitles inside the small picture
+            f = cache / f"piece_{tag}_{len(pod_files)}.mp4"
+            temps.append(f)
+            sp = speed(c)
+            a0 = max(0.0, min(src_in, pod_duration(p) - 0.3)) if c.get("frz") else src_in
+            a1 = a0 + 0.3 if c.get("frz") else min(pod_duration(p), src_in + length * sp)
+            jobs.append((f, a0, a1, False))
             pod_files[c["id"]] = f
         # the pieces are independent: render two at a time (each ffmpeg alone leaves cores idle)
         import os as _os
         from concurrent.futures import ThreadPoolExecutor
         part = {}
 
-        def piece(f, a0, a1):
+        def piece(f, a0, a1, subs):
             def pr(x):
                 part[f] = x
                 progress(min(0.999, (done[0] + sum(part.values())) / steps))
-            R.render(p, f, a0, a1, with_subs=with_subs, with_intro=False, progress=pr,
+            R.render(p, f, a0, a1, with_subs=subs, with_intro=False, progress=pr,
                      cancel=cancel, short=short, audio=False, logo=False, crf=14, preset="ultrafast")
             part.pop(f, None)
             done[0] += 1
@@ -921,15 +934,27 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
             fc.append(f"[{i}:v]format=yuv420p,setsar=1[base]")
         vlast = "base"
         # overlay tracks, bottom (V2) to top
-        vtracks = [t["id"] for t in tl["tracks"] if t["kind"] == "video" and t["id"] != "V1" and
-                   t["id"] not in hidden]
         k = 0
         for tid in vtracks:
             for c in [c for c in tl["clips"] if c["track"] == tid]:
                 part = _cut(c, T0, T1)
-                if not part or c["src"] in ("pod", "text"):
+                if not part or c["src"] == "text":
                     continue
                 rel, src_in, length = part
+                if c["src"] == "pod":
+                    if c["id"] not in pod_files:
+                        continue
+                    i = add(["-i", str(pod_files[c["id"]])])
+                    vf, X, Y = _visual(W, H, c, {"kind": "video", "width": W, "height": H}, 0.0, rel, src_in)
+                    head_ = (f"[{i}:v]setpts=PTS-STARTPTS,{_tchain(c, length)}{color.filt(p, c, cache)}"
+                             f"{pod_zoom(c, W, H, 0.0)}{effects.filt(c)}")
+                    fc.append(f"{head_}{vf},fps={fps}"
+                              f"{fade_alpha(c, T0 + rel - float(c['start']))},setpts=PTS-STARTPTS+{rel:.4f}/TB[ov{k}]")
+                    fc.append(f"[{vlast}][ov{k}]overlay=x={X}:y={Y}:eof_action=pass:format=auto:"
+                              f"enable='between(t,{rel:.4f},{rel + length:.4f})'[vo{k}]")
+                    vlast = f"vo{k}"
+                    k += 1
+                    continue
                 a, it = _input(p, c, src_in, length)
                 vf, X, Y = _visual(W, H, c, it, 0.0, rel, src_in)
                 fc.append(f"{_src(p, c, it, a, length, add, fc, cache, f'o{k}')}{vf},fps={fps}"

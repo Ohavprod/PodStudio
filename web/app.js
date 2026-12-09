@@ -1151,12 +1151,17 @@ class Player {
   seqChanged() {
     if (!this.seq) return;
     const ids = new Set(tlOf(this.p).clips.map(c => c.id));
-    for (const [id, e] of Object.entries(this.ext)) if (!ids.has(id) || e.c !== clipById(this.p, id) || (e.url && e.it && e.url !== clipURL(this.p, e.c, e.it))) { e.media?.pause(); if (e.media) e.media.src = ''; e.box?.remove(); delete this.ext[id]; }
+    for (const [id, e] of Object.entries(this.ext)) if (!ids.has(id) || e.c !== clipById(this.p, id) || (e.url && e.it && e.url !== clipURL(this.p, e.c, e.it))) { for (const m of [e.media, e.v, e.aud]) if (m) { m.pause(); m.src = ''; } e.box?.remove(); delete this.ext[id]; }
     this.dur = Math.max(0.1, tlDur(this.p)); if (this._T > this.dur) this._T = this.dur;
     this.lastKey = ''; this.syncSeq(true); this.frame(true);
   }
   extEl(c) {
     let e = this.ext[c.id]; if (e) return e;
+    if (c.src === 'pod') {  // a podcast piece on an overlay track: the camera of the current shot, sound from the mix
+      e = { c, it: null, pod: true, box: document.createElement('div'), v: document.createElement('video'), aud: new Audio(`/files/${this.p.id}/cache/mix.m4a`) };
+      e.box.className = 'clipl'; e.box.style.inset = 'auto'; e.v.muted = true; e.v.preload = 'auto'; e.v.playsInline = true; e.aud.preload = 'auto';
+      e.box.appendChild(e.v); this.el.insertBefore(e.box, this.gfx); return (this.ext[c.id] = e);
+    }
     if (c.src === 'text') {
       e = { c, it: null, box: document.createElement('div') }; e.box.className = 'cliptx'; e.box.innerHTML = '<div><span></span></div>';
       this.el.insertBefore(e.box, this.gfx); return (this.ext[c.id] = e);
@@ -1212,11 +1217,12 @@ class Player {
     const vg = 1 - fadeG(c1, T); if (this.veil.style.opacity !== String(vg)) this.veil.style.opacity = vg;
     const order = tl.tracks.filter(t => t.kind === 'video').map(t => t.id), live = new Set();
     for (const c of tl.clips) {
-      if (c.src === 'pod') continue;
+      if (c.src === 'pod' && c.track === 'V1') continue;
       const len = clipLen(c), on = T >= c.start && T < c.start + len, soon = !on && c.start > T && c.start - T < 1.5;
       if (!on && !soon) continue;
       const e = this.extEl(c); if (!e) continue;
       live.add(c.id);
+      if (e.pod) { this.syncPodLayer(e, c, T, on, playing, hard, order); continue; }
       const tr = trackOf(p, c.track), src = on ? srcAt(c, T) : c.in, R = rampSegs(c) ? Math.round(rampRate(c, on ? T : c.start) * 100) / 100 : clipSp(c);
       if (e.media) {
         if ((hard || !on || c.frz || Math.abs(e.media.currentTime - src) > 0.3 * R) && Math.abs(e.media.currentTime - src) > 0.04) e.media.currentTime = src;
@@ -1232,7 +1238,32 @@ class Player {
         if (vis) { this.styleLayer(e); this.faceLayer(e, c, on ? srcAt(c, T) : c.in); if (c.src !== 'text') this.fxEl(e.box, c, T); }
       }
     }
-    for (const [id, e] of Object.entries(this.ext)) if (!live.has(id)) { if (e.media && !e.media.paused) e.media.pause(); if (e.box) e.box.style.display = 'none'; }
+    for (const [id, e] of Object.entries(this.ext)) if (!live.has(id)) { for (const m of [e.media, e.v, e.aud]) if (m && !m.paused) m.pause(); if (e.box) e.box.style.display = 'none'; }
+  }
+  /* a podcast piece on V2+: shows the camera that the multicam edit picks at that moment */
+  syncPodLayer(e, c, T, on, playing, hard, order) {
+    const p = this.p, tr = trackOf(p, c.track), mt = on ? srcAt(c, T) : c.in, R = clipSp(c);
+    const seg = (p.segments || []).find(s => mt >= s.start && mt < s.end);
+    const cam = p.cameras.find(x => x.id === seg?.shot) || p.cameras.find(x => x.speaker === seg?.shot) || p.cameras[0];
+    if (cam) {
+      const url = `/files/${p.id}/${cam.proxy || 'media:' + cam.id}`;
+      if (e.camId !== cam.id) { e.camId = cam.id; e.it = cam; e.v.src = url; e.key = ''; }
+      const ct = this.srcTime(cam, mt);
+      if ((hard || !on || c.frz || Math.abs(e.v.currentTime - ct) > 0.3 * R) && Math.abs(e.v.currentTime - ct) > 0.04) e.v.currentTime = Math.max(0, ct);
+      if (e.v.playbackRate !== R) e.v.playbackRate = R;
+      if (on && playing && !c.frz && e.v.paused) e.v.play().catch(() => { });
+      if ((!on || !playing || c.frz) && !e.v.paused) e.v.pause();
+    }
+    const a = e.aud;
+    if ((hard || !on || c.frz || Math.abs(a.currentTime - mt) > 0.3 * R) && Math.abs(a.currentTime - mt) > 0.04) a.currentTime = mt;
+    if (a.playbackRate !== R) { a.playbackRate = R; a.preservesPitch = true; }
+    audOut(a, (c.vol ?? 1) * duckGain(c, T) * fadeG(c, T), c.vox); a.muted = !!tr?.muted;
+    if (on && playing && !c.frz && a.paused) a.play().catch(() => { });
+    if ((!on || !playing || c.frz) && !a.paused) a.pause();
+    const vis = on && !tr?.hidden && !this.audioOnly;
+    e.box.style.display = vis ? 'block' : 'none';
+    e.box.style.zIndex = 2 + 2 * Math.max(0, order.indexOf(c.track));
+    if (vis) { e.it = { width: this.w, height: this.h }; this.styleLayer(e); this.fxEl(e.box, c, T); }
   }
   /* preview of a transition: the outgoing picture leaves in the first half, the incoming one arrives in the
      second half (the export blends both for real) */
@@ -2182,7 +2213,7 @@ class Timeline {
       if (!moved && Math.abs(ev.clientX - x0) < 4 && Math.abs(ev.clientY - y0) < 6) return;
       if (!moved) { pushUndo(); moved = true; this.cv.style.cursor = 'grabbing'; }
       const row = this.rowAt(y);
-      const target = row && (row.kind === 'audio') === isAud && (c.src !== 'pod' || row.main) && !(isText && row.main) ? row.id : c.track;
+      const target = row && (row.kind === 'audio') === isAud && !(isText && row.main) ? row.id : c.track;
       if (target === 'V1') this.insertV1(c, T);
       else {
         const len = clipLen(c);
