@@ -87,9 +87,29 @@ def _mark_missing(p):
 @app.get("/api/projects/{pid}")
 def get_project(pid: str):
     try:
-        return _mark_missing(store.load(pid))
+        p = _mark_missing(store.load(pid))
     except FileNotFoundError:
         raise HTTPException(404)
+    # editor files added before 1.41 have no channel count (needed to split stereo into mono clips)
+    todo = [it for it in p.get("library") or [] if "channels" not in it and it.get("kind") != "image" and not it.get("missing")]
+    if todo:
+        found = {}
+        for it in todo:
+            try:
+                a = media.probe(store.media_path(p, it))["audio"]
+                found[it["id"]] = a["channels"] if a else 0
+            except Exception:
+                pass
+        for it in todo:
+            if it["id"] in found:
+                it["channels"] = found[it["id"]]
+
+        def fn(q):
+            for it in q.get("library") or []:
+                if it["id"] in found:
+                    it["channels"] = found[it["id"]]
+        store.update(pid, fn)
+    return p
 
 
 def _find_item(p, mid):
@@ -316,6 +336,8 @@ def _add_clip_media(pid, rel_or_abs, name, info, reuse=None):
     item = {"id": "l" + uuid.uuid4().hex[:6], "file": rel_or_abs, "name": name, "kind": kind,
             "duration": timeline.IMAGE_LEN if kind == "image" else info["duration"],
             "has_audio": bool(info["audio"])}
+    if info["audio"]:
+        item["channels"] = info["audio"]["channels"]
     if info["video"]:
         item.update(width=info["video"]["width"], height=info["video"]["height"])
     if kind == "image":
@@ -1404,6 +1426,19 @@ def get_words(pid: str):
     """Word timings of the podcast (master time), as transcribed."""
     wf = store.path(pid, "cache", "words.json")
     return json.loads(wf.read_text("utf-8")) if wf.exists() else []
+
+
+@app.put("/api/projects/{pid}/words")
+async def put_words(pid: str, req: Request):
+    """Replace the transcript (e.g. after loading an SRT): [{start, end, text}] in master time."""
+    b = await req.json()
+    words = [{"start": round(float(w["start"]), 3), "end": round(float(w["end"]), 3), "text": str(w["text"])}
+             for w in (b if isinstance(b, list) else b.get("words") or []) if str(w.get("text") or "").strip()]
+    wf = store.path(pid, "cache", "words.json")
+    if wf.exists() and not store.path(pid, "cache", "words_asr.json").exists():
+        shutil.copyfile(wf, store.path(pid, "cache", "words_asr.json"))  # keep the original transcription
+    wf.write_text(json.dumps(words, ensure_ascii=False), "utf-8")
+    return {"ok": True, "words": len(words)}
 
 
 @app.get("/api/projects/{pid}/frame")

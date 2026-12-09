@@ -817,7 +817,10 @@ async function importSrt(file) {
   pushUndo();
   p.subtitles = L.map(s => { const o = near(s), x = { start: +s.start.toFixed(2), end: +s.end.toFixed(2), text: s.text, speaker: o?.speaker || def }; if (o?.anim) x.anim = o.anim; return x; });
   await api('/api/projects/' + p.id, 'PATCH', { subtitles: p.subtitles });
-  toast(`נטענו ${p.subtitles.length} כתוביות מ-${file.name}`, 4000);
+  // the transcript (text tab, filler-word removal) follows the loaded subtitles
+  const words = p.subtitles.flatMap(x => wordTimes(x).map(([text, a, b]) => ({ start: a, end: b, text })));
+  try { await api(`/api/projects/${p.id}/words`, 'PUT', words); S.words = { pid: p.id, list: words }; } catch (e) { }
+  toast(`נטענו ${p.subtitles.length} כתוביות מ-${file.name}, והתמלול עודכן לפיהן`, 4500);
   subsTab();
 }
 function m2T(p, t) { for (const c of tlV1(p)) if (c.src === 'pod' && !c.frz && t >= c.in && t < c.out) return c.start + (t - c.in) / clipSp(c); return null; }
@@ -1236,7 +1239,7 @@ class Player {
       if (e.media) {
         if ((hard || !on || c.frz || Math.abs(e.media.currentTime - src) > 0.3 * R) && Math.abs(e.media.currentTime - src) > 0.04) e.media.currentTime = src;
         if (e.media.playbackRate !== R) { e.media.playbackRate = R; e.media.preservesPitch = true; }
-        audOut(e.media, (c.vol ?? 1) * duckGain(c, T) * fadeG(c, T), c.vox); e.media.muted = !!tr?.muted;
+        audOut(e.media, (c.vol ?? 1) * duckGain(c, T) * fadeG(c, T), c.vox, c.ch); e.media.muted = !!tr?.muted;
         if (on && playing && !c.frz && e.media.paused) e.media.play().catch(() => { });
         if ((!on || !playing || c.frz) && !e.media.paused) e.media.pause();
       }
@@ -1266,7 +1269,7 @@ class Player {
     const a = e.aud;
     if ((hard || !on || c.frz || Math.abs(a.currentTime - mt) > 0.3 * R) && Math.abs(a.currentTime - mt) > 0.04) a.currentTime = mt;
     if (a.playbackRate !== R) { a.playbackRate = R; a.preservesPitch = true; }
-    audOut(a, (c.vol ?? 1) * duckGain(c, T) * fadeG(c, T), c.vox); a.muted = !!tr?.muted;
+    audOut(a, (c.vol ?? 1) * duckGain(c, T) * fadeG(c, T), c.vox, c.ch); a.muted = !!tr?.muted;
     if (on && playing && !c.frz && a.paused) a.play().catch(() => { });
     if ((!on || !playing || c.frz) && !a.paused) a.pause();
     const vis = on && !tr?.hidden && !this.audioOnly;
@@ -1824,7 +1827,7 @@ class Timeline {
     new ResizeObserver(() => this.resize()).observe(this.sc);
     this.cv.onmousedown = e => this.down(e);
     this.cv.onmousemove = e => this.hover(e);
-    this.cv.oncontextmenu = e => { if (this.withPod(e.offsetX, () => this.actMenu(e) || this.gfxMenu(e))) return; this.clipMenu(e); };
+    this.cv.oncontextmenu = e => { const r = this.micAt(e.offsetY); if (r) { e.preventDefault(); return micMenu(r, e.clientX, e.clientY); } if (this.withPod(e.offsetX, () => this.actMenu(e) || this.gfxMenu(e))) return; this.clipMenu(e); };
     this.cv.ondblclick = e => { if (e.offsetY < TL.ruler && this.markerHit(e.offsetX)) return editMarker(this.markerHit(e.offsetX)); this.withPod(e.offsetX, async () => {
       if (!this.inSubs(e.offsetY)) return; const h = this.subHit(e.offsetX); if (!h) return;
       const s = this.p.subtitles[h[0]]; const v = await modal({ title: 'עריכת כתובית', text: `${tc(s.start)} – ${tc(s.end)}`, input: s.text, ok: 'שמירה' });
@@ -1864,10 +1867,13 @@ class Timeline {
     if (TL.pod) h += row(TL.gfxY, TL.gfxH, ICON.type, 'גרפיקה', 'G', btn('gfx', !set.gfx_off, ICON.eye, ICON.eyeoff, set.gfx_off ? 'הצגת הגרפיקה' : 'הסתרת הגרפיקה') + btn('gfxdel', true, ICON.trash, ICON.trash, 'מחיקת כל הגרפיקה', 1))
       + row(TL.actY, TL.actH, ICON.users, 'דוברים', 'SP', '')
       + row(TL.subY, TL.subH, ICON.cc, 'כתוביות', 'ST', btn('subs', !!set.sub_enabled, ICON.eye, ICON.eyeoff, set.sub_enabled ? 'הסתרת הכתוביות' : 'הצגת הכתוביות') + btn('subdel', true, ICON.trash, ICON.trash, 'מחיקת כל הכתוביות', 1))
-      + audTracks(p).map((r, k) => row(TL.audY + k * TL.audGap, TL.audH, `<i class="tdot" style="background:${r.color}"></i>`, esc(r.name) + (r.sub ? `<small>${r.sub}</small>` : ''), 'M' + (k + 1), btn('mute:' + r.key, !r.muted, ICON.vol, ICON.voloff, r.muted ? 'החזרת הסאונד של המיקרופון' : 'השתקת המיקרופון'))).join('');
+      + audTracks(p).map((r, k) => row(TL.audY + k * TL.audGap, TL.audH, `<i class="tdot" style="background:${r.color}"></i>`, esc(r.name) + (r.sub ? `<small>${r.sub}</small>` : ''), 'M' + (k + 1), btn('micedit:' + k, true, ICON.cut, ICON.cut, 'עריכת האודיו של המיקרופון (פיצול, חיתוך, פיצול סטריאו)') + btn('mute:' + r.key, !r.muted, ICON.vol, ICON.voloff, r.muted ? 'החזרת הסאונד של המיקרופון' : 'השתקת המיקרופון'))).join('');
     this.hd.innerHTML = h;
     this.loadWaves();
-    $$('[data-tr]', this.hd).forEach(b => b.onclick = () => this.trackAct(b.dataset.tr));
+    $$('[data-tr]', this.hd).forEach(b => b.onclick = e => {
+      if (b.dataset.tr.startsWith('micedit:')) { const r = audTracks(p)[+b.dataset.tr.slice(8)], q = b.getBoundingClientRect(); return r && micMenu(r, q.left, q.bottom + 4); }
+      this.trackAct(b.dataset.tr);
+    });
   }
   async trackAct(a) {
     const p = this.p, set = p.settings, P = this.player;
@@ -1942,6 +1948,7 @@ class Timeline {
   podAtX(x) { const c = clipAt(this.p, 'V1', this.Tx(x)); return c && c.src === 'pod' && !c.frz ? c : null; }
   /* run fn with the podcast-time mapping of the piece under x (nothing when x is not over the podcast) */
   withPod(x, fn) { const c = this.podAtX(x); if (!c) return false; this.map = pmap(c); try { return fn(); } finally { this.map = null; } }
+  micAt(y) { if (!TL.pod) return null; const k = Math.floor((y - TL.audY + 4) / TL.audGap), AT = audTracks(this.p); return k >= 0 && k < AT.length && y >= TL.audY + k * TL.audGap - 4 && y <= TL.audY + k * TL.audGap + TL.audH + 4 ? AT[k] : null; }
   rowAt(y) { return TL.rows.find(r => y >= r.y - 4 && y <= r.y + r.h + 4); }
   inShots(y) { return y >= TL.shotY && y <= TL.shotY + TL.shotH; }
   boundaryAt(x) { const s = this.p.segments; for (let i = 1; i < s.length; i++) if (Math.abs(this.tToX(s[i].start) - x) < 5) return i; return -1; }
@@ -2153,6 +2160,7 @@ class Timeline {
       n > 1 && !this.selList().every(k => k.grp && k.grp === this.selList()[0].grp) ? it('grp', ICON.link || ICON.copy, `קיבוץ (${n}) – יזוזו יחד`, 'Ctrl+G') : '',
       this.selList().some(k => k.grp) ? it('ungrp', ICON.x, 'ביטול קיבוץ', 'Ctrl+Shift+G') : '',
       c && c.src !== 'pod' && c.src !== 'text' && !c.frz && clipInfo(this.p, c).kind === 'video' && (libItem(this.p, c.src)?.has_audio ?? true) && trackOf(this.p, c.track)?.kind !== 'audio' && (c.vol ?? 1) > 0 ? it('detach', ICON.mic, 'הפרדת האודיו לערוץ נפרד', '') : '',
+      c && c.src !== 'pod' && c.src !== 'text' && c.ch == null && trackOf(this.p, c.track)?.kind === 'audio' && (libItem(this.p, c.src)?.channels ?? 2) >= 2 ? it('chs', ICON.wave, 'פיצול הסטריאו לערוצי מונו', '') : '',
       n ? it('del', ICON.trash, n > 1 ? `מחיקה (${n})` : 'מחיקה', 'Del') : '',
       '<div class="sep"></div>',
       it('mk', ICON.marker, 'סמן כאן', 'M'),
@@ -2166,7 +2174,7 @@ class Timeline {
     const r = m.getBoundingClientRect(); if (r.bottom > innerHeight - 8) m.style.top = Math.max(8, e.clientY - r.height) + 'px'; if (r.right > innerWidth - 8) m.style.left = Math.max(8, e.clientX - r.width) + 'px';
     m.onclick = ev => {
       const b = ev.target.closest('[data-m]'); if (!b || b.disabled) return; closeFloat();
-      ({ split: splitClip, copy: () => copyClips(), cut: () => copyClips(true), paste: () => pasteClips(), dup: duplicateClips, frz: () => freezeFrame(), shots: () => splitShots(c), del: deleteClip, grp: groupClips, ungrp: ungroupClips, detach: () => detachAudio(c),
+      ({ split: splitClip, copy: () => copyClips(), cut: () => copyClips(true), paste: () => pasteClips(), dup: duplicateClips, frz: () => freezeFrame(), shots: () => splitShots(c), del: deleteClip, grp: groupClips, ungrp: ungroupClips, detach: () => detachAudio(c), chs: () => splitChannels(c),
         mk: toggleMarker, snap: toggleSnap, all: () => this.selectClips(tlOf(this.p).clips.slice()) })[b.dataset.m]();
     };
     return true;
@@ -2980,6 +2988,69 @@ function detachAudio(c) {
   });
   toast('האודיו הופרד לערוץ משלו. הוא מקובץ עם הווידאו (Ctrl+Shift+G מבטל)');
 }
+/* a stereo (or multichannel) sound clip -> one mono clip per channel, each on its own audio track, grouped */
+function splitChannels(c) {
+  const p = S.p, it = libItem(p, c.src), n = Math.min(8, it?.channels || 2);
+  if (n < 2) return toast('הקובץ הזה כבר מונו');
+  tlEdit(() => {
+    const t = tlOf(p), g = c.grp || 'g' + Math.random().toString(36).slice(2, 7);
+    c.ch = 0; c.grp = g;
+    for (let k = 1; k < n; k++) t.clips.push({ ...JSON.parse(JSON.stringify(c)), id: newId(), ch: k, track: newTrack('audio') });
+    S.tl.clipSel = c.id;
+  });
+  toast(`הקליפ פוצל ל-${n} ערוצי מונו, כל אחד בערוץ משלו. הם מקובצים (Ctrl+Shift+G מבטל)`);
+}
+/* a podcast microphone (row M1, M2...) -> sound clips on an audio track, cut like the podcast pieces,
+   so it can be split, trimmed and moved freely. The mic itself is muted in the podcast mix. */
+async function micToClips(r) {
+  const p = S.p, a = r.a;
+  if (!p.sync) return toast('קודם מסנכרנים');
+  let it; try { it = await api(`/api/projects/${p.id}/lib_from`, 'POST', { mid: a.id }); } catch (e) { return toast(e.message); }
+  if (!libItem(p, it.id)) (p.library ||= []).push(it);
+  const st = p.sync.sources?.[a.id]?.start || 0, D = it.duration || a.duration;
+  let n = 0, tid;
+  tlEdit(() => {
+    const t = tlOf(p); tid = newTrack('audio');
+    for (const pc of tlV1(p)) {
+      if (pc.src !== 'pod' || pc.frz || rampSegs(pc)) continue;
+      const sp = clipSp(pc), i0 = Math.max(0, pc.in - st), i1 = Math.min(D, pc.out - st);
+      if (i1 - i0 < 0.05) continue;
+      const k = { id: newId(), src: it.id, track: tid, start: r4(pc.start + (i0 - (pc.in - st)) / sp), in: r4(i0), out: r4(i1), vol: 1 };
+      if (sp !== 1) k.sp = sp;
+      if (r.ch >= 0) k.ch = r.ch;
+      t.clips.push(k); n++;
+    }
+  });
+  if (!n) return toast('המיקרופון לא נשמע באף קטע של הפודקאסט');
+  const patch = { id: a.id };
+  if (r.ch >= 0) { const cm = (a.ch_muted || []).slice(); cm[r.ch] = true; patch.ch_muted = a.ch_muted = cm; } else patch.muted = a.muted = true;
+  try { await api('/api/projects/' + p.id, 'PATCH', { audio: [patch] }); await api(`/api/projects/${p.id}/run`, 'POST', { steps: ['mix'] }); pollJobs(); } catch (e) { toast(e.message); }
+  S.tl.relayout(); S.tl.draw();
+  toast(`${r.name} עבר לערוץ ${tid} לעריכה חופשית: פיצול (B), חיתוך מהקצוות, הזזה ומחיקה. ההשתקה שלו במיקס נשמרת`, 7000);
+}
+/* a podcast mic file with two (or more) channels and no speaker per channel -> one row per channel */
+async function micSplit(r) {
+  const p = S.p, a = r.a, n = a.channels || 1;
+  if (n < 2) return toast('הקובץ הזה מונו');
+  const map = a.channel_map.map((_, i) => p.speakers[i]?.id || p.speakers[p.speakers.length - 1]?.id || null);
+  a.channel_map = map; a.mixed = false;
+  try { await api('/api/projects/' + p.id, 'PATCH', { audio: [{ id: a.id, channel_map: map, mixed: false }] }); } catch (e) { return toast(e.message); }
+  S.tl.relayout(); S.tl.draw();
+  runSteps(['speakers', 'mix']);
+  toast(`פוצל ל-${n} ערוצי מונו: ${map.map((sid, i) => `ערוץ ${i + 1} = ${spkName(sid)}`).join(', ')}. משנים את השיוך במסך המדיה`, 7000);
+}
+function micMenu(r, x, y) {
+  const mapped = r.ch >= 0, n = r.a.channels || 1;
+  const it = (act, icon, label) => `<button data-m="${act}">${icon}<span>${label}</span></button>`;
+  closeFloat();
+  const m = document.createElement('div'); m.className = 'menu float cmenu';
+  m.style.cssText = `display:block;position:fixed;left:${x}px;top:${y}px`;
+  m.innerHTML = it('free', ICON.cut, 'עריכת האודיו: פיצול, חיתוך והזזה') + (!mapped && n >= 2 ? it('split', ICON.wave, `פיצול הסטריאו ל-${n} ערוצי מונו (דובר בכל ערוץ)`) : '')
+    + it('mute', r.muted ? ICON.vol : ICON.voloff, r.muted ? 'החזרת הסאונד' : 'השתקה');
+  document.body.appendChild(m);
+  const b = m.getBoundingClientRect(); if (b.bottom > innerHeight - 8) m.style.top = Math.max(8, y - b.height) + 'px'; if (b.right > innerWidth - 8) m.style.left = Math.max(8, x - b.width) + 'px';
+  m.onclick = ev => { const q = ev.target.closest('[data-m]'); if (!q) return; closeFloat(); ({ free: () => micToClips(r), split: () => micSplit(r), mute: () => S.tl.trackAct('mute:' + r.key) })[q.dataset.m](); };
+}
 function duplicateClips() {
   const list = S.tl.selList(); if (!list.length) return toast('בוחרים קודם קליפ');
   const keep = S.clipboard; copyClips(); const end = Math.max(...list.map(c => c.start + clipLen(c)));
@@ -3104,9 +3175,9 @@ const duckGain = (c, T) => c.duck > 0 && S.voice ? 1 - (1 - Math.pow(10, -c.duck
 const vol2db = v => v <= 0.001 ? -60 : Math.max(-60, Math.min(12, Math.round(20 * Math.log10(v) * 2) / 2));
 const db2vol = d => d <= -59.9 ? 0 : r4(10 ** (d / 20));
 const dbTxt = v => { const d = vol2db(v); return d <= -60 ? -60 : d; };
-function audOut(el, vol, vox) {
-  vol = Math.max(0, vol); vox = Math.max(0, Math.min(1, vox || 0));
-  if (!el._wa && !vox && vol <= 1) { el.volume = vol; return; }  // a boost above 0 dB needs the Web Audio gain
+function audOut(el, vol, vox, ch) {
+  vol = Math.max(0, vol); vox = Math.max(0, Math.min(1, vox || 0)); ch = ch == null ? null : +ch;
+  if (!el._wa && !vox && vol <= 1 && ch == null) { el.volume = vol; return; }  // a boost above 0 dB or one channel needs Web Audio
   if (!el._wa) {
     try {
       const ac = S.actx ||= new AudioContext(), src = ac.createMediaElementSource(el), f = t => { const b = ac.createBiquadFilter(); b.type = t; return b; };
@@ -3114,11 +3185,22 @@ function audOut(el, vol, vox) {
       p1.frequency.value = 250; p1.Q.value = 1.17; p2.frequency.value = 3200; p2.Q.value = 0.92; p3.frequency.value = 9000; p3.Q.value = 0.92;
       cp.attack.value = 0.008; cp.release.value = 0.12; cp.knee.value = 6;
       src.connect(hp); hp.connect(p1); p1.connect(p2); p2.connect(p3); p3.connect(cp); cp.connect(g); g.connect(ac.destination);
-      el._wa = { hp, p1, p2, p3, cp, g };
+      el._wa = { src, hp, p1, p2, p3, cp, g, ch: null };
     } catch (e) { el.volume = Math.min(1, vol); return; }
   }
   if (S.actx.state === 'suspended') S.actx.resume();
   const w = el._wa; el.volume = 1;
+  if (w.ch !== ch) {  // route one channel to both speakers (a stereo file split into two mono clips)
+    try {
+      w.src.disconnect(); if (w.mg) w.mg.disconnect();
+      if (ch == null) w.src.connect(w.hp);
+      else {
+        const ac = S.actx; w.sp ||= ac.createChannelSplitter(8); w.mg ||= ac.createChannelMerger(2);
+        w.sp.disconnect(); w.src.connect(w.sp); w.sp.connect(w.mg, ch, 0); w.sp.connect(w.mg, ch, 1); w.mg.connect(w.hp);
+      }
+      w.ch = ch;
+    } catch (e) { }
+  }
   w.hp.frequency.value = vox ? 80 : 10; w.p1.gain.value = -4 * vox; w.p2.gain.value = 4 * vox; w.p3.gain.value = 2 * vox;
   w.cp.threshold.value = vox ? -12 - 12 * vox : 0; w.cp.ratio.value = 1 + 3 * vox;
   w.g.gain.value = vol * (1 + 1.5 * vox);
