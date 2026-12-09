@@ -60,6 +60,9 @@ const ICON = {
   out: I('<path d="M12 15V3m0 0L8 7m4-4 4 4"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/>'),
   link: I('<path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/>'),
   flag: I('<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>'),
+  magnet: I('<path d="M6 3v8a6 6 0 0 0 12 0V3M6 7h4M14 7h4M10 3v8a2 2 0 0 0 4 0V3"/>'),
+  copy: I('<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>'),
+  marker: I('<path d="M12 21s-6-5.5-6-11a6 6 0 0 1 12 0c0 5.5-6 11-6 11z"/><circle cx="12" cy="10" r="2"/>'),
   check: I('<path d="m5 12 5 5 9-10"/>'),
   x: I('<path d="M6 6l12 12M18 6 6 18"/>'),
   alert: I('<path d="M12 4 2.5 20h19z"/><path d="M12 10v4M12 17v.5"/>'),
@@ -98,16 +101,17 @@ const ICON = {
 };
 
 /* ---------------- modal ---------------- */
-function modal({ title, text = '', input = null, ok = 'אישור', cancel = 'ביטול', danger = false }) {
+function modal({ title, text = '', input = null, ok = 'אישור', cancel = 'ביטול', danger = false, alt = null }) {
   return new Promise(res => {
     const bg = document.createElement('div'); bg.className = 'modalbg';
     bg.innerHTML = `<div class="modal"><div class="mh">${esc(title)}</div><div class="mb">${esc(text)}${input !== null ? `<input type="text" value="${esc(input)}">` : ''}</div>
-      <div class="mf">${cancel ? `<button class="btn" data-c>${cancel}</button>` : ''}<button class="btn ${danger ? 'danger' : 'pri'}" data-o>${ok}</button></div></div>`;
+      <div class="mf">${alt ? `<button class="btn danger" data-a style="margin-inline-end:auto">${alt}</button>` : ''}${cancel ? `<button class="btn" data-c>${cancel}</button>` : ''}<button class="btn ${danger ? 'danger' : 'pri'}" data-o>${ok}</button></div></div>`;
     document.body.appendChild(bg);
     const inp = $('input', bg); if (inp) { inp.focus(); inp.select(); }
     const close = v => { bg.remove(); res(v); };
     $('[data-o]', bg).onclick = () => close(inp ? inp.value : true);
     if ($('[data-c]', bg)) $('[data-c]', bg).onclick = () => close(null);
+    if ($('[data-a]', bg)) $('[data-a]', bg).onclick = () => close(false);
     bg.onkeydown = e => { if (e.key === 'Enter') close(inp ? inp.value : true); if (e.key === 'Escape') close(null); };
     bg.onmousedown = e => { if (e.target === bg) close(null); };
     if (!inp) $('[data-o]', bg).focus();
@@ -116,7 +120,7 @@ function modal({ title, text = '', input = null, ok = 'אישור', cancel = 'ב
 const ask = (title, text, ok = 'המשך', danger = false) => modal({ title, text, ok, danger });
 
 /* ---------------- state & router ---------------- */
-const S = { p: null, player: null, tl: null, jobsSeen: {}, doneAt: {}, inT: null, outT: null, undo: [], redo: [] };
+const S = { p: null, player: null, tl: null, jobsSeen: {}, doneAt: {}, inT: null, outT: null, undo: [], redo: [], snapOn: localStorage.getItem('ps_snap') !== '0' };
 window.addEventListener('hashchange', route);
 window.addEventListener('resize', debounce(() => { if (S.p && /\/(edit|subs|gfx|shorts)$|^#\/preview\//.test(location.hash)) route(); }, 300));
 
@@ -1553,7 +1557,7 @@ class Timeline {
     this.hd = $('.tlh', host);
     this.sc = $('.tlscroll', host); this.cv = $('canvas', host); this.spc = $('.sp', host);
     this.cv.style.position = 'absolute'; this.cv.style.top = '0';
-    this.zoom = 1; this.sel = -1; this.subSel = -1; this.clipSel = null; this.imgs = {};
+    this.zoom = 1; this.sel = -1; this.subSel = -1; this.clipSel = null; this.msel = new Set(); this.imgs = {};
     this.sizeRows(); this.head();
     this.resize();
     this.sc.onscroll = () => { this.cv.style.left = this.sc.scrollLeft + 'px'; this.draw(); };
@@ -1561,11 +1565,11 @@ class Timeline {
     this.cv.onmousedown = e => this.down(e);
     this.cv.onmousemove = e => this.hover(e);
     this.cv.oncontextmenu = e => this.withPod(e.offsetX, () => this.actMenu(e));
-    this.cv.ondblclick = e => this.withPod(e.offsetX, async () => {
+    this.cv.ondblclick = e => { if (e.offsetY < TL.ruler && this.markerHit(e.offsetX)) return editMarker(this.markerHit(e.offsetX)); this.withPod(e.offsetX, async () => {
       if (!this.inSubs(e.offsetY)) return; const h = this.subHit(e.offsetX); if (!h) return;
       const s = this.p.subtitles[h[0]]; const v = await modal({ title: 'עריכת כתובית', text: `${tc(s.start)} – ${tc(s.end)}`, input: s.text, ok: 'שמירה' });
       if (v == null || v === s.text) return; pushUndo(); s.text = v; saveSubs(); this.player.subKey = ''; this.player.frame(true); this.draw();
-    });
+    }); };
     this.cv.addEventListener('wheel', e => { if (e.ctrlKey || e.metaKey || e.altKey) { e.preventDefault(); this.setZoom(this.zoom * (e.deltaY < 0 ? 1.25 : 0.8), e); } else if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) { e.preventDefault(); this.sc.scrollLeft += e.deltaY; } }, { passive: false });
     this.cv.ondragover = e => { e.preventDefault(); this.dropAt = [e.offsetX, e.offsetY]; this.draw(); };
     this.cv.ondragleave = () => { this.dropAt = null; this.draw(); };
@@ -1765,11 +1769,77 @@ class Timeline {
     m.onclick = ev => { const b = ev.target.closest('[data-l]'); if (!b) return; closeFloat(); if (b.dataset.l === run.l) return; pushUndo(); act.labels.fill(b.dataset.l, run.a, run.b); act.labels = act.labels.slice(); saveAct(); this.draw(); spkEdited(); };
     return true;
   }
-  selClip(id) { if (this.clipSel === id) return; this.clipSel = id; renderClipProps(); this.draw(); }
+  selClip(id, keep) {
+    if (!keep && this.msel.size) { this.msel.clear(); if (this.clipSel === id) { updTlInfo(); this.draw(); } }
+    if (this.clipSel === id) return; this.clipSel = id; renderClipProps(); updTlInfo(); this.draw();
+  }
+  isSel(id) { return id === this.clipSel || this.msel.has(id); }
+  /* all selected clips (the main one first) */
+  selList() { const t = tlOf(this.p); return [this.clipSel, ...this.msel].map(id => t.clips.find(c => c.id === id)).filter((c, i, a) => c && a.indexOf(c) === i); }
+  /* Shift / Ctrl + click: add or remove a clip from the selection */
+  toggleSel(c) {
+    if (this.isSel(c.id)) {
+      if (c.id === this.clipSel) { const [n] = this.msel; if (n) this.msel.delete(n); this.clipSel = n || null; } else this.msel.delete(c.id);
+    } else { if (this.clipSel) this.msel.add(this.clipSel); this.clipSel = c.id; }
+    renderClipProps(); updTlInfo(); this.draw();
+  }
+  selectClips(list) { this.msel = new Set(list.slice(1).map(c => c.id)); this.clipSel = list[0]?.id || null; renderClipProps(); updTlInfo(); this.draw(); }
+  /* drag in an empty part of the tracks: a box that selects every clip it touches */
+  marquee(e) {
+    const r0 = this.cv.getBoundingClientRect(), x0 = e.clientX - r0.left, y0 = e.clientY - r0.top, add = e.shiftKey || e.ctrlKey || e.metaKey;
+    const base = add ? this.selList() : [];
+    let on = false;
+    const move = ev => {
+      const r = this.cv.getBoundingClientRect(), x = ev.clientX - r.left, y = ev.clientY - r.top;
+      if (!on && Math.hypot(x - x0, y - y0) < 5) return;
+      on = true; this.box = [Math.min(x0, x), Math.min(y0, y), Math.abs(x - x0), Math.abs(y - y0)];
+      const [bx, by, bw, bh] = this.box, Ta = this.Tx(bx), Tb = this.Tx(bx + bw);
+      const hit = TL.rows.filter(rw => rw.y + rw.h >= by && rw.y <= by + bh).flatMap(rw => tlOf(this.p).clips.filter(c => c.track === rw.id && c.start < Tb && c.start + clipLen(c) > Ta));
+      const list = [...base, ...hit.filter(c => !base.includes(c))];
+      this.msel = new Set(list.slice(1).map(c => c.id)); this.clipSel = list[0]?.id || null; this.draw();
+    };
+    const up = ev => {
+      removeEventListener('mousemove', move); removeEventListener('mouseup', up);
+      if (!on) { if (!add) { this.selClip(null); this.sel = -1; this.subSel = -1; refreshShotRows(); } const r = this.cv.getBoundingClientRect(); this.player.seekT(this.Tx(ev.clientX - r.left)); return; }
+      this.box = null; renderClipProps(); updTlInfo(); this.draw();
+    };
+    addEventListener('mousemove', move); addEventListener('mouseup', up);
+  }
+  /* drag several selected clips together (upper tracks move in time, the main track keeps its order) */
+  dragGroup(c, e) {
+    const r0 = this.cv.getBoundingClientRect(), x0 = e.clientX, T0 = this.Tx(e.clientX - r0.left);
+    const list = this.selList().filter(k => k.track !== 'V1'), o = new Map(list.map(k => [k, k.start])), ids = new Set(list.map(k => k.id));
+    if (!list.length) return this.scrub(e);
+    const first = Math.min(...list.map(k => k.start));
+    let moved = false; this._fixDur = this.dur;
+    const free = (k, s) => s >= 0 && tlOf(this.p).clips.every(q => q.track !== k.track || ids.has(q.id) || s + clipLen(k) <= q.start + 1e-4 || s >= q.start + clipLen(q) - 1e-4);
+    const move = ev => {
+      if (!moved && Math.abs(ev.clientX - x0) < 4) return;
+      if (!moved) { pushUndo(); moved = true; this.cv.style.cursor = 'grabbing'; }
+      const r = this.cv.getBoundingClientRect(); let d = Math.max(-first, this.Tx(ev.clientX - r.left) - T0);
+      const s = this.snapT(o.get(c) + d, c.id); if (s !== o.get(c) + d) d = s - o.get(c);
+      if (list.every(k => free(k, o.get(k) + d))) { for (const k of list) k.start = r4(o.get(k) + d); this.player.seqChanged(); this.draw(); }
+    };
+    const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); this.cv.style.cursor = ''; this._fixDur = null; this.resize(); if (moved) { tlNorm(this.p); saveTL(); renderClipProps(); updTlInfo(); } };
+    addEventListener('mousemove', move); addEventListener('mouseup', up);
+  }
+  markerHit(x) { return (this.p.markers || []).find(m => Math.abs(this.X(m.t) - x) <= 6); }
+  /* drag a marker along the ruler; a click without moving jumps to it, double-click edits it */
+  dragMarker(m, e) {
+    const x0 = e.clientX, t0 = m.t; let moved = false;
+    const move = ev => {
+      if (!moved && Math.abs(ev.clientX - x0) < 3) return;
+      if (!moved) { pushUndo(); moved = true; }
+      const r = this.cv.getBoundingClientRect(); m.t = r4(Math.max(0, Math.min(tlDur(this.p), t0 + this.Tx(ev.clientX - r.left) - this.Tx(x0 - r.left)))); this.draw();
+    };
+    const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); if (moved) saveMk(); else this.player.seekT(m.t); };
+    addEventListener('mousemove', move); addEventListener('mouseup', up);
+  }
   /* snap a timeline time to the playhead and to clip edges (within 8px) */
   snapT(T, skip) {
+    if (!S.snapOn) return T;
     const lim = 8 / this.pps; let best = T, bd = lim;
-    const cand = [this.player.T, 0];
+    const cand = [this.player.T, 0, ...(this.p.markers || []).map(m => m.t)];
     for (const c of tlOf(this.p).clips) if (c.id !== skip) cand.push(c.start, c.start + clipLen(c));
     for (const v of cand) { const d = Math.abs(v - T); if (d < bd) { bd = d; best = v; } }
     return best;
@@ -1871,14 +1941,20 @@ class Timeline {
         if (Math.abs(x - b) <= 7) { e.preventDefault(); return this.dragFade(k, 'fo', e); }
       }
     }
+    if (y < TL.ruler) { const m = this.markerHit(x); if (m) { e.preventDefault(); return this.dragMarker(m, e); } }
     if (row) {
-      const edge = this.edgeHit(row.id, x);
+      const mod = e.shiftKey || e.ctrlKey || e.metaKey;
+      const edge = !mod && this.edgeHit(row.id, x);
       if (edge) { e.preventDefault(); this.sel = -1; return this.dragTrim(edge[0], edge[1], e); }
       const c = clipAt(this.p, row.id, T);
-      if (c && (c.src !== 'pod' || c.frz || y < row.y + 17)) { e.preventDefault(); return this.dragClip(c, e); }
-      if (c && c.src === 'pod') return this.podDown(e, c);
-      this.selClip(null); this.sel = -1; this.subSel = -1; refreshShotRows();
-      return this.scrub(e);
+      if (c && (c.src !== 'pod' || c.frz || y < row.y + 17)) {
+        e.preventDefault();
+        if (mod) return this.toggleSel(c);
+        if (this.msel.size && this.isSel(c.id)) return this.dragGroup(c, e);
+        return this.dragClip(c, e);
+      }
+      if (c && c.src === 'pod') { if (mod) { e.preventDefault(); return this.toggleSel(c); } return this.podDown(e, c); }
+      e.preventDefault(); return this.marquee(e);
     }
     const pod = this.podAtX(x);
     if (pod && y > TL.ruler) return this.podDown(e, pod);
@@ -1943,6 +2019,13 @@ class Timeline {
       const x = Math.round(this.X(ch.t)) + 0.5; if (x < -2 || x > W + 2) continue;
       c.fillStyle = '#7FE3FF'; c.fillRect(x, 0, 1.5, TL.ruler); c.beginPath(); c.moveTo(x, 0); c.lineTo(x + 7, 3.5); c.lineTo(x, 7); c.fill();
     }
+    // markers (M): coloured pins on the ruler, with their note
+    for (const m of p.markers || []) {
+      const x = Math.round(this.X(m.t)) + 0.5; if (x < -60 || x > W + 4) continue;
+      c.fillStyle = m.c || '#ffb02e'; c.fillRect(x - 0.5, TL.ruler - 8, 1.5, 8);
+      c.beginPath(); c.moveTo(x - 5, 13); c.lineTo(x + 5, 13); c.lineTo(x + 5, 20); c.lineTo(x, 25); c.lineTo(x - 5, 20); c.closePath(); c.fill();
+      if (m.n && this.pps > 2) { c.font = '700 10px Heebo'; const tw = c.measureText(m.n).width; rr(c, x + 7, 12, tw + 10, 14, 4); c.fill(); c.fillStyle = '#10140a'; c.textAlign = 'left'; c.direction = 'rtl'; c.fillText(m.n, x + 12, 19.5); c.direction = 'ltr'; }
+    }
     // in/out
     if (S.inT != null || S.outT != null) {
       const a = this.X(S.inT ?? 0), b = this.X(S.outT ?? tlDur(p));
@@ -1968,7 +2051,7 @@ class Timeline {
       if (k.src === 'pod' && !k.frz) {
         if (clipSp(k) !== 1 && xb - xa > 40) { c.fillStyle = COL.acc; c.font = '800 10.5px Heebo'; c.textAlign = 'left'; c.fillText(spLabel(k), xa + 6, TL.shotY - 4); }
         c.save(); rr(c, xa + 1, TL.shotY, xb - xa - 2, 16, 8); c.clip(); c.fillStyle = '#00000045'; c.fillRect(xa, TL.shotY, xb - xa, 16); c.restore();
-        if (k.id === this.clipSel) { c.strokeStyle = COL.acc; c.lineWidth = 2.5; rr(c, xa + 1.25, TL.shotY + 1.25, xb - xa - 2.5, TL.shotH - 2.5, 7); c.stroke(); }
+        if (this.isSel(k.id)) { c.strokeStyle = COL.acc; c.lineWidth = 2.5; rr(c, xa + 1.25, TL.shotY + 1.25, xb - xa - 2.5, TL.shotH - 2.5, 7); c.stroke(); }
       }
       if (k.start > 0.001) { c.fillStyle = COL.lane; c.fillRect(Math.round(xa) - 1, TL.shotY - 2, 2, TL.shotH + 4); }
     }
@@ -1999,6 +2082,8 @@ class Timeline {
       c.fillStyle = r.kind === 'silence' ? '#ff4a4a38' : '#ffb02e40'; c.fillRect(a, TL.ruler, Math.max(1, b - a), this.H);
       c.fillStyle = r.kind === 'silence' ? '#ff4a4a' : '#ffb02e'; c.fillRect(a, TL.ruler, Math.max(1, b - a), 3);
     }
+    // selection box
+    if (this.box) { const [bx, by, bw, bh] = this.box; c.fillStyle = COL.acc + '1c'; c.fillRect(bx, by, bw, bh); c.strokeStyle = COL.acc; c.lineWidth = 1; c.setLineDash([4, 3]); c.strokeRect(bx + 0.5, by + 0.5, bw, bh); c.setLineDash([]); }
     // playhead
     const px = Math.round(this.X(this.player.T)) + 0.5;
     c.fillStyle = '#fff'; c.fillRect(px - 0.5, 4, 1.5, this.H);
@@ -2069,7 +2154,7 @@ class Timeline {
     if (kind === 'text' && w > 20) { c.fillStyle = '#fff'; c.font = '800 13px Heebo'; c.textAlign = 'left'; c.direction = 'rtl'; c.fillText('T  ' + (k.text || '').replace(/\n/g, ' '), x + 8, y + 16 + (h - 16) / 2); c.direction = 'ltr'; }
     if (w > 30) { c.fillStyle = '#fff'; c.font = '600 10.5px Heebo'; c.textAlign = 'left'; c.direction = 'rtl'; c.fillText(`${k.frz ? '❄ הקפאה' : kind === 'text' ? 'טקסט' : name} · ${tcs(clipLen(k))}${spLabel(k) ? ' · \u2066' + spLabel(k) + '\u2069' : ''}`, x + 8, y + 8.5); c.direction = 'ltr'; }
     c.restore();
-    if (k.id === this.clipSel) { c.strokeStyle = COL.acc; c.lineWidth = 2.5; rr(c, x + 1.25, y + 1.25, w - 2.5, h - 2.5, 7); c.stroke(); c.fillStyle = COL.acc; rr(c, x + 3, y + h / 2 - 8, 3, 16, 1.5); c.fill(); rr(c, x + w - 6, y + h / 2 - 8, 3, 16, 1.5); c.fill(); }
+    if (this.isSel(k.id)) { c.strokeStyle = COL.acc; c.lineWidth = 2.5; rr(c, x + 1.25, y + 1.25, w - 2.5, h - 2.5, 7); c.stroke(); } if (k.id === this.clipSel) { c.fillStyle = COL.acc; rr(c, x + 3, y + h / 2 - 8, 3, 16, 1.5); c.fill(); rr(c, x + w - 6, y + h / 2 - 8, 3, 16, 1.5); c.fill(); }
     c.globalAlpha = 1;
   }
   /* the classic lanes of one podcast piece (this.map is set; drawing is clipped to the piece) */
@@ -2151,13 +2236,14 @@ function rr(c, x, y, w, h, r) { r = Math.min(r, w / 2, h / 2); c.beginPath(); c.
 /* ---------------- edit operations ---------------- */
 function rle(a) { const o = []; for (const x of a) { const l = o[o.length - 1]; if (l && l[0] === x) l[1]++; else o.push([x, 1]); } return o; }
 function unrle(o) { const a = []; for (const [x, n] of o) for (let i = 0; i < n; i++) a.push(x); return a; }
-function snap() { return JSON.stringify({ segments: S.p.segments, subtitles: S.p.subtitles, graphics: S.p.graphics || [], act: S.p.activity ? rle(S.p.activity.labels) : null, tl: S.p.timeline || null, ch: S.p.chapters || [] }); }
+function snap() { return JSON.stringify({ segments: S.p.segments, subtitles: S.p.subtitles, graphics: S.p.graphics || [], act: S.p.activity ? rle(S.p.activity.labels) : null, tl: S.p.timeline || null, ch: S.p.chapters || [], mk: S.p.markers || [] }); }
 function pushUndo() { if (!S.p) return; S.undo.push(snap()); if (S.undo.length > 150) S.undo.shift(); S.redo = []; histButtons(); }
 function histButtons() { const u = $('#bUndo'), r = $('#bRedo'); if (u) u.disabled = !S.undo.length; if (r) r.disabled = !S.redo.length; }
 function restore(json) {
   const o = JSON.parse(json); S.p.segments = o.segments; S.p.subtitles = o.subtitles; S.p.graphics = o.graphics || [];
   const tlChanged = JSON.stringify(o.tl ?? null) !== JSON.stringify(S.p.timeline ?? null);
-  if (tlChanged) { S.p.timeline = o.tl; saveTL(); if (S.tl) S.tl.clipSel = null; S.player?.seqChanged(); S.tl?.relayout(); renderClipProps(); }
+  if (o.mk && JSON.stringify(o.mk) !== JSON.stringify(S.p.markers || [])) { S.p.markers = o.mk; saveMk(); }
+  if (tlChanged) { S.p.timeline = o.tl; saveTL(); if (S.tl) { S.tl.clipSel = null; S.tl.msel.clear(); } S.player?.seqChanged(); S.tl?.relayout(); renderClipProps(); }
   if (o.ch && JSON.stringify(o.ch) !== JSON.stringify(S.p.chapters || [])) { S.p.chapters = o.ch; saveCh(); if ($('#chBox')) renderChapters(); }
   if (o.act && S.p.activity) { const l = unrle(o.act); if (l.join() !== S.p.activity.labels.join()) { S.p.activity.labels = l; saveAct(); } }
   saveHist(); histButtons();
@@ -2189,6 +2275,13 @@ document.addEventListener('keydown', e => {
   const k = keyCode(e);
   if (k === 'Space' || e.code === 'Numpad0') { e.preventDefault(); P.toggle(); return; }
   if ((e.ctrlKey || e.metaKey) && k === 'KeyB' && S.tl) { e.preventDefault(); return splitClip(); }
+  if ((e.ctrlKey || e.metaKey) && S.tl && !$('#tx') && !e.altKey) {
+    if (k === 'KeyC') { e.preventDefault(); return copyClips(); }
+    if (k === 'KeyX') { e.preventDefault(); return copyClips(true); }
+    if (k === 'KeyV') { e.preventDefault(); return pasteClips(); }
+    if (k === 'KeyD') { e.preventDefault(); return duplicateClips(); }
+    if (k === 'KeyA') { e.preventDefault(); return S.tl.selectClips(tlOf(S.p).clips.slice()); }
+  }
   if (e.ctrlKey || e.metaKey) return;
   if (k === 'ArrowLeft' || k === 'ArrowRight') { e.preventDefault(); P.seekT(P.T + (e.shiftKey ? 5 : 1 / 30) * (k === 'ArrowRight' ? 1 : -1)); return; }
   if (k === 'Home') return P.seekT(0); if (k === 'End') return P.seekT(P.dur);
@@ -2207,8 +2300,12 @@ document.addEventListener('keydown', e => {
   if (k === 'KeyB' || (k === 'KeyS' && !P.inPod())) return splitClip();  // B: split the clip (S: camera cut inside the podcast)
   if (k === 'KeyS') return cutHere();
   if (k === 'KeyZ') return toggleZoom();
+  if (k === 'KeyM') return toggleMarker();
+  if (k === 'KeyN') return toggleSnap();
+  if (k === 'ArrowUp' || k === 'ArrowDown') { e.preventDefault(); return jumpEdit(k === 'ArrowDown' ? 1 : -1); }
+  if (k === 'Escape' && (S.tl.clipSel || S.tl.msel.size)) return S.tl.selClip(null);
   if (k === 'KeyF') return freezeFrame();
-  if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); return S.tl.clipSel ? deleteClip() : removeCut(); }
+  if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); return S.tl.clipSel || S.tl.msel.size ? deleteClip() : removeCut(); }
   if (k === 'Equal' || k === 'NumpadAdd') return S.tl.setZoom(S.tl.zoom * 1.5);
   if (k === 'Minus' || k === 'NumpadSubtract') return S.tl.setZoom(S.tl.zoom / 1.5);
 });
@@ -2308,9 +2405,72 @@ function freezeFrame(len = 2) {
   });
 }
 function deleteClip() {
-  const p = S.p, c = clipById(p, S.tl?.clipSel); if (!c) return toast('לא נבחר קליפ');
-  tlEdit(() => { tlOf(p).clips = tlOf(p).clips.filter(k => k !== c); S.tl.clipSel = null; });
+  const p = S.p, list = S.tl?.selList() || []; if (!list.length) return toast('לא נבחר קליפ');
+  tlEdit(() => { tlOf(p).clips = tlOf(p).clips.filter(k => !list.includes(k)); S.tl.clipSel = null; S.tl.msel.clear(); });
 }
+/* copy / cut / paste / duplicate (Ctrl+C / X / V / D). Clips keep their spacing and tracks; the main track
+   gets its pieces inserted at the playhead, upper tracks use the same track if free, else a new one */
+function copyClips(cut) {
+  const list = S.tl.selList(); if (!list.length) return toast('בוחרים קודם קליפ (Shift+קליק לכמה)');
+  const t0 = Math.min(...list.map(c => c.start));
+  S.clipboard = list.slice().sort((a, b) => a.start - b.start).map(c => ({ ...JSON.parse(JSON.stringify(c)), off: r4(c.start - t0) }));
+  if (cut) deleteClip(); else toast(list.length > 1 ? `הועתקו ${list.length} קליפים` : 'הקליפ הועתק');
+}
+function pasteClips(T) {
+  const p = S.p, cb = S.clipboard, tl = S.tl; if (!cb?.length) return toast('אין מה להדביק (Ctrl+C על קליפ)');
+  if (T == null) T = S.player.T;
+  const out = [];
+  tlEdit(() => {
+    const t = tlOf(p); let v1 = T;
+    for (const o of cb) {
+      const c = { ...JSON.parse(JSON.stringify(o)), id: newId() }; delete c.off;
+      if (c.src !== 'pod' && c.src !== 'text' && !libItem(p, c.src)) continue;
+      if (c.track === 'V1' || !trackOf(p, c.track)) {
+        if (c.track === 'V1' || clipInfo(p, c).kind !== 'audio') {
+          if (c.src === 'text') { c.track = newTrack('video'); c.start = r4(T + o.off); t.clips.push(c); out.push(c); continue; }
+          t.clips.push(c); tl.insertV1(c, v1 + 1e-3); v1 = c.start + clipLen(c); out.push(c); continue;
+        }
+        c.track = newTrack('audio');
+      }
+      const s = r4(T + o.off), len = clipLen(c), kind = trackOf(p, c.track).kind;
+      const free = id => t.clips.every(q => q.track !== id || s + len <= q.start + 1e-4 || s >= q.start + clipLen(q) - 1e-4);
+      if (!free(c.track)) c.track = t.tracks.find(x => x.kind === kind && x.id !== 'V1' && free(x.id))?.id || newTrack(kind);
+      c.start = s; t.clips.push(c); out.push(c);
+    }
+    tl.msel = new Set(out.slice(1).map(c => c.id)); tl.clipSel = out[0]?.id || null;
+  });
+  if (out.length) toast(out.length > 1 ? `הודבקו ${out.length} קליפים` : 'הקליפ הודבק');
+}
+function duplicateClips() {
+  const list = S.tl.selList(); if (!list.length) return toast('בוחרים קודם קליפ');
+  const keep = S.clipboard; copyClips(); const end = Math.max(...list.map(c => c.start + clipLen(c)));
+  const v1 = list.filter(c => c.track === 'V1'); pasteClips(v1.length ? Math.max(...v1.map(c => c.start + clipLen(c))) - 2e-3 : end); S.clipboard = keep;
+}
+/* markers: p.markers = [{t, n (note), c (colour)}] in timeline time. M adds one at the playhead (or removes it) */
+const saveMk = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { markers: S.p.markers || [] }).catch(e => toast('שמירה נכשלה: ' + e.message)), 400);
+const MK_COLS = ['#ffb02e', '#ff5470', '#7FE3FF', '#c6f432', '#b48cff'];
+function toggleMarker() {
+  const p = S.p, T = r4(S.player.T), M = (p.markers ||= []), near = M.find(m => Math.abs(m.t - T) * (S.tl?.pps || 50) < 5);
+  pushUndo();
+  if (near) M.splice(M.indexOf(near), 1); else { M.push({ t: T, c: MK_COLS[0] }); M.sort((a, b) => a.t - b.t); }
+  saveMk(); S.tl?.draw(); updTlInfo();
+}
+async function editMarker(m) {
+  const v = await modal({ title: 'סמן ב־' + tc(m.t), text: 'הערה קצרה שתופיע ליד הסמן', input: m.n || '', ok: 'שמירה', alt: 'מחיקת הסמן' });
+  if (v == null) return;
+  pushUndo();
+  if (v === false) S.p.markers.splice(S.p.markers.indexOf(m), 1); else m.n = v.trim() || undefined;
+  saveMk(); S.tl?.draw();
+}
+/* Up / Down: jump to the previous / next cut, clip edge or marker */
+function jumpEdit(dir) {
+  const P = S.player, T = P.T, pts = new Set([0, tlDur(S.p)]);
+  for (const c of tlOf(S.p).clips) { pts.add(r4(c.start)); pts.add(r4(c.start + clipLen(c))); }
+  for (const m of S.p.markers || []) pts.add(m.t);
+  const L = [...pts].sort((a, b) => a - b), to = dir > 0 ? L.find(x => x > T + 0.01) : L.findLast(x => x < T - 0.01);
+  if (to != null) P.seekT(to);
+}
+function toggleSnap() { S.snapOn = !S.snapOn; localStorage.setItem('ps_snap', S.snapOn ? '1' : '0'); $('#tSnap')?.classList.toggle('on', S.snapOn); toast(S.snapOn ? 'הצמדה פעילה' : 'הצמדה כבויה: גוררים בחופשיות'); }
 /* ducking: where someone talks (sound of the video tracks minus silences, found by the server), and the gain
    of a ducked clip at timeline time T. Same ramps as the export (server/voice.py). */
 const DUCK = { att: 0.15, rel: 0.6 };
@@ -2441,6 +2601,7 @@ function rippleV1(a, b) {
     c.start = r4(a); return true;
   });
   t.clips.push(...add);
+  if (S.p.markers?.length) { for (const m of S.p.markers) { if (m.t >= b) m.t = r4(m.t - L); else if (m.t > a) m.t = r4(a); } saveMk(); }
   if (S.p.chapters?.length) {  // chapters move with the cut
     for (const ch of S.p.chapters) { if (ch.t >= b) ch.t = r4(ch.t - L); else if (ch.t > a) ch.t = r4(a); }
     saveCh();
@@ -2507,7 +2668,8 @@ function deleteRange() {
 function updTlInfo() {
   const el = $('#tlinfo'); if (!el || !S.p) return;
   const n = tlOf(S.p).clips.length;
-  el.textContent = `${n} ${n === 1 ? 'קליפ' : 'קליפים'} · ${tcs(tlDur(S.p))}` + (S.p.sync ? ` · ${S.p.segments.length} שוטים` : '');
+  const ns = S.tl ? S.tl.selList().length : 0;
+  el.textContent = `${n} ${n === 1 ? 'קליפ' : 'קליפים'} · ${tcs(tlDur(S.p))}` + (S.p.sync ? ` · ${S.p.segments.length} שוטים` : '') + (ns > 1 ? ` · נבחרו ${ns}` : '');
 }
 /* properties of the selected clip (left panel) */
 function renderClipProps() {
@@ -3019,7 +3181,8 @@ function editTab() {
     <div class="tlp"><div class="ph"><span class="t">ציר זמן</span><span class="dim" id="tlinfo"></span>
       <span class="tltools"><button class="btn sm ghost" id="tSplit" title="פיצול הקליפ בנקודת הניגון (B)">${ICON.cut} פיצול</button><button class="btn sm ghost" id="tDel" title="מחיקת הקליפ הנבחר (Del)">${ICON.trash} מחיקה</button><button class="btn sm ghost" id="tRange" title="מוחק את הקטע שבין In ל-Out מכל הערוצים וסוגר את הרווח">${ICON.join} מחיקת In–Out</button>
       <span class="sep"></span><button class="btn sm ghost" id="tAddV" title="ערוץ וידאו חדש: מה שבו מכסה את מה שמתחתיו">${ICON.plus} ערוץ וידאו</button><button class="btn sm ghost" id="tAddA" title="ערוץ אודיו חדש: מוזיקה, אפקטים, קריינות">${ICON.plus} ערוץ אודיו</button>
-      <span class="sep"></span><button class="btn sm ghost" id="tAddT" title="שכבת טקסט חופשי בנקודת הניגון">${ICON.type} טקסט</button><button class="btn sm ghost" id="tTr" title="מעבר בחיתוך הקרוב לנקודת הניגון בערוץ הראשי">${ICON.trans} מעבר</button><button class="btn sm ghost" id="tFrz" title="מקפיא את הפריים שבנקודת הניגון לשתי שניות (F)">${ICON.snow} הקפאה</button></span>
+      <span class="sep"></span><button class="btn sm ghost" id="tAddT" title="שכבת טקסט חופשי בנקודת הניגון">${ICON.type} טקסט</button><button class="btn sm ghost" id="tTr" title="מעבר בחיתוך הקרוב לנקודת הניגון בערוץ הראשי">${ICON.trans} מעבר</button><button class="btn sm ghost" id="tFrz" title="מקפיא את הפריים שבנקודת הניגון לשתי שניות (F)">${ICON.snow} הקפאה</button>
+      <span class="sep"></span><button class="btn sm ghost" id="tMk" title="סמן בנקודת הניגון (M). דאבל־קליק על סמן לכתוב הערה, גוררים להזיז. חצים למעלה/למטה קופצים בין סמנים וחיתוכים">${ICON.marker} סמן</button><button class="btn sm ghost icon ${S.snapOn ? 'on' : ''}" id="tSnap" title="הצמדה לקצוות, לסמנים ולנקודת הניגון (N)">${ICON.magnet}</button></span>
       <span class="spacer"></span><button class="btn sm" id="spkApply" hidden title="בונה מחדש את חיתוכי המצלמות לפי הדוברים שתיקנת">${ICON.wand} עדכן מצלמות לפי הדוברים</button><span class="dim tlhelp" title="גוררים כתובית כדי להזיז אותה, ואת הקצוות שלה כדי למתוח. גוררים גבול בין דוברים כדי להזיז אותו. קליק ימני על דובר מחליף אותו. דאבל־קליק על כתובית עורך את הטקסט.">${ICON.info}</span>${ICON.search}<input type="range" id="tlzoom" dir="ltr" min="0" max="100" value="0" style="width:140px"></div><div id="tl" style="flex:1;min-height:0;display:flex;flex-direction:column"></div></div>
   </div>`;
   S.player = new Player($('#stage'), p, true);
@@ -3031,7 +3194,7 @@ function editTab() {
   $('#libSec').ontoggle = e => { S.libOpen = e.target.open; };
   $('#silSec').ontoggle = e => { S.silOpen = e.target.open; }; renderSil();
   $('#tSplit').onclick = splitClip; $('#tDel').onclick = deleteClip; $('#tRange').onclick = deleteRange;
-  $('#tAddV').onclick = () => addTrack('video'); $('#tAddA').onclick = () => addTrack('audio'); $('#tAddT').onclick = e => textMenu(e.currentTarget); $('#tFrz').onclick = () => freezeFrame(); $('#tTr').onclick = () => addTransition();
+  $('#tAddV').onclick = () => addTrack('video'); $('#tAddA').onclick = () => addTrack('audio'); $('#tAddT').onclick = e => textMenu(e.currentTarget); $('#tFrz').onclick = () => freezeFrame(); $('#tTr').onclick = () => addTransition(); $('#tMk').onclick = toggleMarker; $('#tSnap').onclick = toggleSnap;
   const info = () => { const g = segAt(p.segments, S.player.t); $('#vinfo').textContent = g ? '· ' + shotName(g.shot) + (g.zoom ? ' · תקריב' : '') : ''; };
   let lastSeg = null;
   S.player.cbs.push(t => { const g = segAt(p.segments, t); if (g !== lastSeg) { lastSeg = g; info(); refreshShotRows(); } });
