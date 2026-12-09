@@ -221,7 +221,16 @@ kbd{font-family:var(--mono);font-size:calc(10.5px*var(--fk));background:var(--bg
 
 /* ---------- deliver ---------- */
 .dgrid{flex:1;display:grid;grid-template-columns:380px var(--gap) 1fr;min-height:0}
-.fmtsel{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.fmtsel{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.presets{display:grid;grid-template-columns:repeat(auto-fill,minmax(98px,1fr));gap:6px}
+.pre{display:flex;flex-direction:column;align-items:center;gap:3px;border:1px solid var(--line2);background:var(--bg2);border-radius:12px;padding:9px 4px 8px;cursor:pointer;color:var(--text);font:inherit}
+.pre:hover{border-color:#4a4d55}
+.pre.on{border-color:var(--acc);background:var(--accbg)}
+.pre .icon{width:22px;height:22px}
+.pre b{font-size:calc(12px*var(--fk));font-weight:700}
+.pre small{font-size:calc(10px*var(--fk));color:var(--dim);white-space:nowrap}
+.prewarn{margin-top:8px;padding:7px 10px;border-radius:10px;background:#ffb02e1a;color:#ffcf7a;font-size:calc(11.5px*var(--fk));display:flex;gap:6px;align-items:flex-start}
+.prewarn .icon{width:14px;height:14px;flex:none;margin-top:2px}
 .fmt{border:1px solid var(--line2);background:var(--bg2);border-radius:14px;padding:12px 4px 9px;text-align:center;cursor:pointer;color:var(--mute)}
 .fmt:hover{border-color:#4a4d55;color:var(--text)}
 .fmt.on{border-color:var(--acc);background:var(--accbg);color:var(--text)}

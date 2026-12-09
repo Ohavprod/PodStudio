@@ -10,7 +10,7 @@ _lock = threading.RLock()
 SPEAKER_COLORS = ["#FFFFFF", "#FFD84D", "#7FE3FF", "#FF9EC7", "#B4FF8A", "#FFB070"]
 
 DEFAULT_SETTINGS = {
-    "format": "9:16",          # 9:16 | 16:9 | 1:1
+    "format": "9:16",          # 9:16 | 16:9 | 1:1 | 4:5
     "height": 1920,
     "fps": 30,
     "intro_split": 6.0,        # seconds of shared (split/wide) shot at the start

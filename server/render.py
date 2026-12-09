@@ -12,6 +12,8 @@ def out_size(fmt, short=1080):
         return short * 16 // 9 // 2 * 2, short
     if fmt == "1:1":
         return short, short
+    if fmt == "4:5":
+        return short, short * 5 // 4 // 2 * 2
     return short, short * 16 // 9 // 2 * 2
 
 

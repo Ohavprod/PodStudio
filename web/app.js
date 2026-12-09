@@ -889,7 +889,7 @@ const saveTL = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { timeline
 
 /* ---------------- player ---------------- */
 function fitStage(fmt, maxW, maxH) {
-  const ar = fmt === '16:9' ? 16 / 9 : fmt === '1:1' ? 1 : 9 / 16;
+  const ar = fmt === '16:9' ? 16 / 9 : fmt === '1:1' ? 1 : fmt === '4:5' ? 4 / 5 : 9 / 16;
   let w = maxW, h = w / ar; if (h > maxH) { h = maxH; w = h * ar; }
   return [Math.floor(w), Math.floor(h)];
 }
@@ -3174,7 +3174,7 @@ function editTab() {
     <div class="panel"><div class="ph"><span class="t">תצוגה</span><span class="dim" id="vinfo"></span><span class="spacer"></span>
       <div class="segc" id="modeSeg" style="width:150px" ${pod ? '' : 'hidden'}><button data-mode="v">${ICON.cam} וידאו</button><button data-mode="a">${ICON.mic} שמע</button></div>
       <select id="asrc" style="height:24px;max-width:260px" title="מה שומעים" ${pod ? '' : 'hidden'}></select>
-      <div class="segc" id="fmtSeg" style="width:150px">${['9:16', '16:9', '1:1'].map(f => `<button data-fmt="${f}" class="${p.settings.format === f ? 'on' : ''}">${f}</button>`).join('')}</div></div>
+      <div class="segc" id="fmtSeg" style="width:196px">${['9:16', '16:9', '1:1', '4:5'].map(f => `<button data-fmt="${f}" class="${p.settings.format === f ? 'on' : ''}">${f}</button>`).join('')}</div></div>
       <div class="viewer"><div class="stage" id="stage"></div><canvas class="awave" id="awave"></canvas>
         <div class="aw-info" id="awinfo"></div></div>${transportHTML()}</div>
     <div class="gutter" style="grid-column:1/-1"></div>
@@ -3719,6 +3719,23 @@ async function shortsTab() {
 }
 
 /* ---------------- export tab ---------------- */
+/* ready settings per platform: format, resolution, loudness, subtitles, chapters, and the longest video it takes */
+const PRESETS = [
+  { id: 'yt', name: 'יוטיוב', sub: '16:9 · 1080p', fmt: '16:9', q: 1080, loud: 'streaming', subs: false, ch: true, ico: 'yt' },
+  { id: 'yt4k', name: 'יוטיוב 4K', sub: '16:9 · 2160p', fmt: '16:9', q: 2160, loud: 'streaming', subs: false, ch: true, ico: 'yt' },
+  { id: 'shorts', name: 'שורטס', sub: '9:16 · עד 3 דק׳', fmt: '9:16', q: 1080, loud: 'streaming', subs: true, max: 180, ico: 'sh' },
+  { id: 'tiktok', name: 'טיקטוק', sub: '9:16 · עד 10 דק׳', fmt: '9:16', q: 1080, loud: 'streaming', subs: true, max: 600, ico: 'tt' },
+  { id: 'reels', name: 'רילס', sub: '9:16 · עד 3 דק׳', fmt: '9:16', q: 1080, loud: 'streaming', subs: true, max: 180, ico: 'ig' },
+  { id: 'igfeed', name: 'פיד אינסטגרם', sub: '4:5 · 1080×1350', fmt: '4:5', q: 1080, loud: 'streaming', subs: true, ico: 'ig' },
+  { id: 'sq', name: 'ריבוע', sub: '1:1 · פייסבוק', fmt: '1:1', q: 1080, loud: 'streaming', subs: true, ico: 'fb' },
+];
+const PRE_ICO = {
+  yt: '<svg viewBox="0 0 24 24" class="icon"><rect x="2.5" y="5.5" width="19" height="13" rx="4" fill="#ff3b3b" stroke="none"/><path d="M10 9v6l5-3z" fill="#fff" stroke="none"/></svg>',
+  sh: '<svg viewBox="0 0 24 24" class="icon"><rect x="6.5" y="2.5" width="11" height="19" rx="3.5" fill="#ff3b3b" stroke="none"/><path d="M10.5 9.5v5l4-2.5z" fill="#fff" stroke="none"/></svg>',
+  tt: '<svg viewBox="0 0 24 24" class="icon"><path d="M14 3v11.5a3.5 3.5 0 1 1-3.5-3.5" stroke="#7FE3FF" stroke-width="2.4" fill="none"/><path d="M14 3c.5 2.6 2.3 4.3 5 4.5" stroke="#ff5470" stroke-width="2.4" fill="none"/></svg>',
+  ig: '<svg viewBox="0 0 24 24" class="icon"><rect x="3.5" y="3.5" width="17" height="17" rx="5" stroke="#ff7ab6" stroke-width="2" fill="none"/><circle cx="12" cy="12" r="4" stroke="#ffb02e" stroke-width="2" fill="none"/><circle cx="17" cy="7" r="1.2" fill="#ffb02e" stroke="none"/></svg>',
+  fb: '<svg viewBox="0 0 24 24" class="icon"><rect x="3.5" y="3.5" width="17" height="17" rx="4" fill="#4a7dff" stroke="none"/><path d="M13 20v-6h2.3l.4-2.7H13V9.8c0-.8.3-1.3 1.4-1.3h1.4V6.1a17 17 0 0 0-2-.1c-2 0-3.3 1.2-3.3 3.4v1.9H8.3V14h2.2v6" fill="#fff" stroke="none"/></svg>',
+};
 const LOUD = [['', 'בלי נרמול'], ['streaming', 'יוטיוב וספוטיפיי · ‎-14 LUFS'], ['apple', 'Apple Podcasts · ‎-16 LUFS'], ['broadcast', 'שידור · ‎-23 LUFS']];
 const loudOpts = sel => LOUD.map(([v, l]) => `<option value="${v}" ${v === sel ? 'selected' : ''}>${l}</option>`).join('');
 async function exportTab() {
@@ -3727,16 +3744,20 @@ async function exportTab() {
   const total = tlCustom(p) || !p.sync ? tlDur(p) : p.sync.duration;
   const ex = await api(`/api/projects/${p.id}/exports`);
   const hasRange = S.inT != null || S.outT != null;
-  const st = { format: set.format, short: 1080, range: hasRange ? 'io' : 'all' };
+  const st = { format: set.format, short: 1080, range: hasRange ? 'io' : 'all', pre: null };
+  const nCh = (p.chapters || []).length;
   $('#tab').innerHTML = `<div class="dgrid">
     <div class="panel"><div class="ph"><span class="t">הגדרות רינדור</span></div><div class="pb" style="padding:12px">
-      <div class="fld"><label>פורמט</label><div class="fmtsel" id="fmts">${[['9:16', 'שורטס', 14, 24], ['16:9', 'יוטיוב', 26, 15], ['1:1', 'ריבוע', 19, 19]].map(([f, l, w, h]) => `<div class="fmt" data-f="${f}"><div class="ar" style="width:${w}px;height:${h}px"></div><b>${f}</b><small>${l}</small></div>`).join('')}</div></div>
-      <div class="fld"><label>רזולוציה</label><div class="segc" id="qs"><button data-q="1080">1080p</button><button data-q="720">720p</button></div></div>
+      <div class="fld"><label>לאן מעלים?</label><div class="presets" id="pres">${PRESETS.map(o => `<button class="pre" data-pre="${o.id}">${PRE_ICO[o.ico]}<b>${o.name}</b><small>${o.sub}</small></button>`).join('')}</div>
+        <div class="prewarn" id="preWarn" hidden></div></div>
+      <div class="fld"><label>פורמט</label><div class="fmtsel" id="fmts">${[['9:16', 'שורטס', 14, 24], ['16:9', 'יוטיוב', 26, 15], ['1:1', 'ריבוע', 19, 19], ['4:5', 'פיד', 18, 22]].map(([f, l, w, h]) => `<div class="fmt" data-f="${f}"><div class="ar" style="width:${w}px;height:${h}px"></div><b>${f}</b><small>${l}</small></div>`).join('')}</div></div>
+      <div class="fld"><label>רזולוציה</label><div class="segc" id="qs"><button data-q="720">720p</button><button data-q="1080">1080p</button><button data-q="1440">1440p</button><button data-q="2160">4K</button></div></div>
       <div class="fld"><label>טווח</label><div class="segc" id="rg"><button data-r="all">הכול · ${tcs(total)}</button><button data-r="io" ${hasRange ? '' : 'disabled title="מסמנים In/Out בעריכה עם I ו-O"'}>In/Out${hasRange ? ' · ' + tcs((S.outT ?? total) - (S.inT ?? 0)) : ''}</button></div></div>
       <div class="fld"><label>אפשרויות</label>
         <label class="chkl"><input type="checkbox" id="xsubs" ${p.subtitles.length ? 'checked' : ''}> צריבת כתוביות</label>
         <label class="chkl"><input type="checkbox" id="xsrt" checked> קובץ SRT נלווה</label>
-        <label class="chkl"><input type="checkbox" id="xintro" ${set.intro_file ? 'checked' : 'disabled'}> פתיח בתחילת הסרטון</label></div>
+        <label class="chkl"><input type="checkbox" id="xintro" ${set.intro_file ? 'checked' : 'disabled'}> פתיח בתחילת הסרטון</label>
+        <label class="chkl" title="${nCh ? 'הפרקים נכנסים לקובץ (נראים בנגנים) ונשמר לידו קובץ טקסט עם שורות הזמן לתיאור ביוטיוב' : 'מוסיפים פרקים בלשונית טקסט'}"><input type="checkbox" id="xch" ${nCh ? 'checked' : 'disabled'}> פרקים בתוך הקובץ${nCh ? ` (${nCh})` : ''} + טקסט לתיאור ביוטיוב</label></div>
       <div class="fld"><label>עוצמת שמע</label><select id="xloud">${loudOpts(set.loudnorm ? (set.loud_target || 'streaming') : '')}</select></div>
       <div class="fld"><label>פתיח</label><div class="row dropzone" id="introDrop" data-kind="intro" style="border:1px dashed var(--line2);border-radius:4px;padding:6px 8px;min-height:34px">
         ${set.intro_file ? `<span class="tag ok" style="max-width:220px;overflow:hidden;text-overflow:ellipsis">${esc(set.intro_file.split('/').pop())}</span><span class="spacer"></span><button class="btn sm ghost danger" id="rmIntro">${ICON.x}</button>` : `<span class="dim">גוררים לכאן סרטון פתיח, או</span><button class="btn sm" id="pickIntro">בחר…</button>`}</div></div>
@@ -3782,14 +3803,30 @@ async function exportTab() {
     if (st.range === 'io') { body.t0 = S.inT ?? 0; body.t1 = S.outT ?? total; if (body.t1 <= body.t0) return toast('נקודת ה-Out לפני ה-In'); }
     try { await api(`/api/projects/${p.id}/export_audio`, 'POST', body); toast('ייצוא האודיו התחיל'); pollJobs(); } catch (e) { toast(e.message); }
   };
-  const refresh = () => { $$('#fmts .fmt').forEach(o => o.classList.toggle('on', o.dataset.f === st.format)); $$('#qs button').forEach(o => o.classList.toggle('on', +o.dataset.q === st.short)); $$('#rg button').forEach(o => o.classList.toggle('on', o.dataset.r === st.range)); };
+  const rangeLen = () => st.range === 'io' ? (S.outT ?? total) - (S.inT ?? 0) : total;
+  const refresh = () => {
+    const pr = PRESETS.find(o => o.id === st.pre);
+    if (pr && (pr.fmt !== st.format || pr.q !== st.short)) st.pre = null;
+    $$('#pres .pre').forEach(o => o.classList.toggle('on', o.dataset.pre === st.pre));
+    const w = $('#preWarn'), P = PRESETS.find(o => o.id === st.pre), L = rangeLen();
+    w.hidden = !(P?.max && L > P.max + 0.5);
+    if (!w.hidden) w.innerHTML = `${ICON.info} הסרטון ${tcs(L)}, ו${P.name} מקבל עד ${tcs(P.max)}. כדאי לסמן קטע עם I ו-O בעריכה ולבחור "In/Out".`;
+    $$('#fmts .fmt').forEach(o => o.classList.toggle('on', o.dataset.f === st.format)); $$('#qs button').forEach(o => o.classList.toggle('on', +o.dataset.q === st.short)); $$('#rg button').forEach(o => o.classList.toggle('on', o.dataset.r === st.range)); };
   refresh();
   $$('#fmts .fmt').forEach(o => o.onclick = () => { st.format = o.dataset.f; refresh(); });
   $$('#qs button').forEach(o => o.onclick = () => { st.short = +o.dataset.q; refresh(); });
   $$('#rg button').forEach(o => o.onclick = () => { st.range = o.dataset.r; refresh(); });
+  $$('#pres .pre').forEach(o => o.onclick = () => {
+    const P = PRESETS.find(x => x.id === o.dataset.pre); st.pre = P.id; st.format = P.fmt; st.short = P.q;
+    if (p.subtitles.length) $('#xsubs').checked = P.subs;
+    if (nCh) $('#xch').checked = !!P.ch;
+    const xl = $('#xloud'); if (xl.value !== P.loud) { xl.value = P.loud; xl.onchange({ target: xl }); }
+    refresh();
+  });
   bindSettings();
   $('#xgo').onclick = async () => {
-    const body = { format: st.format, short: st.short, subs: $('#xsubs').checked, srt: $('#xsrt').checked, intro: $('#xintro').checked, name: $('#xname').value };
+    const body = { format: st.format, short: st.short, subs: $('#xsubs').checked, srt: $('#xsrt').checked, intro: $('#xintro').checked, chapters: $('#xch').checked, name: $('#xname').value };
+    if (st.pre) body.name += ' – ' + PRESETS.find(o => o.id === st.pre).name;
     if (st.range === 'io') { body.t0 = S.inT ?? 0; body.t1 = S.outT ?? total; if (body.t1 <= body.t0) return toast('נקודת ה-Out לפני ה-In'); }
     try { await ensureMasks(); await api(`/api/projects/${p.id}/export`, 'POST', body); toast('הרינדור התחיל'); pollJobs(); } catch (e) { toast(e.message); }
   };
