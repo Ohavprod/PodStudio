@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import store, media, sync, speakers, edit, subtitles, render, podfile, update, loudness, graphics, shorts, fonts
-from . import timeline
+from . import timeline, color
 from .recorder import REC
 
 from .appdirs import ROOT, FROZEN
@@ -217,6 +217,17 @@ async def upload(pid: str, kind: str, file: UploadFile = File(...)):
             if not chunk:
                 break
             f.write(chunk)
+    if kind == "lut":  # colour look (.cube) for the clips
+        try:
+            it = color.import_lut(pid, rel, Path(file.filename).stem)
+        except Exception as e:
+            dst.unlink(missing_ok=True)
+            raise HTTPException(400, str(e))
+
+        def add_lut(p):
+            p["luts"] = [x for x in p.get("luts") or [] if x["id"] != it["id"]] + [it]
+        store.update(pid, add_lut)
+        return {"lut": it}
     try:
         return _add_media(pid, kind, rel, Path(file.filename).stem)
     except HTTPException:

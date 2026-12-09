@@ -591,6 +591,7 @@ async function uploadFiles(files, kind, after) {
     st.innerHTML = prevHTML;
   }
   if (kind === 'clip') { const q = await api('/api/projects/' + S.p.id); S.p.library = q.library || []; }
+  else if (kind === 'lut') { const q = await api('/api/projects/' + S.p.id); S.p.luts = q.luts || []; }
   else await loadP(S.p.id);
   (after || mediaTab)(); pollJobs();
 }
@@ -652,6 +653,27 @@ function tlCustom(p) {
   const c = t.clips[0]; return !(c.src === 'pod' && c.in <= 0.01 && Math.abs(c.out - podDur(p)) < 0.01 && !c.frz && clipSp(c) === 1);
 }
 function m2T(p, t) { for (const c of tlV1(p)) if (c.src === 'pod' && !c.frz && t >= c.in && t < c.out) return c.start + (t - c.in) / clipSp(c); return null; }
+/* colour of a clip: c.col = {br, ct, sat, tmp, tint, lut, li} (same maths as server/color.py). The preview uses
+   an SVG colour matrix; an imported LUT is shown by its affine fit (lut.m) */
+const COLK = ['br', 'ct', 'sat', 'tmp', 'tint'];
+const colOn = c => !!c && (COLK.some(k => Math.abs(c[k] || 0) > 1e-4) || (!!c.lut && (c.li ?? 1) > 0));
+function colMatrix(p, col) {
+  const br = col.br || 0, ct = col.ct || 0, sat = col.sat || 0, tmp = col.tmp || 0, tint = col.tint || 0;
+  const mul = (A, B) => A.map((r, i) => B[0].map((_, j) => r.reduce((s, v, k) => s + v * B[k][j], 0)));
+  let A = [[1 + 0.12 * tmp, 0, 0], [0, 1 - 0.1 * tint, 0], [0, 0, 1 - 0.12 * tmp]], o = [0, 0, 0];
+  const s = 1 + sat, Y = [0.2126, 0.7152, 0.0722], S2 = [0, 1, 2].map(i => [0, 1, 2].map(j => Y[j] * (1 - s) + (i === j ? s : 0)));
+  A = mul(S2, A);
+  const k = 1 + 0.7 * ct; A = A.map(r => r.map(v => v * k)); o = o.map(v => v * k + 0.5 * (1 - k) + 0.3 * br);
+  const lut = col.lut && (p.luts || []).find(x => x.id === col.lut);
+  if (lut) {
+    const li = Math.max(0, Math.min(1, col.li ?? 1));
+    const L = lut.m.map((r, i) => r.slice(0, 3).map((v, j) => v * li + (i === j ? 1 - li : 0))), lo = lut.m.map(r => r[3] * li);
+    o = A.map((r, i) => r.reduce((s, v, j) => s + v * lo[j], 0) + o[i]); A = mul(A, L);
+  }
+  return A.map((r, i) => [...r, 0, o[i]].map(v => +v.toFixed(5)).join(' ')).join(' ') + ' 0 0 0 1 0';
+}
+const LOOKS = [['', 'ללא', {}], ['warm', 'חם', { tmp: 0.5, sat: 0.1 }], ['cool', 'קר', { tmp: -0.5 }], ['vivid', 'חי', { sat: 0.35, ct: 0.15 }],
+  ['matte', 'דהוי', { ct: -0.25, br: 0.05, sat: -0.2 }], ['drama', 'דרמטי', { ct: 0.35, sat: -0.15, br: -0.03 }], ['vintage', 'וינטג׳', { tmp: 0.35, sat: -0.3, ct: -0.1, tint: -0.15 }], ['bw', 'שחור־לבן', { sat: -1, ct: 0.15 }]];
 /* transitions between V1 clips: clip.tr = {t, d} on the incoming clip. The transition takes d/2 from each side
    of the cut, so nothing moves (same as timeline.transitions on the server) */
 const TRANS = [['fade', 'עמעום'], ['black', 'דרך שחור'], ['white', 'דרך לבן'], ['slide', 'החלקה'], ['wipe', 'ניגוב'], ['zoom', 'זום'], ['circle', 'עיגול'], ['blur', 'טשטוש']];
@@ -837,6 +859,7 @@ class Player {
       }
     }
     this._wasPod = inPod;
+    for (const s of Object.values(this.slots)) this.colorEl(s.slot, inPod ? c1 : null);
     const order = tl.tracks.filter(t => t.kind === 'video').map(t => t.id), live = new Set();
     for (const c of tl.clips) {
       if (c.src === 'pod') continue;
@@ -884,10 +907,21 @@ class Player {
       this._trEls.push([o, i]);
     }
   }
+  /* colour look of a clip on a preview element (SVG colour matrix) */
+  colorEl(el, c) {
+    const on = colOn(c?.col), id = 'cf_' + c?.id;
+    if (!on) { if (el.style.filter) el.style.filter = ''; return; }
+    if (!this.svg) { this.svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); this.svg.setAttribute('width', 0); this.svg.setAttribute('height', 0); this.svg.style.position = 'absolute'; this.el.appendChild(this.svg); }
+    let f = this.svg.querySelector('#' + id);
+    if (!f) { f = document.createElementNS('http://www.w3.org/2000/svg', 'filter'); f.id = id; f.setAttribute('color-interpolation-filters', 'sRGB'); f.innerHTML = '<feColorMatrix type="matrix"/>'; this.svg.appendChild(f); }
+    const m = colMatrix(this.p, c.col), fm = f.firstChild;
+    if (fm.getAttribute('values') !== m) fm.setAttribute('values', m);
+    if (el.style.filter !== `url("#${id}")`) el.style.filter = `url("#${id}")`;
+  }
   /* place a picture / text layer like the export does (timeline.box / text_ass) */
   styleLayer(e) {
     const c = e.c, sc = Math.min(this.w, this.h) / 1080;
-    const key = JSON.stringify([c.x, c.y, c.s, c.op, c.rad, c.fit, c.text, c.font, c.size, c.color, c.bg, this.w]);
+    const key = JSON.stringify([c.x, c.y, c.s, c.op, c.rad, c.fit, c.text, c.font, c.size, c.color, c.bg, this.w, c.col, c.col && this.p.luts?.length]);
     if (key === e.key) return; e.key = key;
     if (c.src === 'text') {
       const inner = e.box.firstChild, sp = inner.firstChild, size = (c.size || 90) * sc, f = fontCSS(c.font || 'Heebo Black');
@@ -899,6 +933,7 @@ class Player {
       sp.textContent = c.text || '';
       return;
     }
+    this.colorEl(e.box, c);
     const [bw, bh, l, t] = clipBox(this.w, this.h, c, e.it);
     Object.assign(e.box.style, { left: l + 'px', top: t + 'px', width: bw + 'px', height: bh + 'px', opacity: c.op ?? 1, borderRadius: (c.rad || 0) * sc + 'px' });
     e.box.firstChild.style.objectFit = 'cover';
@@ -1959,6 +1994,8 @@ function renderClipProps() {
   const { kind, name, it } = clipInfo(p, c), pod = kind === 'pod', aud = pod || it?.has_audio, layer = kind === 'video' || kind === 'image';
   const canSp = !c.frz && (pod || kind === 'video' || kind === 'audio');
   const hasPrev = c.track === 'V1' && tlV1(p).indexOf(c) > 0;
+  const pic = pod || kind === 'video' || kind === 'image';
+  const csl = (k, label) => sl('col.' + k, label, -1, 1, 0.01, c.col?.[k] || 0, v => Math.round(v * 100));
   const sl = (id, label, min, max, step, val, fmt) => `<div class="prop"><label>${label}</label><input type="range" min="${min}" max="${max}" step="${step}" value="${val}" data-cp="${id}"><span class="v" data-cpv="${id}">${fmt(val)}</span></div>`;
   const pct = v => Math.round(v * 100) + '%';
   box.innerHTML = `<div class="clipname">${kind === 'audio' ? ICON.wave : kind === 'image' ? ICON.photo : kind === 'text' ? ICON.type : ICON.film}<b dir="auto">${esc(name)}</b><span class="dim mono">${spLabel(c) ? `<span dir="ltr">${spLabel(c)}</span> · ` : ''}${tcs(clipLen(c))}</span></div>
@@ -1978,6 +2015,12 @@ function renderClipProps() {
       ${sl('sp', 'מותאם', 0.1, 4, 0.05, clipSp(c), v => (+v).toFixed(2) + '×')}` : ''}
     ${hasPrev ? `<div id="cTrSec"><div class="sublbl">מעבר מהקליפ הקודם</div><div class="trg">${[['', 'חיתוך']].concat(TRANS).map(([k, l]) => `<button data-tr="${k}" class="${(c.tr?.t || '') === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       ${c.tr ? sl('trd', 'משך (שנ׳)', 0.2, 2, 0.05, c.tr.d || 0.5, v => (+v).toFixed(2)) : ''}</div>` : ''}
+    ${pic ? `<div id="cColSec"><div class="sublbl">צבע</div><div class="trg looks">${LOOKS.map(([k, l]) => `<button data-look="${k}" class="${(c.col?.look || '') === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+      ${csl('br', 'בהירות')}${csl('ct', 'ניגודיות')}${csl('sat', 'רוויה')}${csl('tmp', 'טמפרטורה')}${csl('tint', 'גוון')}
+      <div class="prop"><label>LUT</label><select id="cLut" style="grid-column:2/-1"><option value="">ללא</option>${(p.luts || []).map(l => `<option value="${l.id}" ${c.col?.lut === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}<option value="+">ייבוא קובץ ‎.cube‎…</option></select></div>
+      ${c.col?.lut ? sl('col.li', 'עוצמת LUT', 0, 1, 0.01, c.col.li ?? 1, pct) : ''}
+      <div class="row" style="gap:6px;margin:6px 0 4px;flex-wrap:wrap"><button class="btn sm" id="cColAll" title="אותו צבע לכל הסרטונים והתמונות בציר הזמן">החלה על כל הקליפים</button><button class="btn sm ghost" id="cColReset">איפוס</button></div>
+      <input type="file" id="cLutFile" accept=".cube" hidden></div>` : ''}
     ${c.frz ? `<div class="note" style="margin:2px 0 8px">פריים קפוא מ-<span dir="ltr">${tcs(c.in)}</span>. גוררים את הקצוות כדי לשנות את האורך.</div>` : ''}
     ${aud && !c.frz ? sl('vol', 'עוצמה', 0, 1, 0.01, c.vol ?? 1, pct) : ''}
     <div class="row" style="margin-top:10px;gap:6px;flex-wrap:wrap"><button class="btn sm" id="cSplit">${ICON.cut} פיצול<kbd>B</kbd></button><button class="btn sm" id="cDel">${ICON.trash} מחיקה<kbd>Del</kbd></button>${canSp && kind !== 'audio' ? `<button class="btn sm" id="cFrz">${ICON.snow} הקפאה<kbd>F</kbd></button>` : ''}</div>`;
@@ -1987,6 +2030,7 @@ function renderClipProps() {
     r.oninput = () => {
       const k = r.dataset.cp;
       if (k === 'sp') { setSpeed(c, +r.value); tlNorm(p); S.player.seqChanged(); S.tl.resize(); updTlInfo(); $('[data-cpv="sp"]', box).textContent = spLabel(c) || '1×'; $$('#cSp button').forEach(b => b.classList.toggle('on', Math.abs(clipSp(c) - b.dataset.sp) < 1e-3)); saveTL(); return; }
+      if (k.startsWith('col.')) { const kk = k.slice(4); c.col = { ...(c.col || {}), [kk]: r4(+r.value) }; if (kk !== 'li') delete c.col.look; $(`[data-cpv="${k}"]`, box).textContent = kk === 'li' ? pct(+r.value) : Math.round(r.value * 100); $$('[data-look]', box).forEach(b => b.classList.toggle('on', (c.col.look || '') === b.dataset.look)); live(); return; }
       if (k === 'trd') { c.tr.d = r4(+r.value); $('[data-cpv="trd"]', box).textContent = (+r.value).toFixed(2); live(); return; }
       c[k] = +r.value; $(`[data-cpv="${k}"]`, box).textContent = k === 'size' || k === 'rad' ? Math.round(r.value) : pct(+r.value); live(); };
   });
@@ -2000,6 +2044,25 @@ function renderClipProps() {
     bindColors(box, (k, v) => tlEdit(() => { c[k] = v; }));
   }
   $$('[data-tr]', box).forEach(b => b.onclick = () => { tlEdit(() => { if (!b.dataset.tr) c.tr = undefined; else c.tr = { t: b.dataset.tr, d: c.tr?.d || 0.6 }; }); if (b.dataset.tr) previewTr(c); });
+  if (pic) {
+    const keepLut = () => c.col?.lut ? { lut: c.col.lut, li: c.col.li ?? 1 } : {};
+    $$('[data-look]', box).forEach(b => b.onclick = () => tlEdit(() => { const L = LOOKS.find(x => x[0] === b.dataset.look); c.col = { ...keepLut(), ...L[2], ...(L[0] ? { look: L[0] } : {}) }; if (!colOn(c.col)) c.col = undefined; }));
+    $('#cColReset').onclick = () => tlEdit(() => { c.col = undefined; });
+    $('#cColAll').onclick = () => tlEdit(() => { for (const k of tlOf(p).clips) if (k !== c && (k.src === 'pod' || ['video', 'image'].includes(libItem(p, k.src)?.kind))) k.col = c.col ? { ...c.col } : undefined; toast('הצבע הוחל על כל הקליפים'); });
+    $('#cLut').onchange = async e => {
+      const v = e.target.value;
+      if (v !== '+') return tlEdit(() => { c.col = { ...(c.col || {}), lut: v || undefined, li: v ? (c.col?.li ?? 1) : undefined }; if (!colOn(c.col)) c.col = undefined; });
+      e.target.value = c.col?.lut || '';
+      $('#cLutFile').click();
+    };
+    $('#cLutFile').onchange = async e => {
+      const f = e.target.files[0]; if (!f) return;
+      const before = new Set((p.luts || []).map(x => x.id));
+      await uploadFiles([f], 'lut', () => { });
+      const n = (S.p.luts || []).find(x => !before.has(x.id)) || (S.p.luts || []).find(x => x.name === f.name.replace(/\.cube$/i, ''));
+      if (n) tlEdit(() => { c.col = { ...(c.col || {}), lut: n.id, li: 1 }; });
+    };
+  }
   $$('#cSp button').forEach(b => b.onclick = () => tlEdit(() => setSpeed(c, +b.dataset.sp)));
   const sr = $('[data-cp="sp"]', box); if (sr) sr.onchange = () => renderClipProps();
   if ($('#cFrz')) $('#cFrz').onclick = () => freezeFrame();
