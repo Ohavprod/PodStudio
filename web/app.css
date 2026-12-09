@@ -576,3 +576,8 @@ tr.miss .thumb{display:grid;place-items:center;color:#ff8a8d;background:#e5484d1
 .recopt{display:grid;gap:8px}
 .recopt .row{gap:6px;flex-wrap:wrap}
 .recdir{text-align:start;font-size:calc(11.5px*var(--fk));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+
+.prop.vdbp{grid-template-columns:110px 1fr 86px}
+.prop .v.vdb{display:flex;align-items:center;gap:3px}
+.prop .v.vdb input{width:60px;flex:none;height:24px;padding:0 4px;text-align:center;font-family:var(--mono,monospace)}
+.prop .v.vdb small{color:var(--dim,#8a93a6)}

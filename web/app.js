@@ -746,6 +746,54 @@ function tlCustom(p) {
   if (t.clips.length !== 1) return t.clips.length > 0 || podDur(p) <= 0;
   const c = t.clips[0]; return !(c.src === 'pod' && c.in <= 0.01 && Math.abs(c.out - podDur(p)) < 0.01 && !c.frz && clipSp(c) === 1);
 }
+/* timeline time -> podcast (master) time, the inverse of m2T */
+function T2m(p, T) { for (const c of tlV1(p)) if (c.src === 'pod' && !c.frz && T >= c.start && T < c.start + clipLen(c)) return { t: c.in + (T - c.start) * clipSp(c), c }; return null; }
+/* SRT / VTT text -> [{start, end, text}] */
+function parseSrt(txt) {
+  const ts = s => { const m = s.trim().match(/(?:(\d+):)?(\d+):(\d+)[,.](\d+)/); return m ? (+(m[1] || 0)) * 3600 + +m[2] * 60 + +m[3] + +('0.' + m[4]) : NaN; };
+  const out = [];
+  for (const blk of txt.replace(/^\uFEFF/, '').replace(/\r/g, '').split(/\n\s*\n/)) {
+    const L = blk.split('\n').map(x => x.trim()).filter(Boolean);
+    const i = L.findIndex(x => x.includes('-->')); if (i < 0) continue;
+    const [a, b] = L[i].split('-->'); const s = ts(a), e = ts(b);
+    const text = L.slice(i + 1).join(' ').replace(/<[^>]+>/g, '').replace(/\{[^}]*\}/g, '').replace(/\s+/g, ' ').trim();
+    if (!isNaN(s) && !isNaN(e) && e > s && text) out.push({ start: s, end: e, text });
+  }
+  return out.sort((x, y) => x.start - y.start);
+}
+async function importSrt(file) {
+  const p = S.p, buf = await file.arrayBuffer();
+  let txt; try { txt = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { txt = new TextDecoder('windows-1255').decode(buf); }  // old Hebrew SRT files
+  let L = parseSrt(txt);
+  if (!L.length) return toast('לא מצאתי כתוביות בקובץ. צריך קובץ SRT תקין', 5000);
+  let mode = 'master';
+  if (tlCustom(p)) {  // the SRT may follow the edited video or the original recording
+    const r = await modal({ title: 'לפי מה הזמנים בקובץ?', text: 'בפרויקט יש עריכה בציר הזמן. אם ה-SRT נוצר מהסרטון הערוך (למשל אחרי ייצוא), בוחרים "הסרטון הערוך". אם הוא נוצר מההקלטה המלאה, בוחרים "ההקלטה המקורית".', ok: 'הסרטון הערוך', alt: 'ההקלטה המקורית', cancel: 'ביטול' });
+    if (r !== true && r !== false) return;
+    mode = r ? 'edit' : 'master';
+  }
+  if (mode === 'edit') {
+    const M = [];
+    for (const s of L) {
+      const a = T2m(p, s.start); if (!a) continue;
+      const b = T2m(p, Math.max(s.start, s.end - 0.001));
+      const end = b && b.c === a.c ? b.t : a.c.out;
+      if (end > a.t) M.push({ start: a.t, end, text: s.text });
+    }
+    if (!M.length) return toast('אף כתובית מהקובץ לא נופלת על קטע מההקלטה בציר הזמן', 5000);
+    L = M;
+  }
+  const old = p.subtitles || [];
+  if (old.length && !await ask('החלפת הכתוביות', `הקובץ מכיל ${L.length} כתוביות, והן יחליפו את ${old.length} הכתוביות שבפרויקט. אפשר לבטל עם Ctrl+Z.`, 'החלפה')) return;
+  // keep each line's speaker (colour) and animation from the old subtitle it overlaps most
+  const near = s => { let best = null, bo = 0; for (const o of old) { const ov = Math.min(o.end, s.end) - Math.max(o.start, s.start); if (ov > bo) { bo = ov; best = o; } } return best; };
+  const def = p.speakers[0]?.id || 's1';
+  pushUndo();
+  p.subtitles = L.map(s => { const o = near(s), x = { start: +s.start.toFixed(2), end: +s.end.toFixed(2), text: s.text, speaker: o?.speaker || def }; if (o?.anim) x.anim = o.anim; return x; });
+  await api('/api/projects/' + p.id, 'PATCH', { subtitles: p.subtitles });
+  toast(`נטענו ${p.subtitles.length} כתוביות מ-${file.name}`, 4000);
+  subsTab();
+}
 function m2T(p, t) { for (const c of tlV1(p)) if (c.src === 'pod' && !c.frz && t >= c.in && t < c.out) return c.start + (t - c.in) / clipSp(c); return null; }
 /* colour of a clip: c.col = {br, ct, sat, tmp, tint, lut, li} (same maths as server/color.py). The preview uses
    an SVG colour matrix; an imported LUT is shown by its affine fit (lut.m) */
@@ -2963,9 +3011,13 @@ function fadeG(c, T) {
 const duckGain = (c, T) => c.duck > 0 && S.voice ? 1 - (1 - Math.pow(10, -c.duck / 20)) * talkAt(T) : 1;
 /* studio voice: the same chain as the export (server/voice.py vox_filter), built with Web Audio on a media
    element the first time it is needed; volume then goes through the chain's gain */
+/* clip volume: stored as a linear gain (c.vol), edited in dB. -60 dB and below = silent */
+const vol2db = v => v <= 0.001 ? -60 : Math.max(-60, Math.min(12, Math.round(20 * Math.log10(v) * 2) / 2));
+const db2vol = d => d <= -59.9 ? 0 : r4(10 ** (d / 20));
+const dbTxt = v => { const d = vol2db(v); return d <= -60 ? -60 : d; };
 function audOut(el, vol, vox) {
   vol = Math.max(0, vol); vox = Math.max(0, Math.min(1, vox || 0));
-  if (!el._wa && !vox) { el.volume = Math.min(1, vol); return; }
+  if (!el._wa && !vox && vol <= 1) { el.volume = vol; return; }  // a boost above 0 dB needs the Web Audio gain
   if (!el._wa) {
     try {
       const ac = S.actx ||= new AudioContext(), src = ac.createMediaElementSource(el), f = t => { const b = ac.createBiquadFilter(); b.type = t; return b; };
@@ -3160,7 +3212,7 @@ function renderClipProps() {
       <div class="note" id="cStabSt" style="margin:2px 0 8px">${!c.stab ? 'מחליק צילום רועד (מצלמה ביד, טלפון). התמונה מוגדלת מעט כדי להסתיר את השוליים.' : stabReady(it, c) ? 'מיוצב ✓ התצוגה והייצוא משתמשים בגרסה המיוצבת.' : S.stabJobs?.[it.id + '_' + stabK(c.stab)] ? 'מייצב…' : 'לוחצים "ייצוב הקליפ". הניתוח נעשה פעם אחת לכל קובץ.'}</div>` : ''}
     ${c.frz ? `<div class="note" style="margin:2px 0 8px">פריים קפוא מ-<span dir="ltr">${tcs(c.in)}</span>. גוררים את הקצוות כדי לשנות את האורך.</div>` : ''}
     <div class="sublbl">הופעה והיעלמות</div>${sl('fi', 'הופעה הדרגתית', 0, Math.min(5, r4(clipLen(c) / 2)), 0.05, c.fi || 0, v => +v > 0 ? (+v).toFixed(2) + 's' : 'כבוי')}${sl('fo', 'היעלמות הדרגתית', 0, Math.min(5, r4(clipLen(c) / 2)), 0.05, c.fo || 0, v => +v > 0 ? (+v).toFixed(2) + 's' : 'כבוי')}
-    ${aud && !c.frz ? sl('vol', 'עוצמה', 0, 1, 0.01, c.vol ?? 1, pct) + sl('vox', 'קול אולפן', 0, 1, 0.05, c.vox || 0, v => +v > 0 ? pct(v) : 'כבוי') : ''}
+    ${aud && !c.frz ? `<div class="prop vdbp"><label>עוצמה</label><input type="range" min="-60" max="12" step="0.5" value="${vol2db(c.vol ?? 1)}" data-cp="vdb"><span class="v vdb"><input type="number" id="cVdb" min="-60" max="12" step="0.5" value="${dbTxt(c.vol ?? 1)}" dir="ltr" title="dB · ‏0 = בלי שינוי, ‎-60 = שקט"><small>dB</small></span></div>` + sl('vox', 'קול אולפן', 0, 1, 0.05, c.vox || 0, v => +v > 0 ? pct(v) : 'כבוי') : ''}
     ${aud && !c.frz && c.track !== 'V1' ? sl('duck', 'הנמכה בדיבור', 0, 24, 1, c.duck || 0, v => +v > 0 ? `−${v}dB` : 'כבוי')
       + `<div class="note" style="margin:2px 0 6px">${c.duck > 0 ? `הקליפ יורד ב-${c.duck}dB כשמישהו מדבר (הקו הצהוב בציר הזמן), ועולה בחזרה בהפסקות.` : 'מפעילים כדי שהמוזיקה תרד לבד כשמישהו מדבר.'}</div>` : ''}
     <div class="row" style="margin-top:10px;gap:6px;flex-wrap:wrap"><button class="btn sm" id="cSplit">${ICON.cut} פיצול<kbd>B</kbd></button><button class="btn sm" id="cDel">${ICON.trash} מחיקה<kbd>Del</kbd></button>${canSp && kind !== 'audio' ? `<button class="btn sm" id="cFrz">${ICON.snow} הקפאה<kbd>F</kbd></button>` : ''}</div>`;
@@ -3179,10 +3231,12 @@ function renderClipProps() {
       if (k === 'ad') { c.ad = +r.value; $('[data-cpv="ad"]', box).textContent = (+r.value).toFixed(2) + 's'; live(); return; }
       if (k === 'fi' || k === 'fo') { c[k] = +r.value >= 0.05 ? +r.value : undefined; $(`[data-cpv="${k}"]`, box).textContent = +r.value >= 0.05 ? (+r.value).toFixed(2) + 's' : 'כבוי'; live(); return; }
       if (k === 'vox' || k === 'duck') { c[k] = +r.value > 0 ? +r.value : undefined; $(`[data-cpv="${k}"]`, box).textContent = +r.value > 0 ? (k === 'vox' ? pct(+r.value) : `−${r.value}dB`) : 'כבוי'; live(); return; }
+      if (k === 'vdb') { c.vol = db2vol(+r.value); $('#cVdb', box).value = dbTxt(c.vol); live(); return; }
       if (k === 'trd') { c.tr.d = r4(+r.value); $('[data-cpv="trd"]', box).textContent = (+r.value).toFixed(2); live(); return; }
       c[k] = +r.value; $(`[data-cpv="${k}"]`, box).textContent = k === 'size' || k === 'rad' ? Math.round(r.value) : pct(+r.value); live(); };
   });
   const dk = $('[data-cp="duck"]', box); if (dk) dk.onchange = () => renderClipProps();
+  const vd = $('#cVdb', box); if (vd) { vd.onfocus = () => pushUndo(); vd.onchange = () => { const v = Math.max(-60, Math.min(12, parseFloat(vd.value) || 0)); c.vol = db2vol(v); vd.value = dbTxt(c.vol); $('[data-cp="vdb"]', box).value = vol2db(c.vol); live(); }; }
   const sb = $('[data-cp="stab"]', box); if (sb) sb.onchange = () => renderClipProps();
   if ($('#cStab')) $('#cStab').onclick = () => stabilizeClip(c, it);
   $$('#cFit button').forEach(b => b.onclick = () => tlEdit(() => { c.fit = b.dataset.v; }));
@@ -3786,7 +3840,7 @@ function subsTab() {
   $('#tab').innerHTML = `<div class="subgrid" id="subgrid" style="grid-template-columns:1fr var(--gap) ${S.subW || +localStorage.subW || 440}px">
     <div class="panel"><div class="ph"><span class="t">כתוביות</span><span class="dim">${p.subtitles.length}</span><span class="spacer"></span>
       <input type="search" id="find" placeholder="חיפוש" style="height:28px;width:150px"><button class="btn sm" id="shiftBtn" title="הזזת כל הכתוביות קדימה או אחורה">${ICON.swap} הזזת הכל</button><button class="btn sm" id="addSub">${ICON.plus} בנקודה הנוכחית</button>
-      <a class="btn sm" href="/api/projects/${p.id}/srt">${ICON.dl} SRT</a><button class="btn sm" id="trBtn">${ICON.wand} ${p.subtitles.length ? 'תמלל מחדש' : 'תמלל'}</button></div>
+      <a class="btn sm" href="/api/projects/${p.id}/srt" title="הורדת הכתוביות כקובץ SRT">${ICON.dl} SRT</a><button class="btn sm" id="srtImp" title="טעינת קובץ SRT שמחליף את הכתוביות בפרויקט">${ICON.imp} טעינת SRT</button><input type="file" id="srtFile" accept=".srt,.vtt,text/plain" hidden><button class="btn sm" id="trBtn">${ICON.wand} ${p.subtitles.length ? 'תמלל מחדש' : 'תמלל'}</button></div>
       <div class="pb" id="sublist">${p.subtitles.length ? '' : `<div class="emptyp"><div>${ICON.cc}עוד אין כתוביות<br><span style="font-size:calc(12px*var(--fk))">"תמלל" מריץ את המודל העברי. בפעם הראשונה הוא יורד מהאינטרנט, וזה לוקח כמה דקות.</span></div></div>`}</div></div>
     <div class="gutter splitter" id="subSplit" title="גוררים כדי לשנות את הגודל"></div>
     <div class="sv">
@@ -3854,6 +3908,8 @@ function subsTab() {
     Object.assign(set, v, { sub_preset: b.dataset.preset }); saveP({ settings: { ...v, sub_preset: b.dataset.preset } });
     S.player.destroy(); subsTab();
   });
+  $('#srtImp').onclick = () => $('#srtFile').click();
+  $('#srtFile').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) await importSrt(f); };
   $('#shiftBtn').onclick = async () => {
     const v = await modal({ title: 'הזזת כל הכתוביות', text: 'בכמה שניות להזיז? מספר שלילי מקדים, חיובי מאחר (למשל ‎-0.25)', input: '0.2', ok: 'הזז' });
     const d = parseFloat(v); if (!v || isNaN(d) || !d) return;
