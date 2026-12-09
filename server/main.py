@@ -70,7 +70,7 @@ def get_project(pid: str):
         raise HTTPException(404)
 
 
-EDITABLE_TOP = ("name", "speakers", "segments", "subtitles", "graphics", "timeline")
+EDITABLE_TOP = ("name", "speakers", "segments", "subtitles", "graphics", "timeline", "chapters")
 CAM_FIELDS = ("speaker", "name", "fx", "fy", "face", "manual_offset")
 AUD_FIELDS = ("channel_map", "name", "gain_db", "muted", "manual_offset", "ch_muted")
 
@@ -849,6 +849,39 @@ def voice_ranges(pid: str, b: dict):
     if b.get("timeline"):
         q["timeline"] = b["timeline"]
     return {"ranges": voice.voice(p, timeline.get(q)), "att": voice.ATT, "rel": voice.REL}
+
+
+# ---------------- transcript, chapters, thumbnail ----------------
+@app.get("/api/projects/{pid}/words")
+def get_words(pid: str):
+    """Word timings of the podcast (master time), as transcribed."""
+    wf = store.path(pid, "cache", "words.json")
+    return json.loads(wf.read_text("utf-8")) if wf.exists() else []
+
+
+@app.get("/api/projects/{pid}/frame")
+def timeline_frame(pid: str, t: float = 0.0):
+    """One finished frame of the timeline at time t (for the thumbnail maker): JPEG, without subtitles."""
+    p = store.load(pid)
+    cache = store.path(pid, "cache")
+    tag = uuid.uuid4().hex[:6]
+    vid, jpg = cache / f"frame_{tag}.mp4", cache / f"frame_{tag}.jpg"
+    try:
+        tot = timeline.duration(p)
+        t = max(0.0, min(float(t), max(0.0, tot - 0.25)))
+        if timeline.is_trivial(p):
+            render.render(p, vid, t, t + 0.2, with_subs=False, short=1080)
+        else:
+            timeline.render(p, vid, t, t + 0.2, with_subs=False, short=1080)
+        media.run_ffmpeg(["-i", str(vid), "-frames:v", "1", "-q:v", "2", str(jpg)], 0.2)
+        data = jpg.read_bytes()
+    except Exception as e:
+        raise HTTPException(400, f"לא הצלחתי להכין את התמונה: {e}")
+    finally:
+        vid.unlink(missing_ok=True)
+        jpg.unlink(missing_ok=True)
+    from fastapi.responses import Response
+    return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 # ---------------- smart background removal ----------------
