@@ -177,7 +177,7 @@ def to_ass(p, W, H, t0=0.0, t1=None, include_subs=True):
 
     def hlc(col):  # colour of the word being spoken
         return s.get("sub_hl_col") or hl_color(col)
-    anim = s.get("sub_anim") or "pop"
+    anim_all = s.get("sub_anim") or "pop"
     hl = bool(s.get("sub_hl"))
     styles = []
     colors = {sp["id"]: sp["color"] for sp in p["speakers"]}
@@ -204,6 +204,7 @@ def to_ass(p, W, H, t0=0.0, t1=None, include_subs=True):
         if sub["end"] <= t0 or (t1 is not None and sub["start"] >= t1):
             continue
         style = sub.get("speaker") if sub.get("speaker") in colors else "default"
+        anim = sub.get("anim") or anim_all  # a subtitle can have its own appear effect
         pos = r"\pos(%d,%d)" % (W // 2, y)
         if anim == "slide":
             pos = r"\move(%d,%d,%d,%d,0,160)" % (W // 2, y + int(46 * scale), W // 2, y)

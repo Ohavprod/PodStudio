@@ -33,6 +33,11 @@ def _tracks(p):
     return tracks
 
 
+def all_muted(p):
+    """Every mic (or every mapped channel of it) muted on the timeline."""
+    return bool(p["audio"]) and all(a.get("muted") or (_chans(a)[0] and not _chans(a)[1]) for a in p["audio"])
+
+
 def _chans(a):
     """(mapped, [(channel, speaker)] still audible): channels muted on the timeline (ch_muted) are left out."""
     cm = a.get("ch_muted") or []
@@ -209,14 +214,29 @@ def _clean_mix(p, out_wav, progress):
     process_audio(p, progress, clean=True, mix_out=out_wav)
 
 
+_MIX_LOCKS = {}
+
+
 def build_mix(p, progress=lambda x: None):
     """Aligned mix of all audio on the master timeline -> cache/mix.wav (+ m4a preview, 16k for whisper).
-    With cleanup on: also cache/mix_raw.m4a (untouched) for A/B listening."""
+    With cleanup on: also cache/mix_raw.m4a (untouched) for A/B listening.
+    One mix at a time per project, from the project as saved now: quick mute clicks start several mix jobs,
+    and an older one finishing last must not win."""
+    import threading
+    with _MIX_LOCKS.setdefault(p["id"], threading.Lock()):
+        return _build_mix(store.load(p["id"]), progress)
+
+
+def _build_mix(p, progress):
     dur = p["sync"]["duration"]
     cache = store.path(p["id"], "cache")
     mixwav = cache / "mix.wav"
     clean = bool(p["settings"].get("clean_on"))
-    if clean:
+    if all_muted(p):  # the user muted every mic: the podcast is silent (their choice)
+        (cache / "mix_raw.m4a").unlink(missing_ok=True)
+        media.run_ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{dur:.3f}", "-c:a", "pcm_s16le",
+                          str(mixwav)], dur, lambda f: progress(f * 0.8))
+    elif clean:
         _raw_mix(p, cache / "mix_raw.m4a", ["-c:a", "aac", "-b:a", "128k"], lambda f: progress(f * 0.2))
         _clean_mix(p, mixwav, lambda f: progress(0.2 + f * 0.6))
     else:

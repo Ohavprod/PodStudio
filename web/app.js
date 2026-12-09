@@ -307,7 +307,9 @@ function infoModal(title, html, wide) {
 async function showAbout() {
   const v = S.version || (await api('/api/version').catch(() => ({}))).version || '';
   infoModal('אודות', `<div class="about"><img src="logo.svg" alt=""><h2>PodStudio</h2><div class="v" dir="ltr">${esc(v)}</div>
-    <p>סטודיו לפודקאסט: הקלטה, סנכרון, מולטיקאם לפי הדובר, כתוביות בעברית וייצוא לכל הרשתות.</p>
+    <p><b>תוכנה לעריכת וידאו ופודקאסט.</b></p>
+    <p>הקלטה, סנכרון, מולטיקאם לפי הדובר, עריכת וידאו חופשית, כתוביות בעברית וייצוא לכל הרשתות.</p>
+    <p>כל הזכויות שמורות לאביב ויצמן ©</p>
     <p class="dim">תמלול: ivrit.ai · גופן: Heebo · עיבוד: FFmpeg</p></div>`);
 }
 async function showNews() {
@@ -1356,12 +1358,14 @@ class Player {
     const m = 40 * sc;  // same side margins as the export, so lines break in the same place
     Object.assign(this.sub.style, { display: 'block', top: (set.sub_pos * 100) + '%', left: m + 'px', right: m + 'px', ...look.css });
     this.sub.innerHTML = look.html;
-    if (isNew && set.sub_anim && !['none', 'words'].includes(set.sub_anim)) { this.sub.classList.remove('a-pop', 'a-fade', 'a-bounce', 'a-slide'); void this.sub.offsetWidth; this.sub.classList.add('a-' + set.sub_anim); }
+    const an = cur.anim || set.sub_anim;
+    this.sub.classList.remove('a-pop', 'a-fade', 'a-bounce', 'a-slide');
+    if (isNew && an && !['none', 'words'].includes(an)) { void this.sub.offsetWidth; this.sub.classList.add('a-' + an); }
   }
   drawGfx(t, pod = true) {
     const p = this.p, set = p.settings, T = S.gfxT; if (!T) return;
     this.el.classList.toggle('voff', !!set.video_off);
-    const act = set.gfx_off || !pod ? [] : [...(p.graphics || []), ...spkCards(p)].filter(g => t >= g.start && t < g.end);
+    const act = set.gfx_off || !pod ? [] : liveGfx(p).filter(g => t >= g.start && t < g.end);
     const logo = set.logo_on && set.logo_file ? `${set.logo_file}|${set.logo_pos}|${set.logo_size}|${set.logo_opacity}` : '';
     const key = act.map(g => JSON.stringify(g)).join('|') + logo + set.gfx_accent + set.gfx_bg + set.gfx_fg + set.gfx_font + (S.gfxSel || '');
     if (key !== this.gfxKey) {
@@ -1492,11 +1496,12 @@ function subLook(set, sub, col, sc, t) {
   const ring = o ? [...Array(12)].map((_, k) => { const a = k / 12 * Math.PI * 2; return `${(Math.cos(a) * o).toFixed(1)}px ${(Math.sin(a) * o).toFixed(1)}px 0 ${oc}`; }) : [];
   if (sh) ring.push(`0 ${(sh * 0.6).toFixed(1)}px ${(sh * 1.6).toFixed(1)}px #000d`);
   css.textShadow = ring.join(',') || 'none';
-  if (set.sub_hl || set.sub_anim === 'words') {
+  const an = sub.anim || set.sub_anim;
+  if (set.sub_hl || an === 'words') {
     const hc = set.sub_hl_col || hlColor(col);
     const ws = wordTimes(sub);
     let i = ws.findIndex(w => t < w[2]); if (i < 0) i = ws.length - 1;
-    return { css, html: ws.map((w, k) => set.sub_anim === 'words' && k > i ? `<span style="visibility:hidden">${esc(w[0])}</span>` : set.sub_hl && k === i ? `<span style="color:${hc}">${esc(w[0])}</span>` : esc(w[0])).join(' ') };
+    return { css, html: ws.map((w, k) => an === 'words' && k > i ? `<span style="visibility:hidden">${esc(w[0])}</span>` : set.sub_hl && k === i ? `<span style="color:${hc}">${esc(w[0])}</span>` : esc(w[0])).join(' ') };
   }
   return { css, html: esc(sub.text) };
 }
@@ -1588,14 +1593,14 @@ class Timeline {
     this.hd = $('.tlh', host);
     this.sc = $('.tlscroll', host); this.cv = $('canvas', host); this.spc = $('.sp', host);
     this.cv.style.position = 'absolute'; this.cv.style.top = '0';
-    this.zoom = 1; this.sel = -1; this.subSel = -1; this.clipSel = null; this.msel = new Set(); this.imgs = {};
+    this.zoom = 1; this.sel = -1; this.subSel = -1; this.clipSel = null; this.msel = new Set(); this.subMulti = new Set(); this.actSel = null; this.imgs = {};
     this.sizeRows(); this.head();
     this.resize();
     this.sc.onscroll = () => { this.cv.style.left = this.sc.scrollLeft + 'px'; this.draw(); };
     new ResizeObserver(() => this.resize()).observe(this.sc);
     this.cv.onmousedown = e => this.down(e);
     this.cv.onmousemove = e => this.hover(e);
-    this.cv.oncontextmenu = e => this.withPod(e.offsetX, () => this.actMenu(e));
+    this.cv.oncontextmenu = e => { if (this.withPod(e.offsetX, () => this.actMenu(e))) return; this.clipMenu(e); };
     this.cv.ondblclick = e => { if (e.offsetY < TL.ruler && this.markerHit(e.offsetX)) return editMarker(this.markerHit(e.offsetX)); this.withPod(e.offsetX, async () => {
       if (!this.inSubs(e.offsetY)) return; const h = this.subHit(e.offsetX); if (!h) return;
       const s = this.p.subtitles[h[0]]; const v = await modal({ title: 'עריכת כתובית', text: `${tc(s.start)} – ${tc(s.end)}`, input: s.text, ok: 'שמירה' });
@@ -1661,7 +1666,6 @@ class Timeline {
     }
     if (a.startsWith('mute:')) {
       const rows = audTracks(p), r = rows.find(x => x.key === a.slice(5)); if (!r) return;
-      if (!r.muted && rows.filter(x => !x.muted).length === 1) return toast('זה המיקרופון האחרון שנשמע');
       const t = r.a, patch = { id: t.id };
       if (r.ch < 0) { t.muted = patch.muted = !t.muted; }
       else { const cm = (t.ch_muted || []).slice(); while (cm.length <= r.ch) cm.push(false); cm[r.ch] = !cm[r.ch]; t.ch_muted = patch.ch_muted = cm; if (t.muted) t.muted = patch.muted = false; }
@@ -1792,7 +1796,7 @@ class Timeline {
     const act = this.p.activity; if (!act || !this.inAct(e.offsetY)) return false;
     const i = Math.floor(this.xToT(e.offsetX) / act.hop), run = this.runs().find(r => i >= r.a && i < r.b); if (!run) return false;
     e.preventDefault();
-    const opts = [...this.p.speakers.map(sp => [sp.id, sp.name, sp.color]), ['both', 'שניהם יחד', SPLIT_COLOR], ['', 'אף אחד (שקט)', '#3a4256']];
+    const opts = [...this.p.speakers.map(sp => [sp.id, sp.name, sp.color]), ['both', 'שניהם יחד', SPLIT_COLOR], ['', 'מחיקת הסימון (אף אחד לא מדבר)', '#3a4256']];
     closeFloat();
     const m = document.createElement('div'); m.className = 'menu float'; m.style.cssText = `display:block;position:fixed;left:${e.clientX}px;top:${e.clientY - 8}px;transform:translateY(-100%)`;
     m.innerHTML = `<div class="dim" style="font-size:calc(11.5px*var(--fk));padding:4px 10px 6px"><span dir="ltr">${tcs(run.a * act.hop)}–${tcs(run.b * act.hop)}</span> · מי מדבר כאן?</div>` + opts.map(([id, n, c]) => `<button data-l="${id}"><span style="width:12px;height:12px;border-radius:4px;background:${c};flex:none"></span><span>${esc(n)}</span>${id === run.l ? ICON.check : ''}</button>`).join('');
@@ -1805,6 +1809,7 @@ class Timeline {
     if (this.clipSel === id) return; this.clipSel = id; renderClipProps(); updTlInfo(); this.draw();
   }
   isSel(id) { return id === this.clipSel || this.msel.has(id); }
+  selSubs() { const subs = this.p.subtitles, out = this.subSel >= 0 && subs[this.subSel] ? [subs[this.subSel]] : []; for (const x of this.subMulti) if (subs.includes(x) && !out.includes(x)) out.push(x); return out; }
   /* all selected clips (the main one first) */
   selList() { const t = tlOf(this.p); return [this.clipSel, ...this.msel].map(id => t.clips.find(c => c.id === id)).filter((c, i, a) => c && a.indexOf(c) === i); }
   /* Shift / Ctrl + click: add or remove a clip from the selection */
@@ -1853,6 +1858,40 @@ class Timeline {
     };
     const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); this.cv.style.cursor = ''; this._fixDur = null; this.resize(); if (moved) { tlNorm(this.p); saveTL(); renderClipProps(); updTlInfo(); } };
     addEventListener('mousemove', move); addEventListener('mouseup', up);
+  }
+  /* right click: the edit menu of the clip under the mouse (it gets selected first), or of the empty timeline */
+  clipMenu(e) {
+    e.preventDefault();
+    const row = this.rowAt(e.offsetY), T = this.Tx(e.offsetX), c = row && clipAt(this.p, row.id, T);
+    if (c && !this.isSel(c.id)) this.selClip(c.id);
+    this.player.seekT(Math.max(0, T));
+    const n = this.selList().length, pod = c && c.src === 'pod' && !c.frz && this.p.segments.length > 1;
+    const it = (act, icon, label, key, off) => `<button data-m="${act}" ${off ? 'disabled' : ''}>${icon}<span>${label}</span>${key ? `<kbd>${key}</kbd>` : ''}</button>`;
+    const items = [
+      c ? it('split', ICON.cut, 'פיצול בנקודה הזו', 'B') : '',
+      n ? it('copy', ICON.copy, n > 1 ? `העתקה (${n})` : 'העתקה', 'Ctrl+C') : '',
+      n ? it('cut', ICON.cut, 'גזירה', 'Ctrl+X') : '',
+      it('paste', ICON.copy, 'הדבקה כאן', 'Ctrl+V', !S.clipboard?.length),
+      n ? it('dup', ICON.plus, 'שכפול', 'Ctrl+D') : '',
+      c && !c.frz && (c.src === 'pod' || clipInfo(this.p, c).kind === 'video') ? it('frz', ICON.snow, 'הקפאת פריים', 'F') : '',
+      pod ? it('shots', ICON.film, 'הפרדה לקליפים לפי השוטים', '') : '',
+      n ? it('del', ICON.trash, n > 1 ? `מחיקה (${n})` : 'מחיקה', 'Del') : '',
+      '<div class="sep"></div>',
+      it('mk', ICON.marker, 'סמן כאן', 'M'),
+      it('snap', ICON.magnet, S.snapOn ? 'הצמדה: פעילה (לכיבוי)' : 'הצמדה: כבויה (להפעלה)', 'N'),
+      it('all', ICON.check, 'בחירת כל הקליפים', 'Ctrl+A'),
+    ].join('');
+    closeFloat();
+    const m = document.createElement('div'); m.className = 'menu float cmenu';
+    m.style.cssText = `display:block;position:fixed;left:${e.clientX}px;top:${e.clientY}px`;
+    m.innerHTML = items; document.body.appendChild(m);
+    const r = m.getBoundingClientRect(); if (r.bottom > innerHeight - 8) m.style.top = Math.max(8, e.clientY - r.height) + 'px'; if (r.right > innerWidth - 8) m.style.left = Math.max(8, e.clientX - r.width) + 'px';
+    m.onclick = ev => {
+      const b = ev.target.closest('[data-m]'); if (!b || b.disabled) return; closeFloat();
+      ({ split: splitClip, copy: () => copyClips(), cut: () => copyClips(true), paste: () => pasteClips(), dup: duplicateClips, frz: () => freezeFrame(), shots: () => splitShots(c), del: deleteClip,
+        mk: toggleMarker, snap: toggleSnap, all: () => this.selectClips(tlOf(this.p).clips.slice()) })[b.dataset.m]();
+    };
+    return true;
   }
   markerHit(x) { return (this.p.markers || []).find(m => Math.abs(this.X(m.t) - x) <= 6); }
   /* drag a marker along the ruler; a click without moving jumps to it, double-click edits it */
@@ -1998,7 +2037,14 @@ class Timeline {
     const loc = ev => { const r = this.cv.getBoundingClientRect(); return m.i + (this.Tx(ev.clientX - r.left) - m.s) * m.k; };
     this.map = m;
     try {
-      if (this.inSubs(y)) { const h = this.subHit(x); if (h) { e.preventDefault(); return this.dragSub(h[0], h[1], e, loc); } }
+      if (this.inSubs(y)) {
+        const h = this.subHit(x);
+        if (h) {
+          e.preventDefault();
+          if (e.shiftKey || e.ctrlKey || e.metaKey) { const subs = this.p.subtitles, sb = subs[h[0]]; if (this.subSel >= 0 && subs[this.subSel] !== sb) this.subMulti.add(subs[this.subSel]); if (this.subMulti.has(sb)) this.subMulti.delete(sb); else this.subMulti.add(sb); this.subSel = -1; this.selClip(null); this.draw(); return; }
+          this.subMulti.clear(); return this.dragSub(h[0], h[1], e, loc);
+        }
+      }
       if (this.inAct(y)) { const k = this.actBoundary(x); if (k > 0) { e.preventDefault(); return this.dragAct(k, e, loc); } }
       const b = this.inShots(y) ? this.boundaryAt(x) : -1;
       if (b > 0) {
@@ -2008,7 +2054,11 @@ class Timeline {
         addEventListener('mousemove', move); addEventListener('mouseup', up); return;
       }
       const t = this.xToT(x);
-      this.sel = this.inShots(y) ? segIndex(t) : -1; this.subSel = -1; this.selClip(null); refreshShotRows();
+      if (this.inAct(y)) { const act = this.p.activity, i = Math.floor(t / act.hop), run = this.runs().find(r => i >= r.a && i < r.b); this.actSel = run && run.l ? { a: run.a, b: run.b } : null; } else this.actSel = null;
+      if (this.inShots(y) && tlV1(this.p).length > 1 && !(e.shiftKey || e.ctrlKey || e.metaKey)) {  // separate pieces: drag them like any clip
+        e.preventDefault(); this.subMulti.clear(); this.actSel = null; this.dragClip(pod, e); return;
+      }
+      this.sel = this.inShots(y) ? segIndex(t) : -1; this.subSel = -1; this.subMulti.clear(); this.selClip(pod.id); refreshShotRows();
     } finally { this.map = null; }
     this.scrub(e);
   }
@@ -2115,6 +2165,9 @@ class Timeline {
     }
     // selection box
     if (this.box) { const [bx, by, bw, bh] = this.box; c.fillStyle = COL.acc + '1c'; c.fillRect(bx, by, bw, bh); c.strokeStyle = COL.acc; c.lineWidth = 1; c.setLineDash([4, 3]); c.strokeRect(bx + 0.5, by + 0.5, bw, bh); c.setLineDash([]); }
+    // the subtitle panel follows the subtitle selection
+    const sk = this.selSubs().map(x => p.subtitles.indexOf(x)).join(',');
+    if (sk !== this._subKey) { this._subKey = sk; renderSubProps(); }
     // playhead
     const px = Math.round(this.X(this.player.T)) + 0.5;
     c.fillStyle = '#fff'; c.fillRect(px - 0.5, 4, 1.5, this.H);
@@ -2194,7 +2247,7 @@ class Timeline {
     const t0 = Math.max(pc.in, this.xToT(0)), t1 = Math.min(pc.out, this.xToT(W));
     // graphics (dragged cards + speaker name cards)
     c.globalAlpha = p.settings.gfx_off ? 0.3 : 1; c.font = '600 10.5px Heebo';
-    for (const g of [...(p.graphics || []), ...spkCards(p)]) {
+    for (const g of liveGfx(p)) {
       if (g.end < t0 || g.start > t1) continue;
       const x = this.tToX(g.start), w = Math.max(2, (g.end - g.start) * pps - 1);
       c.fillStyle = g.spk ? (spkColor(g.spk) + '99') : COL.acc; rr(c, x, TL.gfxY + 1, w, TL.gfxH - 2, 5); c.fill();
@@ -2247,15 +2300,16 @@ class Timeline {
       const hop = act.hop, a = Math.max(0, Math.floor(t0 / hop)), b = Math.min(act.labels.length, Math.ceil(t1 / hop));
       const stepI = Math.max(1, Math.floor(1 / (pps * hop)));
       if (stepI > 1) { for (let i = a; i < b; i += stepI) { const l = act.labels[i]; if (!l) continue; c.fillStyle = spkColor(l); c.fillRect(this.tToX(i * hop), TL.actY + 3, Math.max(1, hop * pps * stepI + 0.5), TL.actH - 6); } }
-      else for (const r of this.runs()) { if (!r.l || r.b < a || r.a > b) continue; const x0 = this.tToX(r.a * hop), w = Math.max(1, (r.b - r.a) * hop * pps - 1); c.fillStyle = spkColor(r.l); rr(c, x0, TL.actY + 2, w, TL.actH - 4, 4); c.fill(); }
+      else for (const r of this.runs()) { if (!r.l || r.b < a || r.a > b) continue; const x0 = this.tToX(r.a * hop), w = Math.max(1, (r.b - r.a) * hop * pps - 1); c.fillStyle = spkColor(r.l); rr(c, x0, TL.actY + 2, w, TL.actH - 4, 4); c.fill(); if (this.actSel && this.actSel.a === r.a && this.actSel.b === r.b) { c.strokeStyle = '#fff'; c.lineWidth = 2; rr(c, x0 + 1, TL.actY + 3, w - 2, TL.actH - 6, 4); c.stroke(); } }
     }
     // subs
     c.font = '500 11px Heebo'; c.globalAlpha = p.settings.sub_enabled ? 1 : 0.3;
     p.subtitles.forEach((s, si) => {
       if (s.end < t0 || s.start > t1) return;
       const x = this.tToX(s.start), w = Math.max(1, (s.end - s.start) * pps - 1);
-      c.fillStyle = si === this.subSel ? '#34405a' : '#2a3347'; rr(c, x, TL.subY, w, TL.subH, 7); c.fill();
-      if (si === this.subSel) { c.strokeStyle = COL.acc; c.lineWidth = 2; rr(c, x + 1, TL.subY + 1, w - 2, TL.subH - 2, 6); c.stroke(); }
+      const ssel = si === this.subSel || this.subMulti.has(s);
+      c.fillStyle = ssel ? '#34405a' : '#2a3347'; rr(c, x, TL.subY, w, TL.subH, 7); c.fill();
+      if (ssel) { c.strokeStyle = COL.acc; c.lineWidth = 2; rr(c, x + 1, TL.subY + 1, w - 2, TL.subH - 2, 6); c.stroke(); }
       c.save(); rr(c, x, TL.subY, w, TL.subH, 7); c.clip(); c.fillStyle = p.speakers.find(sp => sp.id === s.speaker)?.color || '#ccc'; c.fillRect(x + w - 3, TL.subY, 3, TL.subH); c.restore();
       if (w > 26) { c.save(); c.beginPath(); c.rect(x + 3, TL.subY, w - 5, TL.subH); c.clip(); c.fillStyle = '#d3d8e4'; c.textAlign = 'right'; c.direction = 'rtl'; c.fillText(s.text, x + w - 8, TL.subY + TL.subH / 2); c.restore(); c.direction = 'ltr'; }
     });
@@ -2336,7 +2390,12 @@ document.addEventListener('keydown', e => {
   if (k === 'ArrowUp' || k === 'ArrowDown') { e.preventDefault(); return jumpEdit(k === 'ArrowDown' ? 1 : -1); }
   if (k === 'Escape' && (S.tl.clipSel || S.tl.msel.size)) return S.tl.selClip(null);
   if (k === 'KeyF') return freezeFrame();
-  if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); return S.tl.clipSel || S.tl.msel.size ? deleteClip() : removeCut(); }
+  if (k === 'Delete' || k === 'Backspace') {
+    e.preventDefault();
+    if (S.tl.actSel) return clearActRun();
+    if (S.tl.msel.size || (S.tl.clipSel && S.tl.sel < 0)) return deleteClip();
+    return removeCut();
+  }
   if (k === 'Equal' || k === 'NumpadAdd') return S.tl.setZoom(S.tl.zoom * 1.5);
   if (k === 'Minus' || k === 'NumpadSubtract') return S.tl.setZoom(S.tl.zoom / 1.5);
 });
@@ -2436,6 +2495,11 @@ function freezeFrame(len = 2) {
     t.clips.push(fz); tl.clipSel = fz.id;
   });
 }
+function clearActRun() {
+  const act = S.p.activity, r = S.tl?.actSel; if (!act || !r) return;
+  pushUndo(); act.labels.fill('', r.a, r.b); act.labels = act.labels.slice(); S.tl.actSel = null; saveAct(); S.tl.draw(); spkEdited(); S.player.gfxKey = ''; S.player.frame(true);
+  toast('הסימון נמחק. התגיות והמצלמות מתעדכנות לפי מה שנשאר');
+}
 function deleteClip() {
   const p = S.p, list = S.tl?.selList() || []; if (!list.length) return toast('לא נבחר קליפ');
   tlEdit(() => { tlOf(p).clips = tlOf(p).clips.filter(k => !list.includes(k)); S.tl.clipSel = null; S.tl.msel.clear(); });
@@ -2490,6 +2554,23 @@ async function stabilizeClip(c, it) {
     if (o && n) o.stab = n.stab;
     S.player?.seqChanged(); renderClipProps(); toast('הקליפ יוצב'); return;
   }
+}
+function splitShots(c) {
+  const p = S.p, tl = S.tl; c = c || clipById(p, tl.clipSel);
+  if (!c || c.src !== 'pod' || c.frz) return toast('בוחרים קודם קטע של הפודקאסט');
+  const cuts = p.segments.map(g => g.start).filter(t => t > c.in + 0.15 && t < c.out - 0.15);
+  if (!cuts.length) return toast('אין חיתוכי מצלמה בקטע הזה');
+  tlEdit(() => {
+    const t = tlOf(p), edges = [c.in, ...cuts, c.out], out = [];
+    for (let i = 0; i < edges.length - 1; i++) out.push(i === 0 ? c : { ...c, id: newId(), in: r4(edges[i]), tr: undefined, kf: undefined });
+    for (let i = 0; i < out.length; i++) out[i].out = r4(edges[i + 1]);
+    const v = tlV1(p), at = v.indexOf(c);
+    t.clips.push(...out.slice(1));
+    // keep the main-track order: the new pieces follow the original one
+    let s0 = c.start; for (const k of out) { k.start = r4(s0 + 1e-4 * out.indexOf(k)); s0 += clipLen(k); }
+    tl.msel = new Set(out.slice(1).map(k => k.id)); tl.clipSel = c.id;
+  });
+  toast(`הקטע הופרד ל-${cuts.length + 1} קליפים. גוררים כל אחד מהפס העליון שלו`);
 }
 /* copy / cut / paste / duplicate (Ctrl+C / X / V / D). Clips keep their spacing and tracks; the main track
    gets its pieces inserted at the playhead, upper tracks use the same track if free, else a new one */
@@ -2753,6 +2834,19 @@ function updTlInfo() {
   const n = tlOf(S.p).clips.length;
   const ns = S.tl ? S.tl.selList().length : 0;
   el.textContent = `${n} ${n === 1 ? 'קליפ' : 'קליפים'} · ${tcs(tlDur(S.p))}` + (S.p.sync ? ` · ${S.p.segments.length} שוטים` : '') + (ns > 1 ? ` · נבחרו ${ns}` : '');
+}
+/* the subtitles selected on the timeline: their own appear effect (or the one of all subtitles) */
+function renderSubProps() {
+  const sec = $('#subSelSec'), box = $('#subProps'); if (!sec || !S.tl) return;
+  const L = S.tl.selSubs(); sec.hidden = !L.length; if (!L.length) { box.innerHTML = ''; return; }
+  const cur = L.every(x => (x.anim || '') === (L[0].anim || '')) ? (L[0].anim || '') : null, def = SUB_ANIMS.find(a => a[0] === (S.p.settings.sub_anim || 'pop'))?.[1];
+  box.innerHTML = `<div class="dim" style="font-size:calc(12px*var(--fk));margin-bottom:6px">${L.length > 1 ? `${L.length} כתוביות נבחרו (Shift+קליק מוסיף)` : `"${esc(L[0].text.slice(0, 40))}"`}</div>
+    <div class="prop chk animrow"><label>אפקט הופעה</label><div class="chips3" id="subAnimSel"><button data-sa="" class="${cur === '' ? 'on' : ''}" title="האפקט של כל הכתוביות (${def})">כמו כולן</button>${SUB_ANIMS.map(([v, l]) => `<button data-sa="${v}" class="${cur === v ? 'on' : ''}">${l}</button>`).join('')}</div></div>`;
+  $$('[data-sa]', box).forEach(b => b.onclick = () => {
+    pushUndo(); for (const x of L) { if (b.dataset.sa) x.anim = b.dataset.sa; else delete x.anim; }
+    saveSubs(); renderSubProps(); const P = S.player; P.subKey = ''; P.curSub = null;
+    const t0 = m2T(S.p, L[0].start); if (t0 != null) { P.seekT(Math.max(0, t0 - 0.3)); P.play(); setTimeout(() => P.pause(), 1300); }
+  });
 }
 /* properties of the selected clip (left panel) */
 function renderClipProps() {
@@ -3232,8 +3326,10 @@ function editTab() {
   const p = S.p;
   if (!p.sync && !(p.library || []).length && !tlOf(p).clips.length) return needSync('עריכה');
   const pod = !!p.sync;
-  $('#tab').innerHTML = `<div class="edgrid">
+  const sideW = +localStorage.edSide || 300, tlH = +localStorage.edTl || 0;
+  $('#tab').innerHTML = `<div class="edgrid" id="edgrid" style="grid-template-columns:${sideW}px var(--gap) 1fr;${tlH ? `grid-template-rows:1fr var(--gap) ${tlH}px` : ''}">
     <div class="panel"><div class="ph"><span class="t">בקר</span></div><div class="pb">
+      <details class="sec" id="subSelSec" open hidden><summary>כתוביות נבחרות</summary><div class="in" id="subProps"></div></details>
       <details class="sec" id="clipSec" open hidden><summary>קליפ נבחר</summary><div class="in" id="clipProps"></div></details>
       <details class="sec" ${S.libOpen === false ? '' : 'open'} id="libSec"><summary>מדיה לעריכה</summary><div class="in" id="lib"></div></details>
       <details class="sec" open ${pod ? '' : 'hidden'}><summary>שוטים</summary><div class="in" style="padding-top:0">${p.cameras.length ? '' : '<div class="dim" style="font-size:calc(12px*var(--fk));padding:4px 0">אין עדיין מצלמות בפרויקט, אז העריכה כרגע היא שמע בלבד.</div>'}${shotList(p).map((s, i) => `<div class="shotrow" data-shot="${s.id}"><span class="sw" style="background:${s.color}"></span><span class="nm"><b>${esc(s.label)}</b><span>${esc(s.sub)}</span></span><kbd>${i + 1}</kbd></div>`).join('')}</div></details>
@@ -3265,14 +3361,14 @@ function editTab() {
         <kbd>Space</kbd><span>ניגון / עצירה</span><kbd>J K L</kbd><span>אחורה · עצירה · קדימה</span><kbd>← →</kbd><span>פריים (Shift: 5 שנ׳)</span>
         <kbd>I / O</kbd><span>נקודות In / Out לייצוא</span><kbd>B</kbd><span>פיצול הקליפ בנקודת הניגון</span><kbd>Del</kbd><span>מחיקת הקליפ הנבחר</span><kbd>+ / −</kbd><span>זום בציר הזמן</span><kbd>Alt+גלגלת</kbd><span>זום בציר הזמן</span></div></div></details>
     </div></div>
-    <div class="gutter"></div>
+    <div class="gutter splitter" id="edSideSplit" title="גוררים כדי לשנות את רוחב הפאנל"></div>
     <div class="panel"><div class="ph"><span class="t">תצוגה</span><span class="dim" id="vinfo"></span><span class="spacer"></span>
       <div class="segc" id="modeSeg" style="width:150px" ${pod ? '' : 'hidden'}><button data-mode="v">${ICON.cam} וידאו</button><button data-mode="a">${ICON.mic} שמע</button></div>
       <select id="asrc" style="height:24px;max-width:260px" title="מה שומעים" ${pod ? '' : 'hidden'}></select>
       <div class="segc" id="fmtSeg" style="width:196px">${['9:16', '16:9', '1:1', '4:5'].map(f => `<button data-fmt="${f}" class="${p.settings.format === f ? 'on' : ''}">${f}</button>`).join('')}</div></div>
       <div class="viewer"><div class="stage" id="stage"></div><canvas class="awave" id="awave"></canvas>
         <div class="aw-info" id="awinfo"></div></div>${transportHTML()}</div>
-    <div class="gutter" style="grid-column:1/-1"></div>
+    <div class="gutter splitter rows" id="edTlSplit" style="grid-column:1/-1" title="גוררים כדי לשנות את גובה ציר הזמן (דאבל־קליק: חזרה לגודל הרגיל)"></div>
     <div class="tlp"><div class="ph"><span class="t">ציר זמן</span><span class="dim" id="tlinfo"></span>
       <span class="tltools"><button class="btn sm ghost" id="tSplit" title="פיצול הקליפ בנקודת הניגון (B)">${ICON.cut} פיצול</button><button class="btn sm ghost" id="tDel" title="מחיקת הקליפ הנבחר (Del)">${ICON.trash} מחיקה</button><button class="btn sm ghost" id="tRange" title="מוחק את הקטע שבין In ל-Out מכל הערוצים וסוגר את הרווח">${ICON.join} מחיקת In–Out</button>
       <span class="sep"></span><button class="btn sm ghost" id="tAddV" title="ערוץ וידאו חדש: מה שבו מכסה את מה שמתחתיו">${ICON.plus} ערוץ וידאו</button><button class="btn sm ghost" id="tAddA" title="ערוץ אודיו חדש: מוזיקה, אפקטים, קריינות">${ICON.plus} ערוץ אודיו</button>
@@ -3288,6 +3384,7 @@ function editTab() {
   renderLib(); renderClipProps(); updTlInfo();
   $('#libSec').ontoggle = e => { S.libOpen = e.target.open; };
   $('#silSec').ontoggle = e => { S.silOpen = e.target.open; }; renderSil();
+  edSplitters();
   $('#tSplit').onclick = splitClip; $('#tDel').onclick = deleteClip; $('#tRange').onclick = deleteRange;
   $('#tAddV').onclick = () => addTrack('video'); $('#tAddA').onclick = () => addTrack('audio'); $('#tAddT').onclick = e => textMenu(e.currentTarget); $('#tFrz').onclick = () => freezeFrame(); $('#tTr').onclick = () => addTransition(); $('#tMk').onclick = toggleMarker; $('#tSnap').onclick = toggleSnap;
   const info = () => { const g = segAt(p.segments, S.player.t); $('#vinfo').textContent = g ? '· ' + shotName(g.shot) + (g.zoom ? ' · תקריב' : '') : ''; };
@@ -3412,16 +3509,18 @@ const audioView = {
     // waveform
     const w = this.wave, act = this.p.activity;
     if (w) {
-      const bw = Math.max(1, Math.floor(pps / w.rate) || 1), step = Math.max(1 / w.rate, bw / pps);
-      for (let x = 0; x < W; x += bw + (bw > 2 ? 1 : 0)) {
-        const tt = t0 + x / pps; if (tt < 0) continue;
-        const i0 = Math.floor(tt * w.rate), i1 = Math.max(i0 + 1, Math.floor((tt + step) * w.rate));
-        let v = 0; for (let i = i0; i < i1 && i < w.peaks.length; i++) v = Math.max(v, w.peaks[i]);
-        if (i0 >= w.peaks.length) break;
-        const h = Math.max(1, v / 255 * amp);
+      // bars are anchored in time (bar k always shows the same peaks) and snapped to whole pixels, so the
+      // picture slides smoothly while playing instead of shimmering
+      const bw = Math.max(2, Math.round(pps / w.rate) || 2), gap = bw > 3 ? 1 : 0.6, step = (bw + gap) / pps;
+      const n = Math.max(1, Math.round(step * w.rate)), dt = n / w.rate, bpx = dt * pps;
+      for (let k = Math.max(0, Math.floor(t0 / dt)); ; k++) {
+        const tt = k * dt, x = Math.round((tt - t0) * pps); if (x > W) break;
+        const i0 = k * n; if (i0 >= w.peaks.length) break;
+        let v = 0; for (let i = i0; i < i0 + n && i < w.peaks.length; i++) v = Math.max(v, w.peaks[i]);
+        const h = Math.max(1, Math.round(v / 255 * amp));
         let col = this.srcColor || '#4c8dff';
         if (!this.srcColor && act) { const l = act.labels[Math.floor(tt / act.hop)]; col = l ? spkColor(l) : '#3a5a8c'; }
-        c.fillStyle = col; c.globalAlpha = tt < t ? 0.95 : 0.55; c.fillRect(x, mid - h, bw, h * 2); c.globalAlpha = 1;
+        c.fillStyle = col; c.globalAlpha = tt < t ? 0.95 : 0.55; c.fillRect(x, Math.round(mid) - h, Math.max(1, Math.round(bpx - gap)), h * 2); c.globalAlpha = 1;
       }
       // meter
       const lv = (w.peaks[Math.floor(t * w.rate)] || 0) / 255;
@@ -3523,6 +3622,21 @@ function subsTab() {
   bindSettings(k => { if (k !== 'sub_enabled' && k !== 'sub_max_words' && k !== 'whisper_model') { set.sub_preset = 'custom'; saveP({ settings: { sub_preset: 'custom' } }); $$('#pcards .pcard').forEach(c => c.classList.remove('on')); } S.player.subKey = ''; S.player.frame(true); });
 }
 /* drag the gutter between the list and the side column (RTL: the side column is on the left) */
+/* drag the gutters of the edit tab: side panel width and timeline height (kept for next time) */
+function edSplitters() {
+  const grid = $('#edgrid'), rebuild = () => { if (S.player) { S.player.destroy(); S.player = null; } editTab(); };
+  const drag = (handle, onMove, onUp) => handle.onmousedown = e => {
+    e.preventDefault(); const r = grid.getBoundingClientRect(); document.body.classList.add('dragging');
+    const move = ev => onMove(ev, r);
+    const up = ev => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); document.body.classList.remove('dragging'); onUp(ev, r); rebuild(); };
+    addEventListener('mousemove', move); addEventListener('mouseup', up);
+  };
+  const sideW = (ev, r) => Math.round(Math.max(240, Math.min(r.width * 0.5, r.right - ev.clientX)));
+  const tlH = (ev, r) => Math.round(Math.max(180, Math.min(r.height - 220, r.bottom - ev.clientY)));
+  drag($('#edSideSplit'), (ev, r) => { grid.style.gridTemplateColumns = `${sideW(ev, r)}px var(--gap) 1fr`; }, (ev, r) => { localStorage.edSide = sideW(ev, r); });
+  drag($('#edTlSplit'), (ev, r) => { grid.style.gridTemplateRows = `1fr var(--gap) ${tlH(ev, r)}px`; }, (ev, r) => { localStorage.edTl = tlH(ev, r); });
+  $('#edTlSplit').ondblclick = () => { delete localStorage.edTl; delete localStorage.edSide; rebuild(); };
+}
 function splitter(handle, grid, done) {
   handle.onmousedown = e => {
     e.preventDefault(); const r = grid.getBoundingClientRect(); document.body.classList.add('dragging');
@@ -3611,6 +3725,51 @@ function spkCards(p) {
   const out = turns.map(([sid, a], k) => { const nxt = k + 1 < turns.length ? turns[k + 1][1] : L.length * hop; return { id: 'spk', spk: sid, kind: 'text', template: s.spk_tpl || 'lower', text: sp[sid].name, sub: sp[sid].role || '', anchor: s.spk_anchor || 'bs', scale: s.spk_scale || 1, fx: s.spk_fx, fy: s.spk_fy, start: +a.toFixed(2), end: +(always ? nxt : Math.min(nxt, a + (+s.spk_dur || 5))).toFixed(2) }; });
   Object.assign(spkCards, { L: act.labels, key, out }); return out;
 }
+/* turns of talk [speaker, start, end] from the speaker lane (short blips ignored), same as server graphics.turns */
+function spkTurns(p) {
+  const act = p.activity; if (!act) return [];
+  if (spkTurns.L === act.labels && spkTurns.n === p.speakers.length) return spkTurns.out;
+  const hop = act.hop, L = act.labels, sp = new Set(p.speakers.map(x => x.id)), turns = []; let st = 0;
+  for (let i = 1; i <= L.length; i++) if (i === L.length || L[i] !== L[st]) {
+    if (sp.has(L[st]) && (i - st) * hop >= MIN_TURN) { const l = turns[turns.length - 1]; if (l && l[0] === L[st]) l[2] = i * hop; else turns.push([L[st], st * hop, i * hop]); }
+    st = i;
+  }
+  Object.assign(spkTurns, { L: act.labels, n: p.speakers.length, out: turns }); return turns;
+}
+/* a name tag (name / name + role) goes away when the next one comes or when someone else starts talking,
+   so two tags are never on screen together. Same rule as server graphics.tag_end */
+const NAME_TPL = new Set(['lower', 'name']);
+function gfxEnd(p, g, all) {
+  if (!NAME_TPL.has(g.template)) return g.end;
+  let e = g.end;
+  for (const o of all) if (o !== g && NAME_TPL.has(o.template) && o.start > g.start + 0.05 && o.start < e) e = o.start;
+  const sid = g.spk || p.speakers.find(x => x.name && x.name === g.text)?.id;
+  if (sid) for (const [who, a] of spkTurns(p)) if (a > g.start + 0.5 && a < e && who !== sid) { e = a; break; }
+  return Math.max(e, Math.min(g.end, g.start + 0.5));
+}
+function liveGfx(p) {
+  const all = [...(p.graphics || []), ...spkCards(p)];
+  return all.map(g => { const e = gfxEnd(p, g, all); return e === g.end ? g : { ...g, end: e, _cut: 1 }; });
+}
+/* the strip under the graphics preview: the whole video with every graphic on it, click or drag to go there */
+function gfxScrub() {
+  const cv = $('#gscrub'), P = S.player, p = S.p; if (!cv) return;
+  const draw = () => {
+    if (!cv.isConnected) return;
+    const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight; if (!W) return;
+    if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    const c = cv.getContext('2d'), D = Math.max(0.1, P.dur), X = t => 8 + (W - 16) * t / D;
+    c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
+    c.fillStyle = '#1b1d22'; rr(c, 8, 8, W - 16, H - 16, 6); c.fill();
+    const act = p.activity;
+    if (act) { const n = act.labels.length, step = Math.max(1, Math.floor(n / (W - 16))); for (let i = 0; i < n; i += step) { const l = act.labels[i]; if (!l) continue; c.fillStyle = spkColor(l) + '55'; c.fillRect(X(i * act.hop), H - 13, Math.max(1, (W - 16) * step * act.hop / D), 4); } }
+    for (const g of liveGfx(p)) { const a = X(g.start), b = X(g.end); c.fillStyle = g.spk ? spkColor(g.spk) : (g.id === S.gfxSel ? '#fff' : cssv('--acc')); rr(c, a, 12, Math.max(3, b - a), H - 28, 3); c.fill(); }
+    const x = Math.round(X(P.t)) + 0.5; c.fillStyle = '#fff'; c.fillRect(x - 0.75, 4, 1.5, H - 8); rr(c, x - 4, 2, 8, 6, 2); c.fill();
+  };
+  const seek = ev => { const r = cv.getBoundingClientRect(); P.seek(Math.max(0, Math.min(P.dur, (ev.clientX - r.left - 8) / (r.width - 16) * P.dur))); };
+  cv.onmousedown = e => { e.preventDefault(); seek(e); const up = () => { removeEventListener('mousemove', seek); removeEventListener('mouseup', up); }; addEventListener('mousemove', seek); addEventListener('mouseup', up); };
+  P.cbs.push(draw); draw();
+}
 async function loadGfxT() { if (!S.gfxT) S.gfxT = await api('/api/gfx_templates'); return S.gfxT; }
 function firstSpeech(p, sid) { const a = p.activity; if (!a) return null; const i = a.labels.indexOf(sid); return i < 0 ? null : i * a.hop; }
 async function gfxTab() {
@@ -3618,7 +3777,7 @@ async function gfxTab() {
   if (!p.sync) return needSync('גרפיקה');
   const T = await loadGfxT();
   $('#tab').innerHTML = `<div class="subgrid" style="grid-template-columns:1fr var(--gap) 440px">
-    <div class="panel"><div class="ph"><span class="t">תצוגה</span><span class="dim" id="gfxinfo"></span></div><div class="viewer"><div class="stage" id="stage"></div></div>${transportHTML()}</div>
+    <div class="panel"><div class="ph"><span class="t">תצוגה</span><span class="dim" id="gfxinfo"></span></div><div class="viewer"><div class="stage" id="stage"></div></div><canvas class="gscrub" id="gscrub" title="לחיצה או גרירה: מעבר לנקודה בסרטון"></canvas>${transportHTML()}</div>
     <div class="gutter"></div>
     <div class="panel"><div class="ph"><span class="t">גרפיקה</span><span class="spacer"></span>
       <button class="btn sm" id="autoNames" title="כרטיס שם לכל דובר בפעם הראשונה שהוא מדבר" ${p.activity ? '' : 'disabled'}>${ICON.users} שמות הדוברים</button></div>
@@ -3642,7 +3801,7 @@ async function gfxTab() {
   S.tl = null;
   S.player = new Player($('#stage'), p);
   $('#stage').classList.add('gfxedit'); gfxDrag($('#stage'));
-  bindTransport(); gfxList(); spkBox();
+  bindTransport(); gfxList(); spkBox(); gfxScrub();
   $('#gfxinfo').textContent = '· גוררים כיתוב על המסך כדי לקבוע לו מקום';
   const add = (tpl, at, extra = {}) => {
     const t = T[tpl], st = +(at ?? S.player.t).toFixed(2);

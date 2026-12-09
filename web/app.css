@@ -520,3 +520,10 @@ body.popout #view{padding:0}
 .rampbox .ln{fill:none;stroke:var(--acc);stroke-width:2}
 .rampbox .fill{fill:var(--acc);opacity:.12}
 .rampbox circle{fill:#fff;stroke:#10140a;stroke-width:1.5;cursor:grab}
+.splitter.rows{cursor:row-resize}
+.splitter.rows:after{width:44px;height:4px;margin:-2px 0 0 -22px}
+.menu.cmenu{min-width:220px}
+.menu.cmenu button kbd{margin-inline-start:auto;font-size:calc(10px*var(--fk));opacity:.6}
+.menu.cmenu button:disabled{opacity:.4;pointer-events:none}
+.menu.cmenu .sep{height:1px;background:var(--line2);margin:4px 6px}
+.gscrub{display:block;width:100%;height:46px;flex:none;cursor:pointer;border-top:1px solid var(--line)}
