@@ -898,7 +898,8 @@ def update_check():
 
 
 @app.post("/api/update/apply")
-def update_apply():
+def update_apply(bg: int = 0):
+    """bg=1 (1.34.2+ windows): run in the background and report /api/update/progress. Older windows wait for the reply."""
     import threading
     if update.PROGRESS["stage"] in ("download", "install", "restart"):
         return {"started": True}
@@ -912,8 +913,13 @@ def update_apply():
         except Exception as e:
             update.PROGRESS.update(stage="error", error=str(e))
     update.PROGRESS.update(stage="download", pct=0, done=0, total=0, error=None)
-    threading.Thread(target=run, daemon=True).start()
-    return {"started": True}
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    if not bg:
+        t.join()
+        if update.PROGRESS["stage"] == "error":
+            raise HTTPException(500, update.PROGRESS["error"])
+    return {"started": True, "version": update.PROGRESS.get("version")}
 
 
 @app.get("/api/update/progress")

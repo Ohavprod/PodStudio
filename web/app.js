@@ -414,7 +414,7 @@ async function checkUpdate(manual) {
       const bg = document.createElement('div'); bg.className = 'modalbg'; bg.innerHTML = `<div class="modal"><div class="mb"><div class="row"><span class="spin"></span> <b id="updMsg">מוריד את העדכון…</b><span class="grow"></span><b dir="ltr" id="updNum"></b></div><div class="updbar"><i id="updBar"></i></div><div class="hint" id="updSub" style="margin-top:8px">החלון יחזור לבד כשההתקנה תסתיים. זה לוקח בדרך כלל דקה עד שתיים.</div></div></div>`; document.body.appendChild(bg);
       S.updating = true;
       const fail = e => { S.updating = false; bg.remove(); toast('העדכון נכשל: ' + e, 6000); };
-      try { await api('/api/update/apply', 'POST'); } catch (e) { return fail(e.message); }
+      try { await api('/api/update/apply?bg=1', 'POST'); } catch (e) { return fail(e.message); }
       const bar = p => { $('#updBar').style.width = Math.max(2, Math.min(100, p)) + '%'; };
       const mb = n => (n / 1048576).toFixed(0);
       // 1) download: real percent from the server (the bar's first 40%)
