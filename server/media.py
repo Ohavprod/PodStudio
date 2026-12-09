@@ -210,10 +210,46 @@ YUVA = "format=yuva420p"  # a video layer (already YUV): keep its numbers, just 
 COLOR_ARGS = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
 
 
+_ASSFIX = {}
+
+
+def ass_alpha_fix():
+    """Some ffmpeg builds draw ASS on a transparent layer with alpha squared and the colour premultiplied
+    (a 75 % box came out 56 %). Measured once on this ffmpeg with a tiny drawing; returns the filters that
+    undo it ("" when the build gets it right)."""
+    if "v" in _ASSFIX:
+        return _ASSFIX["v"]
+    fix = ""
+    try:
+        import tempfile
+        d = tempfile.mkdtemp(prefix="psass")
+        p = os.path.join(d, "t.ass")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write("[Script Info]\nScriptType: v4.00+\nPlayResX: 64\nPlayResY: 64\n\n[V4+ Styles]\n"
+                    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+                    "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
+                    "MarginR, MarginV, Encoding\nStyle: D,Arial,20,&H40FFFFFF,&H40FFFFFF,&H40FFFFFF,&H40FFFFFF,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n\n"
+                    "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                    "Dialogue: 0,0:00:00.00,0:00:05.00,D,,0,0,0,,{\\p1\\pos(0,0)}m 0 0 l 64 0 64 64 0 64{\\p0}\n")
+        r = subprocess.run([ffbin(), "-v", "error", "-f", "lavfi", "-i", "color=c=black@0:s=64x64:d=0.1,format=rgba",
+                            "-vf", "ass=t.ass:alpha=1", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"],
+                           capture_output=True, cwd=d, timeout=30, **NOWIN)
+        px = np.frombuffer(r.stdout, dtype=np.uint8).reshape(-1, 4)
+        if len(px):
+            a = int(px[len(px) // 2 + 32][3])  # 191 = right, about 143 = squared
+            if 120 < a < 170:
+                fix = ",lutrgb=a='sqrt(val/255)*255',unpremultiply=inplace=1"
+        shutil.rmtree(d, ignore_errors=True)
+    except Exception as e:
+        print("ass_alpha_fix:", e)
+    _ASSFIX["v"] = fix
+    return fix
+
+
 def ass_layer(assfile, W, H, fps, D, base, out):
     """Filter chain: subtitles / cards from an ASS file drawn on a transparent RGBA layer, converted to YUV
     with BT.709 and laid over [base]. (Drawing straight onto the YUV video used BT.601 colours.)"""
-    return (f"color=c=black@0:s={W}x{H}:r={fps}:d={D + 0.5:.4f},format=rgba,ass={assfile}:fontsdir=fonts:alpha=1,"
+    return (f"color=c=black@0:s={W}x{H}:r={fps}:d={D + 0.5:.4f},format=rgba,ass={assfile}:fontsdir=fonts:alpha=1{ass_alpha_fix()},"
             f"{RGB709}[{out}_l];[{base}][{out}_l]overlay=0:0:eof_action=pass:format=auto[{out}]")
 
 
