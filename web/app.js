@@ -396,6 +396,18 @@ ping(); setInterval(ping, 30 * 1000);
 addEventListener('pagehide', () => { try { navigator.sendBeacon('/api/bye'); } catch (e) { } });
 
 /* ---------------- updates ---------------- */
+// installed app: newer screens can arrive from GitHub while the app runs (server/liveweb.py); offer a reload
+let webRev;
+setInterval(async () => {
+  try {
+    const r = (await api('/api/webrev')).rev;
+    if (webRev === undefined) { webRev = r; return; }
+    if (r === webRev || await busyNow()) return;
+    webRev = r;
+    if (await modal({ title: 'עדכון קטן מוכן', text: 'יש שיפורים חדשים במסכים. לרענן עכשיו? העבודה שלך שמורה.', ok: 'רענן עכשיו', cancel: 'אחר כך' })) location.reload();
+  } catch (e) { }
+}, 60 * 1000);
+api('/api/webrev').then(r => { webRev = r.rev; }).catch(() => { });
 setInterval(() => { if (!$('#updBtn')) checkUpdate(); }, 20 * 60 * 1000);  // look for updates every 20 min
 async function busyNow() {  // an open dialog, a recording or a running job: don't interrupt with the update window
   if (document.querySelector('.modalbg') || $('#recIndicator')?.children.length) return true;

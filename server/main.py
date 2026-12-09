@@ -1078,6 +1078,12 @@ def changelog():
     return PlainTextResponse(f.read_text("utf-8") if f.exists() else "")
 
 
+@app.get("/api/webrev")
+def webrev():
+    from . import liveweb
+    return {"rev": liveweb.rev}
+
+
 @app.get("/api/version")
 def version():
     return {"version": update.local_version()}
@@ -1410,4 +1416,8 @@ async def no_cache_ui(request, call_next):
 
 
 app.mount("/fonts", StaticFiles(directory=ROOT / "fonts"), name="fonts")
-app.mount("/", StaticFiles(directory=ROOT / "web", html=True), name="web")
+# the UI: built-in screens, or newer ones pulled from GitHub that fit this server (installed app, see liveweb.py)
+from . import liveweb
+_web = StaticFiles(directory=liveweb.web_dir(), html=True)
+liveweb.attach(_web)
+app.mount("/", _web, name="web")

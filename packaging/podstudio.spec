@@ -31,6 +31,8 @@ for pkg in ("uvicorn", "fastapi", "starlette", "anyio", "multipart", "python_mul
 WEB = ROOT / "build" / "web" if (ROOT / "build" / "web").exists() else ROOT / "web"
 datas = [(str(WEB), "web"), (str(ROOT / "fonts"), "fonts"),
          (str(ROOT / "VERSION"), "."), (str(ROOT / "CHANGELOG.md"), ".")]
+if (ROOT / "build" / "tree.json").exists():
+    datas.append((str(ROOT / "build" / "tree.json"), "."))
 ff = ROOT / "build" / "ffmpeg"
 if ff.exists():
     datas.append((str(ff), "ffmpeg"))

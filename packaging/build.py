@@ -6,7 +6,7 @@
 4. bundles everything with PyInstaller into build/dist/PodStudio/
 5. builds the Windows installer with Inno Setup -> build/PodStudio-Setup-<version>.exe
 """
-import io, os, shutil, subprocess, sys, urllib.request, zipfile
+import io, json, os, shutil, subprocess, sys, urllib.request, zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -100,6 +100,23 @@ def get_ffmpeg():
     assert (dst / "ffmpeg.exe").exists() and (dst / "ffprobe.exe").exists(), "ffmpeg download incomplete"
 
 
+def tree_info():
+    """Git tree hashes of server/ and web/ this build is made from: lets the installed app take newer screens
+    from GitHub only while its server code is unchanged (server/liveweb.py)."""
+    try:
+        t = {k: subprocess.run(["git", "rev-parse", f"HEAD:{k}"], cwd=ROOT, capture_output=True, text=True,
+                               check=True).stdout.strip() for k in ("server", "web")}
+        dirty = subprocess.run(["git", "status", "--porcelain", "server", "web"], cwd=ROOT, capture_output=True,
+                               text=True).stdout.strip()
+        if dirty:
+            print("(server/ or web/ has uncommitted changes: quick screen updates off for this build)")
+            return
+        (BUILD / "tree.json").write_text(json.dumps(t), "utf-8")
+        print("tree:", t)
+    except Exception as e:
+        print("(no git: quick screen updates off for this build)", e)
+
+
 def version_info():
     v = (VERSION.split(".") + ["0"] * 4)[:4]
     t = ", ".join(v)
@@ -136,6 +153,8 @@ if __name__ == "__main__":
     if WIN and "--no-ffmpeg" not in sys.argv:
         get_ffmpeg()
     version_info()
+    (BUILD / "tree.json").unlink(missing_ok=True)
+    tree_info()
     bundle()
     if WIN and "--no-installer" not in sys.argv:
         installer()
