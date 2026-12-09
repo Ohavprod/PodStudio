@@ -931,6 +931,48 @@ class Player {
       this._trEls.push([o, i]);
     }
   }
+  /* green / blue screen of a clip in the preview: the picture is drawn on a canvas and keyed there
+     (same maths as ffmpeg colorkey + despill in the export, server/color.py key_filt) */
+  keyAll() {
+    for (const e of Object.values(this.ext)) {
+      const k = e.c.key, on = !!k?.on && e.box && e.box.style.display === 'block';
+      const src = e.box?.firstChild?.tagName === 'CANVAS' ? e.box.children[1] : e.box?.firstChild;
+      if (!on) { if (e.cv) { e.cv.remove(); e.cv = null; if (src) src.style.visibility = ''; } continue; }
+      if (!e.cv) { e.cv = document.createElement('canvas'); e.cv.className = 'keycv'; e.box.insertBefore(e.cv, e.box.firstChild); }
+      src.style.visibility = 'hidden';
+      const dpr = Math.min(2, devicePixelRatio || 1), sc = Math.min(1, 520 / Math.max(1, e.box.clientWidth * dpr));
+      const w = Math.max(2, Math.round(e.box.clientWidth * dpr * sc)), h = Math.max(2, Math.round(e.box.clientHeight * dpr * sc));
+      const vw = src.videoWidth || src.naturalWidth, vh = src.videoHeight || src.naturalHeight; if (!vw) continue;
+      const sig = [w, h, src.currentTime ?? 0, JSON.stringify(k)].join('|'); if (sig === e.kSig) continue; e.kSig = sig;
+      if (e.cv.width !== w || e.cv.height !== h) { e.cv.width = w; e.cv.height = h; }
+      const g = e.cv.getContext('2d', { willReadFrequently: true }), f = Math.max(w / vw, h / vh);
+      g.clearRect(0, 0, w, h); g.drawImage(src, (w - vw * f) / 2, (h - vh * f) / 2, vw * f, vh * f);
+      const im = g.getImageData(0, 0, w, h), d = im.data, hex = (k.color || '#00ff00').replace('#', '');
+      const kr = parseInt(hex.slice(0, 2), 16), kg = parseInt(hex.slice(2, 4), 16), kb = parseInt(hex.slice(4, 6), 16);
+      const sim = Math.max(0.01, k.sim ?? 0.3), bl = k.blend ?? 0.1, sp = k.spill ?? 0.5, green = kg >= kb, N = 255 * 255 * 3;
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i], gg = d[i + 1], b = d[i + 2], dr = r - kr, dg = gg - kg, db = b - kb;
+        const diff = Math.sqrt((dr * dr + dg * dg + db * db) / N);
+        const a = bl > 0.0001 ? Math.max(0, Math.min(1, (diff - sim) / bl)) : diff > sim ? 1 : 0;
+        d[i + 3] = d[i + 3] * a;
+        if (sp > 0.01) {
+          if (green) { const m = Math.max(0, gg - 0.5 * r - 0.5 * b); d[i + 1] = Math.max(0, gg - sp * m); }
+          else { const m = Math.max(0, b - 0.5 * r - 0.5 * gg); d[i + 2] = Math.max(0, b - sp * m); }
+        }
+      }
+      g.putImageData(im, 0, 0);
+    }
+  }
+  /* the colour under the mouse in a clip's own picture (eyedropper for the key colour) */
+  pickColor(e, px, py) {
+    const src = e.box.firstChild?.tagName === 'CANVAS' ? e.box.children[1] : e.box.firstChild, r = e.box.getBoundingClientRect();
+    const vw = src.videoWidth || src.naturalWidth, vh = src.videoHeight || src.naturalHeight; if (!vw) return null;
+    const f = Math.max(r.width / vw, r.height / vh), x = (px - r.left - (r.width - vw * f) / 2) / f, y = (py - r.top - (r.height - vh * f) / 2) / f;
+    const cv = document.createElement('canvas'); cv.width = 1; cv.height = 1; const g = cv.getContext('2d');
+    g.drawImage(src, Math.max(0, Math.min(vw - 1, x)), Math.max(0, Math.min(vh - 1, y)), 1, 1, 0, 0, 1, 1);
+    const [R, G, B] = g.getImageData(0, 0, 1, 1).data;
+    return '#' + [R, G, B].map(v => v.toString(16).padStart(2, '0')).join('');
+  }
   /* zoom / pan of a podcast piece (keyframes or a fixed zoom): every camera slot scales around the same point */
   podZoom() {
     const c = clipAt(this.p, 'V1', this._T), z = c && c.src === 'pod' ? effC(c, this._T) : null, s = Math.max(1, z?.s ?? 1);
@@ -970,7 +1012,7 @@ class Player {
     this.colorEl(e.box, c);
     const [bw, bh, l, t] = clipBox(this.w, this.h, c, e.it);
     Object.assign(e.box.style, { left: l + 'px', top: t + 'px', width: bw + 'px', height: bh + 'px', opacity: c.op ?? 1, borderRadius: (c.rad || 0) * sc + 'px' });
-    e.box.firstChild.style.objectFit = 'cover';
+    for (const ch of e.box.children) if (ch.tagName !== 'CANVAS') ch.style.objectFit = 'cover';
   }
   /* the selected layer gets a frame on the preview: drag to move, corner to resize */
   updHandle() {
@@ -990,6 +1032,13 @@ class Player {
   stageDown(ev) {
     if (!S.tl || ev.button !== 0) return;
     const r0 = this.el.getBoundingClientRect(), px = ev.clientX, py = ev.clientY;
+    if (S.pickKey) {
+      const e = this.ext[S.pickKey], c = clipById(this.p, S.pickKey); S.pickKey = null; this.el.classList.remove('picking');
+      ev.preventDefault(); ev.stopPropagation();
+      const col = e && c && this.pickColor(e, px, py);
+      if (col) tlEdit(() => { c.key = { ...(c.key || {}), on: 1, color: col }; });
+      return;
+    }
     let c = clipById(this.p, S.tl.clipSel);
     const inside = e => { const r = (e.c.src === 'text' ? e.box.firstChild : e.box).getBoundingClientRect(); return px >= r.left && px <= r.right && py >= r.top && py <= r.bottom; };
     const corner = ev.target.classList.contains('hz');
@@ -1042,7 +1091,7 @@ class Player {
     if (force || key !== this.lastKey) { this.layoutShot(seg); this.lastKey = key; }
     if (this.playing && !this.audioOnly && pod && now - this.lastHeavy > 250) { this.lastHeavy = now; for (const s of Object.values(this.slots)) this.syncVid(s, t); }
     if (this.seq && this._playing) this.syncSeq(false);
-    if (this.seq) { this.podZoom(); this.updHandle(); this.applyTr(); }
+    if (this.seq) { this.podZoom(); this.keyAll(); this.updHandle(); this.applyTr(); }
     this.drawSub(pod ? t : -1);
     this.drawGfx(t, pod);
     for (const cb of this.cbs) cb(t);
@@ -2067,6 +2116,11 @@ function renderClipProps() {
       </div>
       <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:6px"><button class="btn sm ghost" data-kfp="in">זום פנימה</button><button class="btn sm ghost" data-kfp="out">זום החוצה</button>${kind === 'text' ? '<button class="btn sm ghost" data-kfp="pop">הופעה</button>' : '<button class="btn sm ghost" data-kfp="pan">תנועה</button>'}</div>
       <div class="note" style="margin:0 0 8px">אחרי שיש נקודה אחת, כל שינוי של מיקום, גודל או שקיפות (גם בגרירה על התצוגה) נשמר כנקודה בזמן הנוכחי.</div></div>` : ''}
+    ${kind === 'video' || kind === 'image' ? `<div id="cKeySec"><div class="sublbl">הסרת רקע (מסך ירוק)</div>
+      <div class="prop chk"><label>הפעלה</label><div><input type="checkbox" id="kOn" ${c.key?.on ? 'checked' : ''}></div></div>
+      ${c.key?.on ? `<div class="prop chk"><label>צבע הרקע</label>${colorCtl('kcol', c.key.color || '#00ff00', ['#00ff00', '#00b140', '#0047bb', '#0000ff'])}</div>
+        <div class="row" style="gap:6px;margin:0 0 6px"><button class="btn sm" id="kPick" title="לוחצים על הרקע בתצוגה כדי לבחור את הצבע שלו">בחירת צבע מהתצוגה</button></div>
+        ${sl('key.sim', 'עוצמה', 0.02, 0.8, 0.01, c.key.sim ?? 0.3, pct)}${sl('key.blend', 'ריכוך שוליים', 0, 0.5, 0.01, c.key.blend ?? 0.1, pct)}${sl('key.spill', 'ניקוי צבע מהשוליים', 0, 1, 0.01, c.key.spill ?? 0.5, pct)}` : ''}</div>` : ''}
     ${pic ? `<div id="cColSec"><div class="sublbl">צבע</div><div class="trg looks">${LOOKS.map(([k, l]) => `<button data-look="${k}" class="${(c.col?.look || '') === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       ${csl('br', 'בהירות')}${csl('ct', 'ניגודיות')}${csl('sat', 'רוויה')}${csl('tmp', 'טמפרטורה')}${csl('tint', 'גוון')}
       <div class="prop"><label>LUT</label><select id="cLut" style="grid-column:2/-1"><option value="">ללא</option>${(p.luts || []).map(l => `<option value="${l.id}" ${c.col?.lut === l.id ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}<option value="+">ייבוא קובץ ‎.cube‎…</option></select></div>
@@ -2082,6 +2136,7 @@ function renderClipProps() {
     r.oninput = () => {
       const k = r.dataset.cp;
       if (k === 'sp') { setSpeed(c, +r.value); tlNorm(p); S.player.seqChanged(); S.tl.resize(); updTlInfo(); $('[data-cpv="sp"]', box).textContent = spLabel(c) || '1×'; $$('#cSp button').forEach(b => b.classList.toggle('on', Math.abs(clipSp(c) - b.dataset.sp) < 1e-3)); saveTL(); return; }
+      if (k.startsWith('key.')) { c.key = { ...(c.key || {}), [k.slice(4)]: r4(+r.value) }; $(`[data-cpv="${k}"]`, box).textContent = pct(+r.value); live(); return; }
       if (k.startsWith('col.')) { const kk = k.slice(4); c.col = { ...(c.col || {}), [kk]: r4(+r.value) }; if (kk !== 'li') delete c.col.look; $(`[data-cpv="${k}"]`, box).textContent = kk === 'li' ? pct(+r.value) : Math.round(r.value * 100); $$('[data-look]', box).forEach(b => b.classList.toggle('on', (c.col.look || '') === b.dataset.look)); live(); return; }
       if (KFK.includes(k)) { setProp(c, k, +r.value); $(`[data-cpv="${k}"]`, box).textContent = pct(+r.value); live(); return; }
       if (k === 'trd') { c.tr.d = r4(+r.value); $('[data-cpv="trd"]', box).textContent = (+r.value).toFixed(2); live(); return; }
@@ -2097,6 +2152,11 @@ function renderClipProps() {
     bindColors(box, (k, v) => tlEdit(() => { c[k] = v; }));
   }
   $$('[data-tr]', box).forEach(b => b.onclick = () => { tlEdit(() => { if (!b.dataset.tr) c.tr = undefined; else c.tr = { t: b.dataset.tr, d: c.tr?.d || 0.6 }; }); if (b.dataset.tr) previewTr(c); });
+  if ($('#kOn')) {
+    $('#kOn').onchange = e => tlEdit(() => { c.key = e.target.checked ? { color: '#00ff00', sim: 0.3, blend: 0.1, spill: 0.5, ...(c.key || {}), on: 1 } : c.key ? { ...c.key, on: 0 } : undefined; });
+    if ($('#kPick')) $('#kPick').onclick = () => { S.pickKey = c.id; S.player.el.classList.add('picking'); toast('לוחצים על הרקע בתצוגה'); };
+    if (c.key?.on) bindColors($('#cKeySec'), (k, v) => tlEdit(() => { c.key = { ...c.key, color: v }; }));
+  }
   if ($('#kAdd')) {
     const u = () => r4(Math.max(0, Math.min(clipLen(c), S.player.T - c.start)));
     $('#kAdd').onclick = () => tlEdit(() => { const e = effC(c, S.player.T), f = { t: u() }; for (const k of KFK) f[k] = r4(e[k] ?? KFD[k]); c.kf = (c.kf || []).filter(x => Math.abs(x.t - f.t) >= 0.04).concat(f).sort((a, b) => a.t - b.t); });
