@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import store, media, sync, speakers, edit, subtitles, render, podfile, update, loudness, graphics, shorts, fonts
-from . import timeline, color, matte, silence
+from . import timeline, color, matte, silence, voice
 from .recorder import REC
 
 from .appdirs import ROOT, FROZEN
@@ -839,6 +839,16 @@ async def find_silences(pid: str, req: Request):
                       float(b.get("pad", 0.15)), bool(b.get("fillers", True)))
     return {"ranges": rs, "total": round(sum(r["b"] - r["a"] for r in rs), 2),
             "words": store.path(pid, "cache", "words.json").exists()}
+
+
+@app.post("/api/projects/{pid}/voice")
+def voice_ranges(pid: str, b: dict):
+    """Where someone talks on the timeline (for the ducking preview)."""
+    p = store.load(pid)
+    q = dict(p)
+    if b.get("timeline"):
+        q["timeline"] = b["timeline"]
+    return {"ranges": voice.voice(p, timeline.get(q)), "att": voice.ATT, "rel": voice.REL}
 
 
 # ---------------- smart background removal ----------------

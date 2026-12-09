@@ -160,7 +160,7 @@ def is_trivial(p):
     c = tl["clips"][0]
     return (c["src"] == "pod" and c["in"] <= 0.01 and abs(c["out"] - pod_duration(p)) < 0.01
             and not c.get("frz") and abs(speed(c) - 1) < 1e-4 and not color.active(c.get("col"))
-            and not pod_zoom(c))
+            and not pod_zoom(c) and not float(c.get("vox") or 0) > 0)
 
 
 def duration(p, tl=None):
@@ -442,6 +442,11 @@ def build_audio(p, out_wav, T0=0.0, T1=None, progress=lambda f: None, cancel=Non
     muted = {t["id"] for t in tl["tracks"] if t.get("muted")}
     args, fc, labels = [], [], []
     mix = store.path(p["id"], "cache", "mix.wav")
+    from . import voice as VX
+    env = None
+    if VX.needs_duck(tl):
+        env = store.path(p["id"], "cache", f"duck_{uuid.uuid4().hex[:6]}.f32")
+        VX.envelope(VX.voice(p, tl), T0, D, env)
     for c in tl["clips"]:
         if c["track"] in muted or float(c.get("vol", 1)) <= 0:
             continue
@@ -462,7 +467,9 @@ def build_audio(p, out_wav, T0=0.0, T1=None, progress=lambda f: None, cancel=Non
                 continue
             args += ["-ss", f"{src_in:.4f}", "-t", f"{length * sp:.4f}", "-i", str(store.media_path(p, it))]
         i = len(labels)
-        f = f"[{i}:a]aformat=sample_fmts=fltp:channel_layouts=stereo,aresample=48000,asetpts=PTS-STARTPTS"
+        f = f"[{_n_inputs(args) - 1}:a]aformat=sample_fmts=fltp:channel_layouts=stereo,aresample=48000,asetpts=PTS-STARTPTS"
+        if VX.vox_filter(c.get("vox")):
+            f += "," + VX.vox_filter(c.get("vox"))
         if _atempo(sp):
             f += "," + _atempo(sp) + f",atrim=0:{length:.4f}"
         v = float(c.get("vol", 1))
@@ -470,11 +477,21 @@ def build_audio(p, out_wav, T0=0.0, T1=None, progress=lambda f: None, cancel=Non
             f += f",volume={v:.3f}"
         if rel > 0.001:
             f += f",adelay={int(round(rel * 1000))}:all=1"
-        fc.append(f + f"[a{i}]")
+        duck = float(c.get("duck") or 0)
+        if env and duck > 0:
+            # duck: gain = 1 - (1 - G) * envelope, the envelope being 1 while someone talks
+            k = 1 - 10 ** (-duck / 20)
+            args += ["-f", "f32le", "-ar", str(VX.ENV_RATE), "-ac", "1", "-i", str(env)]
+            fc.append(f + f"[c{i}]")
+            fc.append(f"[{_n_inputs(args) - 1}:a]aresample=48000,aeval=exprs=1-{k:.5f}*val(0)|1-{k:.5f}*val(0):"
+                      f"channel_layout=stereo[e{i}]")
+            fc.append(f"[c{i}][e{i}]amultiply[a{i}]")
+        else:
+            fc.append(f + f"[a{i}]")
         labels.append(f"[a{i}]")
     if not labels:
         args += ["-f", "lavfi", "-t", f"{D:.4f}", "-i", "anullsrc=r=48000:cl=stereo"]
-        fc.append("[0:a]anull[a0]")
+        fc.append(f"[{_n_inputs(args) - 1}:a]anull[a0]")
         labels = ["[a0]"]
     fc.append("".join(labels) + f"amix=inputs={len(labels)}:normalize=0:dropout_transition=0,"
               f"apad,atrim=0:{D:.4f}[out]")
@@ -486,7 +503,13 @@ def build_audio(p, out_wav, T0=0.0, T1=None, progress=lambda f: None, cancel=Non
                          D, progress, cancel=cancel)
     finally:
         script.unlink(missing_ok=True)
+        if env:
+            env.unlink(missing_ok=True)
     return out_wav
+
+
+def _n_inputs(args):
+    return sum(1 for x in args if x == "-i")
 
 
 # ---------------- video ----------------

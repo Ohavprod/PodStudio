@@ -935,6 +935,7 @@ class Player {
   }
   syncSeq(hard) {
     const p = this.p, T = this._T, playing = this._playing, set = p.settings, tl = tlOf(p);
+    ensureVoice(p);
     const c1 = clipAt(p, 'V1', T), inPod = !!c1 && c1.src === 'pod', v1 = trackOf(p, 'V1');
     if (this.hasPod) {
       if (inPod) {
@@ -942,7 +943,7 @@ class Player {
         this._podClip = c1; this.rate = R; this.frozen = fz;
         if (hard || !this._wasPod || changed || (!fz && Math.abs(this.audio.currentTime - mt) > 0.3 * R)) this.audio.currentTime = mt;
         this.audio.playbackRate = R; this.audio.preservesPitch = true;
-        this.audio.volume = Math.max(0, Math.min(1, c1.vol ?? 1)); this.audio.muted = !!v1?.muted;
+        audOut(this.audio, (c1.vol ?? 1) * duckGain(c1, T), c1.vox); this.audio.muted = !!v1?.muted;
         if (playing && !fz && this.audio.paused) this.audio.play().catch(() => { });
         if ((!playing || fz) && !this.audio.paused) this.audio.pause();
         if (!this.audioOnly && (hard || !this._wasPod || changed)) for (const s of Object.values(this.slots)) { this.syncVid(s, mt, true); if (fz) s.v.pause(); }
@@ -964,7 +965,7 @@ class Player {
       if (e.media) {
         if ((hard || !on || c.frz || Math.abs(e.media.currentTime - src) > 0.3 * R) && Math.abs(e.media.currentTime - src) > 0.04) e.media.currentTime = src;
         if (e.media.playbackRate !== R) { e.media.playbackRate = R; e.media.preservesPitch = true; }
-        e.media.volume = Math.max(0, Math.min(1, c.vol ?? 1)); e.media.muted = !!tr?.muted;
+        audOut(e.media, (c.vol ?? 1) * duckGain(c, T), c.vox); e.media.muted = !!tr?.muted;
         if (on && playing && !c.frz && e.media.paused) e.media.play().catch(() => { });
         if ((!on || !playing || c.frz) && !e.media.paused) e.media.pause();
       }
@@ -1401,7 +1402,7 @@ function tlLayout(p) {
   TL.pod = !!p.sync;
   if (TL.pod) { TL.gfxY = y; y += 28; TL.actY = y; y += 28; TL.subY = y; y += 42; TL.audY = y; y += audTracks(p).length * TL.audGap; }
   else TL.gfxY = TL.actY = TL.subY = TL.audY = -9999;
-  for (const tr of t.tracks.filter(x => x.kind === 'audio')) { TL.rows.push({ id: tr.id, kind: 'audio', y, h: 34 }); y += 42; }
+  for (const tr of t.tracks.filter(x => x.kind === 'audio')) { TL.rows.push({ id: tr.id, kind: 'audio', y, h: 44 }); y += 52; }
   TL.H = Math.max(y + 2, 120);
 }
 /* audio tracks shown on the timeline: the imported audio files (or the camera that carries the reference sound) */
@@ -1888,8 +1889,17 @@ class Timeline {
         const sa = k.in + (this.Tx(px) - k.start) * ksp, sb = k.in + (this.Tx(px + 1) - k.start) * ksp;
         let i0 = Math.floor(sa * rate), i1 = Math.max(i0 + 1, Math.ceil(sb * rate)), m = 0;
         for (let i = Math.max(0, i0); i < Math.min(pk.length, i1); i++) if (pk[i] > m) m = pk[i];
-        const hh = Math.max(0.5, m / 255 * amp * (k.vol ?? 1)); c.fillRect(px, mid - hh, 1, hh * 2);
+        const hh = Math.max(0.5, m / 255 * amp * (k.vol ?? 1) * duckGain(k, this.Tx(px))); c.fillRect(px, mid - hh, 1, hh * 2);
       }
+    }
+    if (k.duck > 0 && S.voice && w > 4) {  // the ducking curve
+      const top = y + 20, hh = h - 24;
+      c.strokeStyle = '#ffd84d'; c.lineWidth = 2; c.beginPath();
+      for (let px = Math.floor(Math.max(x, 0)); px < Math.min(x + w, this.W); px += 2) {
+        const yy = top + (1 - duckGain(k, this.Tx(px))) / (1 - Math.pow(10, -24 / 20)) * hh;
+        px === Math.floor(Math.max(x, 0)) ? c.moveTo(px, yy) : c.lineTo(px, yy);
+      }
+      c.stroke();
     }
     c.fillStyle = '#00000045'; c.fillRect(x, y, w, 16);
     if (kind === 'text' && w > 20) { c.fillStyle = '#fff'; c.font = '800 13px Heebo'; c.textAlign = 'left'; c.direction = 'rtl'; c.fillText('T  ' + (k.text || '').replace(/\n/g, ' '), x + 8, y + 16 + (h - 16) / 2); c.direction = 'ltr'; }
@@ -2060,6 +2070,7 @@ function addClip(it, track, T) {
     const c = { id: newId(), track: 'V1', src: it.id, start: 0, in: 0, out: r4(len), vol: 1 };
     const free = id => S.tl.fits(id, T, len, c.id) === T;
     if (it.kind === 'audio') {
+      c.duck = 12;  // music goes down by itself when someone talks
       if (!(track && trackOf(p, track)?.kind === 'audio' && free(track))) track = tlOf(p).tracks.find(x => x.kind === 'audio' && free(x.id))?.id || newTrack('audio');
     } else if (!track || track === 'V1') {
       c.fit = 'fit'; tlOf(p).clips.push(c); S.tl.insertV1(c, track ? T : 1e9); S.tl.clipSel = c.id; return;
@@ -2133,6 +2144,54 @@ function freezeFrame(len = 2) {
 function deleteClip() {
   const p = S.p, c = clipById(p, S.tl?.clipSel); if (!c) return toast('לא נבחר קליפ');
   tlEdit(() => { tlOf(p).clips = tlOf(p).clips.filter(k => k !== c); S.tl.clipSel = null; });
+}
+/* ducking: where someone talks (sound of the video tracks minus silences, found by the server), and the gain
+   of a ducked clip at timeline time T. Same ramps as the export (server/voice.py). */
+const DUCK = { att: 0.15, rel: 0.6 };
+function voiceKey(p) {
+  const t = tlOf(p), vid = new Set(t.tracks.filter(x => x.kind === 'video' && !x.muted).map(x => x.id));
+  if (!t.clips.some(c => c.duck > 0)) return '';
+  return JSON.stringify(t.clips.filter(c => vid.has(c.track) && !c.duck).map(c => [c.src, c.start, c.in, c.out, c.sp, c.frz, c.vol > 0]));
+}
+function ensureVoice(p) {
+  const k = voiceKey(p); if (!k || S.voice?.key === k || S.voiceBusy === k) return;
+  S.voiceBusy = k;
+  clearTimeout(S.voiceT);
+  S.voiceT = setTimeout(async () => {
+    try { const r = await api(`/api/projects/${p.id}/voice`, 'POST', { timeline: tlOf(p) }); S.voice = { key: k, ranges: r.ranges }; }
+    catch (e) { }
+    S.voiceBusy = null; S.tl?.draw(); if (voiceKey(p) !== k) ensureVoice(p);
+  }, 400);
+}
+function talkAt(T) {
+  let d = 0;
+  for (const [a, b] of S.voice?.ranges || []) {
+    if (a - DUCK.att > T) break;
+    d = Math.max(d, Math.min(1, Math.max(0, (T - (a - DUCK.att)) / DUCK.att), Math.max(0, (b + DUCK.rel - T) / DUCK.rel)));
+  }
+  return d;
+}
+const duckGain = (c, T) => c.duck > 0 && S.voice ? 1 - (1 - Math.pow(10, -c.duck / 20)) * talkAt(T) : 1;
+/* studio voice: the same chain as the export (server/voice.py vox_filter), built with Web Audio on a media
+   element the first time it is needed; volume then goes through the chain's gain */
+function audOut(el, vol, vox) {
+  vol = Math.max(0, vol); vox = Math.max(0, Math.min(1, vox || 0));
+  if (!el._wa && !vox) { el.volume = Math.min(1, vol); return; }
+  if (!el._wa) {
+    try {
+      const ac = S.actx ||= new AudioContext(), src = ac.createMediaElementSource(el), f = t => { const b = ac.createBiquadFilter(); b.type = t; return b; };
+      const hp = f('highpass'), p1 = f('peaking'), p2 = f('peaking'), p3 = f('peaking'), cp = ac.createDynamicsCompressor(), g = ac.createGain();
+      p1.frequency.value = 250; p1.Q.value = 1.17; p2.frequency.value = 3200; p2.Q.value = 0.92; p3.frequency.value = 9000; p3.Q.value = 0.92;
+      cp.attack.value = 0.008; cp.release.value = 0.12; cp.knee.value = 6;
+      src.connect(hp); hp.connect(p1); p1.connect(p2); p2.connect(p3); p3.connect(cp); cp.connect(g); g.connect(ac.destination);
+      el._wa = { hp, p1, p2, p3, cp, g };
+    } catch (e) { el.volume = Math.min(1, vol); return; }
+  }
+  if (S.actx.state === 'suspended') S.actx.resume();
+  const w = el._wa; el.volume = 1;
+  w.hp.frequency.value = vox ? 80 : 10; w.p1.gain.value = -4 * vox; w.p2.gain.value = 4 * vox; w.p3.gain.value = 2 * vox;
+  w.cp.threshold.value = vox ? -12 - 12 * vox : 0; w.cp.ratio.value = 1 + 3 * vox;
+  w.g.gain.value = vol * (1 + 1.5 * vox);
 }
 /* cut [a, b) out of the main track and pull everything after it closer (other tracks are moved, not cut:
    music keeps playing across the cut) */
@@ -2273,7 +2332,9 @@ function renderClipProps() {
       <div class="row" style="gap:6px;margin:6px 0 4px;flex-wrap:wrap"><button class="btn sm" id="cColAll" title="אותו צבע לכל הסרטונים והתמונות בציר הזמן">החלה על כל הקליפים</button><button class="btn sm ghost" id="cColReset">איפוס</button></div>
       <input type="file" id="cLutFile" accept=".cube" hidden></div>` : ''}
     ${c.frz ? `<div class="note" style="margin:2px 0 8px">פריים קפוא מ-<span dir="ltr">${tcs(c.in)}</span>. גוררים את הקצוות כדי לשנות את האורך.</div>` : ''}
-    ${aud && !c.frz ? sl('vol', 'עוצמה', 0, 1, 0.01, c.vol ?? 1, pct) : ''}
+    ${aud && !c.frz ? sl('vol', 'עוצמה', 0, 1, 0.01, c.vol ?? 1, pct) + sl('vox', 'קול אולפן', 0, 1, 0.05, c.vox || 0, v => +v > 0 ? pct(v) : 'כבוי') : ''}
+    ${aud && !c.frz && c.track !== 'V1' ? sl('duck', 'הנמכה בדיבור', 0, 24, 1, c.duck || 0, v => +v > 0 ? `−${v}dB` : 'כבוי')
+      + `<div class="note" style="margin:2px 0 6px">${c.duck > 0 ? `הקליפ יורד ב-${c.duck}dB כשמישהו מדבר (הקו הצהוב בציר הזמן), ועולה בחזרה בהפסקות.` : 'מפעילים כדי שהמוזיקה תרד לבד כשמישהו מדבר.'}</div>` : ''}
     <div class="row" style="margin-top:10px;gap:6px;flex-wrap:wrap"><button class="btn sm" id="cSplit">${ICON.cut} פיצול<kbd>B</kbd></button><button class="btn sm" id="cDel">${ICON.trash} מחיקה<kbd>Del</kbd></button>${canSp && kind !== 'audio' ? `<button class="btn sm" id="cFrz">${ICON.snow} הקפאה<kbd>F</kbd></button>` : ''}</div>`;
   const live = () => { saveTL(); S.player.syncSeq(false); S.player.frame(true); S.tl.draw(); };
   $$('[data-cp]', box).forEach(r => {
@@ -2285,9 +2346,11 @@ function renderClipProps() {
       if (k.startsWith('key.')) { c.key = { ...(c.key || {}), [k.slice(4)]: r4(+r.value) }; $(`[data-cpv="${k}"]`, box).textContent = pct(+r.value); live(); return; }
       if (k.startsWith('col.')) { const kk = k.slice(4); c.col = { ...(c.col || {}), [kk]: r4(+r.value) }; if (kk !== 'li') delete c.col.look; $(`[data-cpv="${k}"]`, box).textContent = kk === 'li' ? pct(+r.value) : Math.round(r.value * 100); $$('[data-look]', box).forEach(b => b.classList.toggle('on', (c.col.look || '') === b.dataset.look)); live(); return; }
       if (KFK.includes(k)) { setProp(c, k, +r.value); $(`[data-cpv="${k}"]`, box).textContent = pct(+r.value); live(); return; }
+      if (k === 'vox' || k === 'duck') { c[k] = +r.value > 0 ? +r.value : undefined; $(`[data-cpv="${k}"]`, box).textContent = +r.value > 0 ? (k === 'vox' ? pct(+r.value) : `−${r.value}dB`) : 'כבוי'; live(); return; }
       if (k === 'trd') { c.tr.d = r4(+r.value); $('[data-cpv="trd"]', box).textContent = (+r.value).toFixed(2); live(); return; }
       c[k] = +r.value; $(`[data-cpv="${k}"]`, box).textContent = k === 'size' || k === 'rad' ? Math.round(r.value) : pct(+r.value); live(); };
   });
+  const dk = $('[data-cp="duck"]', box); if (dk) dk.onchange = () => renderClipProps();
   $$('#cFit button').forEach(b => b.onclick = () => tlEdit(() => { c.fit = b.dataset.v; }));
   $$('#cPos button').forEach(b => b.onclick = () => tlEdit(() => placeClip(c, b.dataset.pos)));
   if (kind === 'text') {
