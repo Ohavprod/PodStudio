@@ -160,6 +160,9 @@ def main():
     if FROZEN:
         from . import appwindow
         appwindow.start_idle_watch()
+    if FROZEN:  # newer screens from GitHub, when they fit this version (see liveweb.py)
+        from . import liveweb
+        liveweb.start()
     import uvicorn
     from .main import app
     print(f"\n  PodStudio:  {URL}\n  (to quit, close this window)\n")
