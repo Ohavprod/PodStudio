@@ -581,3 +581,9 @@ tr.miss .thumb{display:grid;place-items:center;color:#ff8a8d;background:#e5484d1
 .prop .v.vdb{display:flex;align-items:center;gap:3px}
 .prop .v.vdb input{width:60px;flex:none;height:24px;padding:0 4px;text-align:center;font-family:var(--mono,monospace)}
 .prop .v.vdb small{color:var(--dim,#8a93a6)}
+
+/* editor files in the media tab, podcast files in the editor bin */
+.libsec{border-top:1px solid var(--line);margin-top:6px}
+.lsh{display:flex;align-items:center;gap:6px;padding:8px 10px 4px;font-weight:700;font-size:calc(12px*var(--fk));color:var(--mute)}
+.lsh .icon{width:14px;height:14px}
+#lib .lsh{padding:4px 2px}

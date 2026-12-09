@@ -598,6 +598,16 @@ function syncTag(id) {
   return `<span class="tag ${r.ok ? 'ok' : 'bad'}" title="ביטחון ${r.confidence}${r.drift ? ' · סטייה ' + (r.drift * 3600).toFixed(2) + ' שנ׳/שעה' : ''}">${r.ok ? ICON.check.replace('class="icon"', 'class="icon" style="width:11px;height:11px"') : '!'} ${off}</span>`;
 }
 const missBtn = it => `<div class="missrow">${it.missing ? `<span class="tag bad">הקובץ לא נמצא</span>` : ''}<button class="btn sm ${it.missing ? 'pri' : 'ghost'}" data-relink="${it.id}" title="${esc(it.file)}">${ICON.link} ${it.missing ? 'בחירת הקובץ מהמחשב' : 'החלפת קובץ'}</button></div>`;
+/* the editor's files (p.library) in the media tab, so both screens list the same files */
+function libRows(p, kinds) {
+  const L = (p.library || []).filter(it => kinds.includes(it.kind)); if (!L.length) return '';
+  const uses = id => tlOf(p).clips.filter(c => c.src === id).length;
+  return `<div class="libsec"><div class="lsh">${ICON.film} קבצים בעורך <span class="dim">${L.length}</span><span class="spacer"></span><button class="btn sm ghost" data-lgo>לעריכה</button></div>
+    <table class="tbl"><tbody>${L.map(it => `<tr class="${it.missing ? 'miss' : ''}"><td style="width:60px"><div class="thumb" style="${it.thumb && !it.missing ? `background-image:url('/files/${p.id}/${encodeURI(it.thumb)}');` : ''}">${it.missing ? ICON.alert : it.kind === 'audio' ? ICON.wave : it.thumb ? '' : '<span class="spin"></span>'}</div></td>
+      <td><b dir="auto">${esc(it.name)}</b>${it.missing ? missBtn(it) : ''}</td><td class="mono dim">${it.kind === 'image' ? 'תמונה' : tcs(it.duration)}</td>
+      <td class="dim" style="font-size:calc(11.5px*var(--fk))">${uses(it.id) ? `בציר הזמן ×${uses(it.id)}` : 'לא בשימוש'}</td>
+      <td style="width:34px"><button class="btn sm ico ghost danger" data-ldel="${it.id}" title="הסר">${ICON.trash}</button></td></tr>`).join('')}</tbody></table></div>`;
+}
 function mediaTab() {
   const p = S.p;
   const spkOpts = (sel, wide) => `<option value="">—</option>` + p.speakers.map(s => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(s.name)}</option>`).join('') + (wide ? `<option value="wide" ${sel === 'wide' ? 'selected' : ''}>שוט רחב</option>` : '');
@@ -607,20 +617,20 @@ function mediaTab() {
         <button class="btn sm ghost" id="addSpk">${ICON.plus} דובר</button></div></div></div>
     <div class="gutter"></div>
     <div style="display:grid;grid-template-columns:1fr var(--gap) 1fr;min-height:0">
-      <div class="panel dropzone" data-kind="camera"><div class="ph"><span class="t">וידאו</span><span class="dim">${p.cameras.length}</span><span class="spacer"></span><button class="btn sm" data-imp="camera">${ICON.imp} ייבוא</button></div>
+      <div class="panel dropzone" data-kind="camera"><div class="ph"><span class="t">וידאו</span><span class="dim">${p.cameras.length + (p.library || []).filter(x => x.kind !== 'audio').length}</span><span class="spacer"></span><button class="btn sm" data-imp="camera">${ICON.imp} ייבוא</button></div>
         <div class="pb">${p.cameras.length ? `<table class="tbl"><thead><tr><th></th><th>שם</th><th>משך</th><th>פורמט</th><th>במצלמה</th><th>סנכרון</th><th></th></tr></thead><tbody>
           ${p.cameras.map((c, i) => `<tr class="${c.missing ? 'miss' : ''}"><td style="width:60px"><div class="thumb" style="${c.thumb && !c.missing ? `background-image:url('/files/${p.id}/${c.thumb}');` : ''}box-shadow:inset 0 -2px 0 ${PAL[i % PAL.length]}">${c.missing ? ICON.alert : c.thumb ? '' : '<span class="spin"></span>'}</div></td>
             <td><b>${esc(c.name)}</b>${missBtn(c)}</td><td class="mono dim">${tcs(c.duration)}</td><td class="mono dim" style="font-size:calc(11.5px*var(--fk))">${c.width}×${c.height} · ${Math.round(c.fps)}p</td>
             <td><select data-cam="${c.id}">${spkOpts(c.speaker, true)}</select></td><td>${syncTag(c.id)}</td>
             <td style="width:34px"><button class="btn sm ico ghost danger" data-del="${c.id}" title="הסר">${ICON.trash}</button></td></tr>`).join('')}</tbody></table>`
-      : `<div class="emptyp"><div>${ICON.cam}גוררים לכאן את קבצי המצלמות<br><span style="font-size:calc(12px*var(--fk))">MP4 · MOV · MTS</span></div></div>`}</div></div>
+      : `<div class="emptyp"><div>${ICON.cam}גוררים לכאן את קבצי המצלמות<br><span style="font-size:calc(12px*var(--fk))">MP4 · MOV · MTS</span></div></div>`}${libRows(p, ['video', 'image'])}</div></div>
       <div class="gutter"></div>
-      <div class="panel dropzone" data-kind="audio"><div class="ph"><span class="t">אודיו</span><span class="dim">${p.audio.length}</span><span class="spacer"></span><button class="btn sm" data-imp="audio">${ICON.imp} ייבוא</button></div>
+      <div class="panel dropzone" data-kind="audio"><div class="ph"><span class="t">אודיו</span><span class="dim">${p.audio.length + (p.library || []).filter(x => x.kind === 'audio').length}</span><span class="spacer"></span><button class="btn sm" data-imp="audio">${ICON.imp} ייבוא</button></div>
         <div class="pb">${p.audio.length ? `<table class="tbl"><thead><tr><th></th><th>שם</th><th>משך</th><th>ערוצים ושיוך לדובר</th><th>סנכרון</th><th></th></tr></thead><tbody>
           ${p.audio.map(a => `<tr class="${a.missing ? 'miss' : ''}"><td style="width:40px">${a.missing ? ICON.alert : `<button class="btn sm ico" data-listen="${a.id}" title="השמעה">${ICON.play}</button>`}</td><td><b>${esc(a.name)}</b>${missBtn(a)}</td><td class="mono dim">${tcs(a.duration)}</td>
             <td><div class="chmap">${a.channel_map.map((m, ch) => `<label><span class="mono">${ch + 1}</span><select data-aud="${a.id}" data-ch="${ch}">${spkOpts(m)}</select></label>`).join('')}</div></td>
             <td>${syncTag(a.id)}</td><td style="width:34px"><button class="btn sm ico ghost danger" data-del="${a.id}">${ICON.trash}</button></td></tr>`).join('')}</tbody></table>`
-      : `<div class="emptyp"><div>${ICON.mic}גוררים לכאן את קבצי המיקרופונים<br><span style="font-size:calc(12px*var(--fk))">WAV מכרטיס הקול או מהרקורדר. ערוץ נפרד לכל דובר נותן את הזיהוי הכי מדויק</span></div></div>`}</div><div id="mini"></div></div>
+      : `<div class="emptyp"><div>${ICON.mic}גוררים לכאן את קבצי המיקרופונים<br><span style="font-size:calc(12px*var(--fk))">WAV מכרטיס הקול או מהרקורדר. ערוץ נפרד לכל דובר נותן את הזיהוי הכי מדויק</span></div></div>`}${libRows(p, ['audio'])}</div><div id="mini"></div></div>
     </div>
     <div class="gutter"></div>
     <div class="panel"><div style="display:flex;align-items:center;gap:8px;padding:6px 10px">${ICON.link}<span class="muted" style="white-space:nowrap">הוספה לפי נתיב</span>
@@ -644,6 +654,12 @@ function mediaTab() {
   $$('[data-imp]').forEach(b => b.onclick = () => pick(b.dataset.imp));
   $$('[data-listen]').forEach(b => b.onclick = () => miniPlayer(p.audio.find(a => a.id === b.dataset.listen)));
   $$('[data-relink]').forEach(b => b.onclick = () => relinkMedia(b.dataset.relink));
+  $$('[data-ldel]').forEach(b => b.onclick = async () => {
+    const it = libItem(p, b.dataset.ldel), n = tlOf(p).clips.filter(c => c.src === it.id).length;
+    if (!await ask('הסרת קובץ', n ? `"${it.name}" מופיע ${n} פעמים בציר הזמן, והוא יוסר גם משם.` : `להסיר את "${it.name}" מהפרויקט?`, 'הסרה', true)) return;
+    S.p = await api(`/api/projects/${p.id}/media/${it.id}`, 'DELETE'); S.undo = []; S.redo = []; mediaTab();
+  });
+  $$('[data-lgo]').forEach(b => b.onclick = () => { location.hash = `#/p/${p.id}/edit`; });
   $$('.emptyp').forEach(e => e.onclick = () => pick(e.closest('[data-kind]').dataset.kind));
   bindDrop($$('.dropzone'), (files, kind) => uploadFiles(files, kind));
 }
@@ -2306,6 +2322,8 @@ class Timeline {
       addClip(it, track, T);
     };
     if (lib) { const it = libItem(this.p, lib); if (it) place(it); return; }
+    const pods = e.dataTransfer.getData('text/x-pods');
+    if (pods) { const it = await podToLib(pods); if (it) place(it); return; }
     const files = [...e.dataTransfer.files]; if (!files.length) return;
     const added = await importClips(files); for (const it of added) place(it);
   }
@@ -3349,16 +3367,35 @@ function addText(tpl) {
   setTimeout(() => { const ta = $('#cText'); if (ta) { ta.focus(); ta.select(); } }, 50);
 }
 /* the media bin: files for the free timeline */
+/* a podcast camera / mic as an editor file (same file, no copy) */
+async function podToLib(mid) {
+  const p = S.p;
+  try {
+    const it = await api(`/api/projects/${p.id}/lib_from`, 'POST', { mid });
+    if (!libItem(p, it.id)) { (p.library ||= []).push(it); renderLib(); pollJobs(); }
+    const o = libItem(p, it.id);
+    if (!o.duration) { toast('הקובץ עוד לא מוכן'); return null; }
+    return o;
+  } catch (e) { toast(e.message); return null; }
+}
 function renderLib() {
   const box = $('#lib'); if (!box) return;
   const p = S.p, L = p.library || [];
+  const used = new Set(L.map(x => x.file));
+  const podSrc = [...p.cameras.map(c => ({ ...c, kind: 'video' })), ...p.audio.map(a => ({ ...a, kind: 'audio' }))].filter(x => !used.has(x.file));
   box.innerHTML = `<div class="libdrop" id="libDrop"><button class="btn sm" id="libPick">${ICON.imp} ייבוא</button><span class="dim">או גוררים לכאן סרטונים, תמונות ומוזיקה</span></div>
     ${L.length ? `<div class="libg">${L.map(it => `<div class="libi ${it.missing ? 'miss' : ''}" draggable="true" data-lib="${it.id}" title="${esc(it.name)} · ${it.missing ? 'הקובץ לא נמצא. לוחצים כדי לבחור אותו מחדש' : 'גוררים לציר הזמן, או +'}">
       <div class="th k-${it.kind}" ${it.thumb && !it.missing ? `style="background-image:url('/files/${p.id}/${encodeURI(it.thumb)}')"` : ''}>${it.missing ? `<button class="lmiss" data-librel="${it.id}">${ICON.alert}<span>חסר · בחירה מחדש</span></button>` : it.kind === 'audio' ? ICON.wave : it.thumb ? '' : '<span class="spin"></span>'}
         <span class="d">${it.kind === 'image' ? 'תמונה' : tcs(it.duration)}</span>
         <button class="la" data-libadd="${it.id}" title="הוספה לציר הזמן">${ICON.plus}</button><button class="la del" data-libdel="${it.id}" title="הסרה מהפרויקט">${ICON.trash}</button></div>
       <div class="nm" dir="auto">${esc(it.name)}</div></div>`).join('')}</div>` : ''}
+    ${podSrc.length ? `<div class="lsh" style="margin-top:10px">${ICON.mic} קבצי הפודקאסט <span class="dim">${podSrc.length}</span></div><div class="libg">${podSrc.map(it => `<div class="libi pods" draggable="true" data-pods="${it.id}" title="${esc(it.name)} · ${it.missing ? 'הקובץ לא נמצא' : 'גוררים לציר הזמן, או +, כקליפ נפרד'}">
+      <div class="th k-${it.kind}" ${it.thumb && !it.missing ? `style="background-image:url('/files/${p.id}/${encodeURI(it.thumb)}')"` : ''}>${it.missing ? ICON.alert : it.kind === 'audio' ? ICON.wave : it.thumb ? '' : '<span class="spin"></span>'}
+        <span class="d">${tcs(it.duration)}</span>${it.missing ? '' : `<button class="la" data-podadd="${it.id}" title="הוספה לציר הזמן">${ICON.plus}</button>`}</div>
+      <div class="nm" dir="auto">${esc(it.name)}</div></div>`).join('')}</div>` : ''}
     <input type="file" id="libFile" multiple accept="video/*,audio/*,image/*" hidden>`;
+  $$('[data-pods]', box).forEach(el => { el.ondragstart = e => { e.dataTransfer.setData('text/x-pods', el.dataset.pods); e.dataTransfer.effectAllowed = 'copy'; }; el.ondblclick = () => podToLib(el.dataset.pods).then(it => it && addClip(it, null, null)); });
+  $$('[data-podadd]', box).forEach(b => b.onclick = e => { e.stopPropagation(); podToLib(b.dataset.podadd).then(it => it && addClip(it, null, null)); });
   $$('.libi', box).forEach(el => {
     el.ondragstart = e => { e.dataTransfer.setData('text/x-lib', el.dataset.lib); e.dataTransfer.effectAllowed = 'copy'; };
     el.ondblclick = () => addClip(libItem(p, el.dataset.lib), null, null);
