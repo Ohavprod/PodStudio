@@ -630,9 +630,27 @@ const IMG_LEN = 5;
 const newId = () => 'k' + Math.random().toString(36).slice(2, 9);
 const r4 = v => Math.round(v * 10000) / 10000;
 /* speed (sp) plays a clip faster or slower; a freeze frame (frz) holds the frame at `in` for out - in seconds */
-const clipSp = c => c.frz || c.src === 'text' ? 1 : Math.max(0.1, Math.min(10, c.sp || 1));
-const clipLen = c => Math.max(0, c.out - c.in) / clipSp(c);
-const srcAt = (c, T) => c.frz ? c.in : c.in + (T - c.start) * clipSp(c);
+/* speed ramp: clip.ramp = {id, pts: [[u, v], ...]} (u = 0..1 along the clip's source, v = speed), played as RAMP_N
+   pieces of constant speed, exactly like the export (server/timeline.py ramp_segs) */
+const RAMP_N = 24;
+const rampV = (pts, u) => { const P = pts.slice().sort((a, b) => a[0] - b[0]); if (u <= P[0][0]) return P[0][1]; for (let i = 1; i < P.length; i++) if (u <= P[i][0]) { const [a, va] = P[i - 1], [b, vb] = P[i]; return va + (vb - va) * (b > a ? (u - a) / (b - a) : 0); } return P[P.length - 1][1]; };
+const _rsc = new WeakMap();
+function rampSegs(c) {
+  if (!c.ramp?.pts?.length || c.frz || c.src === 'pod' || c.src === 'text') return null;
+  const key = JSON.stringify(c.ramp.pts) + c.in + '/' + c.out, hit = _rsc.get(c); if (hit && hit.k === key) return hit.s;
+  const D = Math.max(0, c.out - c.in), w = D / RAMP_N, segs = [];
+  for (let i = 0; i < RAMP_N; i++) segs.push([i * w, w, Math.max(0.1, Math.min(10, rampV(c.ramp.pts, (i + 0.5) / RAMP_N)))]);
+  _rsc.set(c, { k: key, s: segs }); return segs;
+}
+const rampF = (sg, x) => sg.reduce((t, [a, w, v]) => t + Math.min(Math.max(x - a, 0), w) / v, 0);
+function rampFinv(sg, t) { for (const [a, w, v] of sg) { if (t <= w / v) return a + t * v; t -= w / v; } return sg.length ? sg[sg.length - 1][0] + sg[sg.length - 1][1] : 0; }
+const clipSp = c => { if (c.frz || c.src === 'text') return 1; const sg = rampSegs(c); if (sg) { const L = rampF(sg, c.out - c.in); return L > 0 ? (c.out - c.in) / L : 1; } return Math.max(0.1, Math.min(10, c.sp || 1)); };
+const clipLen = c => { const sg = rampSegs(c); return sg ? rampF(sg, c.out - c.in) : Math.max(0, c.out - c.in) / clipSp(c); };
+const srcAt = (c, T) => { if (c.frz) return c.in; const sg = rampSegs(c); return sg ? c.in + rampFinv(sg, T - c.start) : c.in + (T - c.start) * clipSp(c); };
+/* speed of a ramp clip at timeline time T */
+const rampRate = (c, T) => { const sg = rampSegs(c), x = srcAt(c, T) - c.in; const g = sg.find(([a, w]) => x < a + w) || sg[sg.length - 1]; return g[2]; };
+/* part u0..u1 of a ramp, as its own curve (used when a clip is split) */
+const rampSlice = (r, u0, u1) => r && { ...r, id: 'custom', pts: Array.from({ length: 9 }, (_, i) => [r4(i / 8), r4(rampV(r.pts, u0 + (u1 - u0) * i / 8))]) };
 const podDur = p => p.sync?.duration || 0;
 const libItem = (p, id) => (p.library || []).find(x => x.id === id);
 function tlDefault(p) {
@@ -868,7 +886,16 @@ function tlTrans(p) {
 }
 /* how a podcast piece maps podcast time into timeline time (Timeline.tToX / xToT) */
 const pmap = c => ({ s: c.start, i: c.in, k: clipSp(c) });
-const spLabel = c => clipSp(c) === 1 ? '' : (+clipSp(c).toFixed(2)) + '×';
+const spLabel = c => rampSegs(c) ? '⤳ ' + (RAMPS.find(r => r[0] === c.ramp.id)?.[1] || 'רמפה') : clipSp(c) === 1 ? '' : (+clipSp(c).toFixed(2)) + '×';
+/* ready speed ramps: [id, name, points] */
+const RAMPS = [
+  ['hero', 'גיבור', [[0, 2.5], [0.38, 0.3], [0.62, 0.3], [1, 2.5]]],
+  ['bullet', 'רגע מוקפא', [[0, 1], [0.4, 1], [0.5, 0.15], [0.6, 1], [1, 1]]],
+  ['montage', 'מונטאז׳', [[0, 1.5], [0.3, 0.5], [0.5, 2.5], [0.7, 0.5], [1, 1.5]]],
+  ['jump', 'קפיצה', [[0, 0.5], [0.5, 3], [1, 0.5]]],
+  ['in', 'האטה', [[0, 3], [1, 0.5]]],
+  ['out', 'האצה', [[0, 0.5], [1, 3]]],
+];
 function clipAt(p, track, T) { return tlOf(p).clips.find(c => c.track === track && T >= c.start && T < c.start + clipLen(c)); }
 function trackOf(p, id) { return tlOf(p).tracks.find(t => t.id === id); }
 /* what a clip is: pod | text | video | image | audio, its display name and library file */
@@ -1053,7 +1080,7 @@ class Player {
       if (!on && !soon) continue;
       const e = this.extEl(c); if (!e) continue;
       live.add(c.id);
-      const tr = trackOf(p, c.track), src = on ? srcAt(c, T) : c.in, R = clipSp(c);
+      const tr = trackOf(p, c.track), src = on ? srcAt(c, T) : c.in, R = rampSegs(c) ? Math.round(rampRate(c, on ? T : c.start) * 100) / 100 : clipSp(c);
       if (e.media) {
         if ((hard || !on || c.frz || Math.abs(e.media.currentTime - src) > 0.3 * R) && Math.abs(e.media.currentTime - src) > 0.04) e.media.currentTime = src;
         if (e.media.playbackRate !== R) { e.media.playbackRate = R; e.media.preservesPitch = true; }
@@ -2139,7 +2166,7 @@ class Timeline {
       const pk = wv.peaks, rate = wv.rate, mid = it.kind === 'audio' ? y + h / 2 + 6 : y + h - 8, amp = it.kind === 'audio' ? (h - 18) / 2 : 6;
       c.fillStyle = '#ffffffb0';
       for (let px = Math.floor(Math.max(x, 0)); px < Math.min(x + w, this.W); px++) {
-        const sa = k.in + (this.Tx(px) - k.start) * ksp, sb = k.in + (this.Tx(px + 1) - k.start) * ksp;
+        const sa = srcAt(k, this.Tx(px)), sb = srcAt(k, this.Tx(px + 1));
         let i0 = Math.floor(sa * rate), i1 = Math.max(i0 + 1, Math.ceil(sb * rate)), m = 0;
         for (let i = Math.max(0, i0); i < Math.min(pk.length, i1); i++) if (pk[i] > m) m = pk[i];
         const hh = Math.max(0.5, m / 255 * amp * (k.vol ?? 1) * duckGain(k, this.Tx(px))); c.fillRect(px, mid - hh, 1, hh * 2);
@@ -2358,6 +2385,7 @@ function splitClip() {
   tlEdit(() => {
     if (c.frz) { const a = T - c.start, n = { ...c, id: newId(), start: r4(T), out: r4(c.in + clipLen(c) - a), tr: undefined }; c.out = r4(c.in + a); tlOf(p).clips.push(n); tl.clipSel = n.id; return; }
     const cut = r4(srcAt(c, T)), n = { ...c, id: newId(), start: r4(T), in: cut, tr: undefined };
+    if (rampSegs(c)) { const u = (cut - c.in) / (c.out - c.in); n.ramp = rampSlice(c.ramp, u, 1); c.ramp = rampSlice(c.ramp, 0, u); }
     c.out = cut; tlOf(p).clips.push(n); tl.clipSel = n.id;
   });
 }
@@ -2411,6 +2439,36 @@ function freezeFrame(len = 2) {
 function deleteClip() {
   const p = S.p, list = S.tl?.selList() || []; if (!list.length) return toast('לא נבחר קליפ');
   tlEdit(() => { tlOf(p).clips = tlOf(p).clips.filter(k => !list.includes(k)); S.tl.clipSel = null; S.tl.msel.clear(); });
+}
+/* the ramp curve editor: x = along the clip, y = speed on a log scale (0.1× bottom, 10× top) */
+function rampEditor(svg, c) {
+  const W = 260, H = 112, X = u => 8 + u * (W - 16), Y = v => H / 2 - Math.log10(v) * (H / 2 - 8), V = y => Math.pow(10, (H / 2 - y) / (H / 2 - 8)), U = x => (x - 8) / (W - 16);
+  const draw = () => {
+    const P = c.ramp.pts.slice().sort((a, b) => a[0] - b[0]);
+    let path = ''; for (let i = 0; i <= 80; i++) { const u = i / 80; path += (i ? 'L' : 'M') + X(u).toFixed(1) + ' ' + Y(rampV(P, u)).toFixed(1); }
+    svg.innerHTML = `${[10, 4, 2, 1, 0.5, 0.25, 0.1].map(v => `<line x1="8" x2="${W - 8}" y1="${Y(v)}" y2="${Y(v)}" class="${v === 1 ? 'one' : 'g'}"/><text x="${W - 6}" y="${Y(v) + 3}">${v}×</text>`).join('')}
+      <path d="${path} L${X(1)} ${H} L${X(0)} ${H}Z" class="fill"/><path d="${path}" class="ln"/>
+      ${c.ramp.pts.map((q, i) => `<circle cx="${X(q[0])}" cy="${Y(q[1])}" r="6" data-i="${i}"/>`).join('')}`;
+    const l = $('#cRampLen'); if (l) l.textContent = tcs(clipLen(c));
+  };
+  const live = () => { c.ramp.id = 'custom'; tlNorm(S.p); S.player.seqChanged(); S.tl.resize(); updTlInfo(); draw(); };
+  const pt = e => { const r = svg.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; };
+  svg.onpointerdown = e => {
+    const ci = e.target.closest('circle'); if (!ci) return;
+    e.preventDefault(); pushUndo(); const i = +ci.dataset.i, q = c.ramp.pts[i], P = c.ramp.pts;
+    const ends = q[0] <= 0 || q[0] >= 1, lo = Math.max(0, ...P.filter(x => x[0] < q[0]).map(x => x[0])) + 0.02, hi = Math.min(1, ...P.filter(x => x[0] > q[0]).map(x => x[0])) - 0.02;
+    svg.setPointerCapture(e.pointerId);
+    svg.onpointermove = ev => { const [x, y] = pt(ev); q[1] = r4(Math.max(0.1, Math.min(10, V(y)))); if (!ends) q[0] = r4(Math.max(lo, Math.min(hi, U(x)))); live(); };
+    svg.onpointerup = () => { svg.onpointermove = svg.onpointerup = null; saveTL(); $$('#cRamp button').forEach(b => b.classList.toggle('on', false)); };
+  };
+  svg.ondblclick = e => {
+    const ci = e.target.closest('circle'), P = c.ramp.pts;
+    pushUndo();
+    if (ci) { const q = P[+ci.dataset.i]; if (q[0] <= 0 || q[0] >= 1 || P.length <= 2) return; P.splice(+ci.dataset.i, 1); }
+    else { const [x] = pt(e), u = r4(Math.max(0.02, Math.min(0.98, U(x)))); P.push([u, r4(rampV(P, u))]); P.sort((a, b) => a[0] - b[0]); }
+    live(); saveTL();
+  };
+  draw();
 }
 /* stabilize a library video at the clip's strength (server job), then play/export from the stabilized copy */
 async function stabilizeClip(c, it) {
@@ -2727,7 +2785,10 @@ function renderClipProps() {
       ${sl('op', 'שקיפות', 0.05, 1, 0.01, ce.op ?? 1, pct)}${layer ? sl('rad', 'עיגול פינות', 0, 120, 1, c.rad || 0, v => Math.round(v)) : ''}
       <div class="note" style="margin:2px 0 6px">גוררים את השכבה על התצוגה כדי להזיז אותה, ואת הפינה כדי לשנות גודל.</div>` : ''}
     ${canSp ? `<div class="prop"><label>מהירות ×</label><div class="segc spd" id="cSp" dir="ltr" style="grid-column:2/-1">${[0.25, 0.5, 1, 2, 4].map(v => `<button data-sp="${v}" class="${Math.abs(clipSp(c) - v) < 1e-3 ? 'on' : ''}">${v}</button>`).join('')}</div></div>
-      ${sl('sp', 'מותאם', 0.1, 4, 0.05, clipSp(c), v => (+v).toFixed(2) + '×')}` : ''}
+      ${sl('sp', 'מותאם', 0.1, 4, 0.05, clipSp(c), v => (+v).toFixed(2) + '×')}
+      ${kind === 'video' ? `<div class="sublbl">רמפת מהירות</div>
+      <div class="trg looks" id="cRamp"><button data-ramp="" class="${c.ramp ? '' : 'on'}">בלי</button>${RAMPS.map(([k, l]) => `<button data-ramp="${k}" class="${c.ramp?.id === k ? 'on' : ''}">${l}</button>`).join('')}${c.ramp?.id === 'custom' ? '<button class="on">מותאם</button>' : ''}</div>
+      ${c.ramp ? `<div class="rampbox"><svg id="cRampSvg" viewBox="0 0 260 112"></svg></div><div class="note" style="margin:2px 0 8px">גוררים נקודות למעלה (מהר) או למטה (לאט). דאבל־קליק על הקו מוסיף נקודה, ועל נקודה מוחק אותה. אורך הקליף: <span dir="ltr" id="cRampLen">${tcs(clipLen(c))}</span></div>` : ''}` : ''}` : ''}
     ${hasPrev ? `<div id="cTrSec"><div class="sublbl">מעבר מהקליפ הקודם</div><div class="trg">${[['', 'חיתוך']].concat(TRANS).map(([k, l]) => `<button data-tr="${k}" class="${(c.tr?.t || '') === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       ${c.tr ? sl('trd', 'משך (שנ׳)', 0.2, 2, 0.05, c.tr.d || 0.5, v => (+v).toFixed(2)) : ''}</div>` : ''}
     ${pic || kind === 'text' ? `<div id="cKfSec"><div class="sublbl">אנימציה ${c.kf?.length ? `<span class="dim">· ${c.kf.length} נקודות</span>` : ''}</div>
@@ -2775,7 +2836,7 @@ function renderClipProps() {
     r.onpointerdown = () => pushUndo();
     r.oninput = () => {
       const k = r.dataset.cp;
-      if (k === 'sp') { setSpeed(c, +r.value); tlNorm(p); S.player.seqChanged(); S.tl.resize(); updTlInfo(); $('[data-cpv="sp"]', box).textContent = spLabel(c) || '1×'; $$('#cSp button').forEach(b => b.classList.toggle('on', Math.abs(clipSp(c) - b.dataset.sp) < 1e-3)); saveTL(); return; }
+      if (k === 'sp') { if (c.ramp) { c.ramp = undefined; $$('#cRamp button').forEach(b => b.classList.toggle('on', !b.dataset.ramp)); } setSpeed(c, +r.value); tlNorm(p); S.player.seqChanged(); S.tl.resize(); updTlInfo(); $('[data-cpv="sp"]', box).textContent = spLabel(c) || '1×'; $$('#cSp button').forEach(b => b.classList.toggle('on', Math.abs(clipSp(c) - b.dataset.sp) < 1e-3)); saveTL(); return; }
       if (k.startsWith('bgr.')) { c.bgr = { ...(c.bgr || {}), [k.slice(4)]: r4(+r.value) }; $(`[data-cpv="${k}"]`, box).textContent = pct(+r.value); live(); return; }
       if (k.startsWith('key.')) { c.key = { ...(c.key || {}), [k.slice(4)]: r4(+r.value) }; $(`[data-cpv="${k}"]`, box).textContent = pct(+r.value); live(); return; }
       if (k.startsWith('col.')) { const kk = k.slice(4); c.col = { ...(c.col || {}), [kk]: r4(+r.value) }; if (kk !== 'li') delete c.col.look; $(`[data-cpv="${k}"]`, box).textContent = kk === 'li' ? pct(+r.value) : Math.round(r.value * 100); $$('[data-look]', box).forEach(b => b.classList.toggle('on', (c.col.look || '') === b.dataset.look)); live(); return; }
@@ -2871,7 +2932,9 @@ function renderClipProps() {
       if (n) tlEdit(() => { c.col = { ...(c.col || {}), lut: n.id, li: 1 }; });
     };
   }
-  $$('#cSp button').forEach(b => b.onclick = () => tlEdit(() => setSpeed(c, +b.dataset.sp)));
+  $$('#cSp button').forEach(b => b.onclick = () => tlEdit(() => { c.ramp = undefined; setSpeed(c, +b.dataset.sp); }));
+  $$('[data-ramp]', box).forEach(b => b.onclick = () => { tlEdit(() => { const R = RAMPS.find(x => x[0] === b.dataset.ramp); c.ramp = R ? { id: R[0], pts: R[2].map(x => x.slice()) } : undefined; if (R) c.sp = undefined; }); if (b.dataset.ramp) { S.player.seekT(c.start); S.player.play(); } });
+  if ($('#cRampSvg')) rampEditor($('#cRampSvg'), c);
   const sr = $('[data-cp="sp"]', box); if (sr) sr.onchange = () => renderClipProps();
   if ($('#cFrz')) $('#cFrz').onclick = () => freezeFrame();
   $('#cSplit').onclick = splitClip; $('#cDel').onclick = deleteClip;

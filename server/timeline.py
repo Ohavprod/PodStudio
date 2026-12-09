@@ -40,15 +40,60 @@ def lib_item(p, src):
     return next((x for x in p.get("library") or [] if x["id"] == src), None)
 
 
+RAMP_N = 24  # a speed ramp is played as this many short pieces of constant speed (same in the preview)
+
+
+def _rv(pts, u):
+    """Speed of a ramp curve [[u, v], ...] (u = 0..1 along the clip's source) at u, linear between points."""
+    pts = sorted(([float(a), float(b)] for a, b in pts), key=lambda x: x[0])
+    if u <= pts[0][0]:
+        return pts[0][1]
+    for (a, va), (b, vb) in zip(pts, pts[1:]):
+        if u <= b:
+            return va + (vb - va) * ((u - a) / (b - a) if b > a else 0)
+    return pts[-1][1]
+
+
+def ramp_segs(c):
+    """[(source offset from `in`, width, speed)] of a clip with a speed ramp (clip.ramp = {pts}), else None."""
+    r = c.get("ramp")
+    if not r or not r.get("pts") or c.get("frz") or c["src"] in ("pod", "text"):
+        return None
+    D = max(0.0, float(c["out"]) - float(c["in"]))
+    w = D / RAMP_N
+    return [(i * w, w, max(0.1, min(10.0, _rv(r["pts"], (i + 0.5) / RAMP_N)))) for i in range(RAMP_N)]
+
+
+def _rF(segs, x):
+    """Timeline seconds that source offset x takes to play."""
+    return sum(min(max(x - a, 0.0), w) / v for a, w, v in segs)
+
+
+def _rFinv(segs, t):
+    """Source offset shown after t timeline seconds."""
+    for a, w, v in segs:
+        if t <= w / v:
+            return a + t * v
+        t -= w / v
+    return segs[-1][0] + segs[-1][1] if segs else 0.0
+
+
 def speed(c):
-    """Playback speed of a clip (1 = normal). Freeze frames, pictures and text have none."""
+    """Playback speed of a clip (1 = normal; with a ramp, the average). Freeze frames, pictures and text have none."""
     if c.get("frz") or c["src"] == "text":
         return 1.0
+    segs = ramp_segs(c)
+    if segs:
+        L = _rF(segs, segs[-1][0] + segs[-1][1])
+        return (float(c["out"]) - float(c["in"])) / L if L > 0 else 1.0
     return max(0.1, min(10.0, float(c.get("sp") or 1)))
 
 
 def clip_len(c):
     """Length on the timeline. in/out are source times; a freeze frame shows the frame at `in` for out - in."""
+    segs = ramp_segs(c)
+    if segs:
+        return _rF(segs, float(c["out"]) - float(c["in"]))
     return max(0.0, float(c["out"]) - float(c["in"])) / speed(c)
 
 
@@ -56,7 +101,47 @@ def src_at(c, T):
     """Source time shown at timeline time T."""
     if c.get("frz"):
         return float(c["in"])
+    segs = ramp_segs(c)
+    if segs:
+        return float(c["in"]) + _rFinv(segs, T - float(c["start"]))
     return float(c["in"]) + (T - float(c["start"])) * speed(c)
+
+
+def src_span(c, src_in, length):
+    """Source seconds that `length` timeline seconds starting at source time src_in cover."""
+    segs = ramp_segs(c)
+    if segs:
+        off = src_in - float(c["in"])
+        return _rFinv(segs, _rF(segs, off) + length) - off
+    return length * speed(c)
+
+
+def ramp_pts(c, off):
+    """setpts expression for a ramp clip piece starting off source seconds into the clip."""
+    segs = ramp_segs(c)
+    base = _rF(segs, off)
+    terms = "+".join(f"min(max(T{off - a:+.5f},0),{w:.5f})/{v:.5f}" for a, w, v in segs)
+    return f"setpts='({terms}-{base:.5f})/TB',"
+
+
+def ramp_audio(c, off, span, length, tag="r"):
+    """Audio filters for a ramp clip piece: split into its constant-speed pieces, each with its atempo."""
+    parts = []
+    for a, w, v in ramp_segs(c):
+        s0, s1 = max(a - off, 0.0), min(a + w - off, span)
+        if s1 - s0 > 0.002:
+            parts.append((s0, s1, v))
+    if not parts:
+        return ""
+    n = len(parts)
+    labs = "".join(f"[{tag}s{i}]" for i in range(n))
+    out = f"asplit={n}{labs};" if n > 1 else ""
+    chains = []
+    for i, (s0, s1, v) in enumerate(parts):
+        src = f"[{tag}s{i}]" if n > 1 else ""
+        t = _atempo(v)
+        chains.append(f"{src}atrim={s0:.5f}:{s1:.5f},asetpts=PTS-STARTPTS{(',' + t) if t else ''}[{tag}q{i}]")
+    return out + ";".join(chains) + ";" + "".join(f"[{tag}q{i}]" for i in range(n)) + f"concat=n={n}:v=0:a=1,atrim=0:{length:.4f}"
 
 
 def _atempo(sp):
@@ -99,10 +184,13 @@ def transitions(main):
     return head, tail, d_in
 
 
-def _tchain(c, length):
-    """Video time filters for a clip piece of `length` timeline seconds: speed or freeze ('' = none)."""
+def _tchain(c, length, off=0.0):
+    """Video time filters for a clip piece of `length` timeline seconds: speed, ramp or freeze ('' = none).
+    off = source seconds from the clip's `in` to where this piece starts (for a ramp)."""
     if c.get("frz"):
         return f"trim=end_frame=1,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration={length + 0.1:.4f},"
+    if ramp_segs(c):
+        return ramp_pts(c, off)
     sp = speed(c)
     if abs(sp - 1) > 1e-4:
         return f"setpts=(PTS-STARTPTS)/{sp:.5f},"
@@ -563,7 +651,7 @@ def _input(p, c, src_in, length):
         return ["-loop", "1", "-framerate", "30", "-t", f"{length:.4f}", "-i", path], it
     if c.get("frz"):
         return ["-ss", f"{src_in:.4f}", "-t", "0.5", "-i", path], it
-    return ["-ss", f"{src_in:.4f}", "-t", f"{length * speed(c):.4f}", "-i", path], it
+    return ["-ss", f"{src_in:.4f}", "-t", f"{src_span(c, src_in, length):.4f}", "-i", path], it
 
 
 def _src(p, c, it, a, L, add, fc, cache, lab):
@@ -571,14 +659,15 @@ def _src(p, c, it, a, L, add, fc, cache, lab):
     the person mask as alpha; then the key and colour filters. Returns the chain's head to continue with
     the placement filters."""
     i = add(a)
-    head = f"[{i}:v]setpts=PTS-STARTPTS,{_tchain(c, L)}"
+    off = float(a[a.index("-ss") + 1]) - float(c["in"]) if "-ss" in a else 0.0
+    head = f"[{i}:v]setpts=PTS-STARTPTS,{_tchain(c, L, off)}"
     mf = matte.wanted(p, c)
     if mf:
         j = add(a[:-1] + [str(mf)])
         w, h = int(it.get("width") or 0), int(it.get("height") or 0)
         sz = f"scale={w}:{h}," if w and h else ""
         fc.append(f"{head}format=rgba[{lab}s]")
-        fc.append(f"[{j}:v]setpts=PTS-STARTPTS,{_tchain(c, L)}{sz}format=gray,{matte.soft_filter(c)}null[{lab}k]")
+        fc.append(f"[{j}:v]setpts=PTS-STARTPTS,{_tchain(c, L, off)}{sz}format=gray,{matte.soft_filter(c)}null[{lab}k]")
         fc.append(f"[{lab}s][{lab}k]alphamerge[{lab}a]")
         head = f"[{lab}a]"
     return f"{head}{effects.filt(c)}{color.key_filt(c)}{color.filt(p, c, cache)}"
@@ -618,12 +707,14 @@ def build_audio(p, out_wav, T0=0.0, T1=None, progress=lambda f: None, cancel=Non
             it = lib_item(p, c["src"])
             if it["kind"] == "image" or not it.get("has_audio", it["kind"] == "audio"):
                 continue
-            args += ["-ss", f"{src_in:.4f}", "-t", f"{length * sp:.4f}", "-i", str(store.media_path(p, it))]
+            args += ["-ss", f"{src_in:.4f}", "-t", f"{src_span(c, src_in, length):.4f}", "-i", str(store.media_path(p, it))]
         i = len(labels)
         f = f"[{_n_inputs(args) - 1}:a]aformat=sample_fmts=fltp:channel_layouts=stereo,aresample=48000,asetpts=PTS-STARTPTS"
         if VX.vox_filter(c.get("vox")):
             f += "," + VX.vox_filter(c.get("vox"))
-        if _atempo(sp):
+        if ramp_segs(c):
+            f += "," + ramp_audio(c, src_in - float(c["in"]), src_span(c, src_in, length), length, f"rp{i}")
+        elif _atempo(sp):
             f += "," + _atempo(sp) + f",atrim=0:{length:.4f}"
         v = float(c.get("vol", 1))
         if abs(v - 1) > 1e-3:
