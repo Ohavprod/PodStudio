@@ -209,6 +209,7 @@ def speaker_cards(p):
         out.append({"kind": "text", "template": s.get("spk_tpl") or "lower", "text": sp[sid]["name"],
                     "sub": sp[sid].get("role") or "", "anchor": s.get("spk_anchor") or "bs",
                     "scale": s.get("spk_scale") or 1, "fx": s.get("spk_fx"), "fy": s.get("spk_fy"),
+                    **{k: s[f"spk_{k}"] for k in ("acc", "bg", "fg", "op") if s.get(f"spk_{k}") not in (None, "")},
                     "start": round(a, 2), "end": round(end, 2), "spk": sid})
     return out
 
@@ -270,9 +271,11 @@ def ass_events(p, W, H, t0=0.0, t1=None):
             continue
         a, b = _ts(g["start"] - t0), _ts(g["end"] - t0)
         fi = int(FADE * 1000)
+        op = max(0.0, min(1.0, float(g.get("op", 1) if g.get("op") is not None else 1)))
+        al = lambda base: f"&H{int(round(255 - (255 - base) * op)):02X}&"  # ASS alpha: 0 = solid
         for x, y, w, h, part, lines, size, fg, bg in layout(g, W, H, accent, p["settings"]):
             if bg:
-                alpha = "&H30&" if part["bg"] == "dark" else "&H00&"
+                alpha = al(0x30) if part["bg"] == "dark" else al(0)
                 r = h / 2 if part.get("r") == "pill" else part.get("r", 12) * min(W, H) / 1080
                 ev.append(f"Dialogue: 1,{a},{b},gfx,,0,0,0,,{{\\an7\\pos({x:.1f},{y:.1f})\\bord0\\shad0\\c{_ass_c(bg)}"
                           f"\\1a{alpha}\\fad({fi},{fi})\\p1}}{_rrect(w, h, r)}{{\\p0}}")
@@ -282,7 +285,7 @@ def ass_events(p, W, H, t0=0.0, t1=None):
                     if st else "\\bord0")
             text = "\\N".join("\u200f" + ln.replace("{", "(").replace("}", ")") + "\u200f" for ln in lines)
             ev.append(f"Dialogue: 2,{a},{b},gfx,,0,0,0,,{{\\an5\\pos({x + w / 2:.1f},{y + h / 2:.1f})\\fn{part['font']}"
-                      f"\\fs{size * fonts.font_k(part['font']):.1f}\\c{_ass_c(fg)}{bord}\\shad{sh:.1f}\\4c&H000000&\\4a&H70&\\fad({fi},{fi})}}{text}")
+                      f"\\fs{size * fonts.font_k(part['font']):.1f}\\c{_ass_c(fg)}\\1a{al(0)}{bord}\\3a{al(0)}\\shad{sh:.1f}\\4c&H000000&\\4a{al(0x70)}\\fad({fi},{fi})}}{text}")
     return ev
 
 
@@ -296,6 +299,8 @@ def logo_filter(p, W, H, in_label, logo_idx, out_label):
     pos = s.get("logo_pos") or "te"
     x = f"main_w-overlay_w-{m}" if pos.endswith("s") else f"{m}"
     y = f"{m}" if pos.startswith("t") else f"main_h-overlay_h-{m}"
+    if s.get("logo_fx") is not None and s.get("logo_fy") is not None:  # dragged on the preview (top-left corner)
+        x, y = f"{float(s['logo_fx']) * W:.0f}", f"{float(s['logo_fy']) * H:.0f}"
     op = max(0.05, min(1.0, float(s.get("logo_opacity") or 1)))
     return (f"[{logo_idx}:v]scale={lw}:-2,format=rgba,colorchannelmixer=aa={op:.2f}[lg];"
             f"[{in_label}][lg]overlay=x={x}:y={y}:eof_action=repeat:format=auto[{out_label}]")
