@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import store, media, sync, speakers, edit, subtitles, render, podfile, update, loudness, graphics, shorts, fonts
+from . import timeline
 from .recorder import REC
 
 from .appdirs import ROOT, FROZEN
@@ -69,7 +70,7 @@ def get_project(pid: str):
         raise HTTPException(404)
 
 
-EDITABLE_TOP = ("name", "speakers", "segments", "subtitles", "graphics")
+EDITABLE_TOP = ("name", "speakers", "segments", "subtitles", "graphics", "timeline")
 CAM_FIELDS = ("speaker", "name", "fx", "fy", "manual_offset")
 AUD_FIELDS = ("channel_map", "name", "gain_db", "muted", "manual_offset", "ch_muted")
 
@@ -120,6 +121,8 @@ def _add_media(pid, kind, rel_or_abs, name):
             p["settings"]["intro_file"] = rel_or_abs
         store.update(pid, fn)
         return {"intro": rel_or_abs}
+    if kind == "clip":  # free timeline: any video, picture or sound
+        return _add_clip_media(pid, rel_or_abs, name, info)
     if kind == "camera" and not info["video"]:
         raise HTTPException(400, "בקובץ הזה אין וידאו")
     if kind == "audio" and not info["audio"]:
@@ -152,21 +155,53 @@ def _add_media(pid, kind, rel_or_abs, name):
     return item
 
 
-def start_proxy(pid, item):
+def _add_clip_media(pid, rel_or_abs, name, info):
+    ext = Path(rel_or_abs).suffix.lower()
+    if info["video"] and (ext in timeline.IMAGE_EXT or info["duration"] < 0.05):
+        kind = "image"
+    elif info["video"]:
+        kind = "video"
+    elif info["audio"]:
+        kind = "audio"
+    else:
+        raise HTTPException(400, "אין בקובץ הזה וידאו, תמונה או צליל")
+    item = {"id": "l" + uuid.uuid4().hex[:6], "file": rel_or_abs, "name": name, "kind": kind,
+            "duration": timeline.IMAGE_LEN if kind == "image" else info["duration"],
+            "has_audio": bool(info["audio"])}
+    if info["video"]:
+        item.update(width=info["video"]["width"], height=info["video"]["height"])
+    if kind == "image":
+        item["thumb"] = rel_or_abs if not os.path.isabs(rel_or_abs) else None
+    store.update(pid, lambda p: p.setdefault("library", []).append(item))
+    if kind != "image" or not item["thumb"]:
+        start_proxy(pid, item, "library")
+    return item
+
+
+def start_proxy(pid, item, key="cameras"):
     mid, name, dur = item["id"], item["name"], item["duration"]
     full = store.media_path(store.load(pid), item)
+    kind = item.get("kind", "video")
     job = Job(pid, "proxy", f"הכנת תצוגה מקדימה – {name}")
 
     def work(j):
-        pr = store.path(pid, "proxies", f"{mid}.mp4")
         th = store.path(pid, "proxies", f"{mid}.jpg")
-        media.thumb(full, th, min(3, dur / 2))
-        media.make_proxy(full, pr, dur, lambda f: setattr(j, "progress", f))
+        upd = {}
+        if kind in ("video", "image"):
+            media.thumb(full, th, min(3, dur / 2) if kind == "video" else 0)
+            upd["thumb"] = f"proxies/{mid}.jpg"
+        if kind == "video":
+            media.make_proxy(full, store.path(pid, "proxies", f"{mid}.mp4"), dur, lambda f: setattr(j, "progress", f))
+            upd["proxy"] = f"proxies/{mid}.mp4"
+        elif kind == "audio":
+            media.run_ffmpeg(["-i", str(full), "-vn", "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart",
+                              str(store.path(pid, "proxies", f"{mid}.m4a"))], dur, lambda f: setattr(j, "progress", f))
+            upd["proxy"] = f"proxies/{mid}.m4a"
 
         def done(p):
-            for c in p["cameras"]:
+            for c in p.get(key) or []:
                 if c["id"] == mid:
-                    c["proxy"] = f"proxies/{mid}.mp4"; c["thumb"] = f"proxies/{mid}.jpg"
+                    c.update(upd)
         store.update(pid, done)
     submit(job, work)
 
@@ -204,6 +239,14 @@ async def link(pid: str, req: Request):
 @app.delete("/api/projects/{pid}/media/{mid}")
 def remove_media(pid: str, mid: str):
     def fn(p):
+        lib = next((it for it in p.get("library") or [] if it["id"] == mid), None)
+        if lib:  # a clip of the free timeline: take it off the timeline too
+            p["library"].remove(lib)
+            if p.get("timeline"):
+                p["timeline"]["clips"] = [c for c in p["timeline"]["clips"] if c["src"] != mid]
+            if not os.path.isabs(lib["file"]):
+                store.path(pid, lib["file"]).unlink(missing_ok=True)
+            return
         for key in ("cameras", "audio"):
             for it in list(p[key]):
                 if it["id"] == mid:
@@ -236,7 +279,12 @@ def do_steps(pid, steps, j):
                     j.say(f"  {sid}: מתחיל ב-{r['start']:+.3f} שנ׳ (ביטחון {r['confidence']})")
             if bad:
                 j.say("⚠ לא בטוח בסנכרון של: " + ", ".join(bad) + " — בדוק בתצוגה")
-            store.update(pid, lambda p: p.update(sync=res))
+            def put(p):
+                p["sync"] = res
+                tl = p.get("timeline")  # the whole podcast as one clip: follow the new length
+                if tl and len(tl.get("clips") or []) == 1 and tl["clips"][0]["src"] == "pod" and tl["clips"][0]["in"] <= 0.01:
+                    tl["clips"][0]["out"] = res["duration"]
+            store.update(pid, put)
         elif st == "mix":
             render.build_mix(p, prog)
         elif st == "speakers":
@@ -322,9 +370,11 @@ async def swap(pid: str, req: Request):
 async def export(pid: str, req: Request):
     b = await req.json()
     p = store.load(pid)
-    if not p.get("sync"):
-        raise HTTPException(400, "קודם מריצים עריכה אוטומטית / סנכרון")
-    if not store.path(pid, "cache", "mix.wav").exists():
+    # the free timeline (clips, cuts, extra tracks); shorts and untouched podcasts use the classic render
+    use_tl = not b.get("master") and not timeline.is_trivial(p)
+    if not p.get("sync") and not (use_tl and timeline.get(p)["clips"]):
+        raise HTTPException(400, "קודם מריצים עריכה אוטומטית / סנכרון, או מוסיפים קליפים לציר הזמן")
+    if p.get("sync") and not store.path(pid, "cache", "mix.wav").exists():
         render.build_mix(p)
     name = "".join(ch for ch in (b.get("name") or p["name"]) if ch not in '\\/:*?"<>|')
     fmt = b.get("format") or p["settings"]["format"]
@@ -336,6 +386,15 @@ async def export(pid: str, req: Request):
         q = store.load(pid)
         q["settings"]["format"] = fmt
         j.step = "רינדור"
+        if use_tl:
+            t0 = float(b.get("t0") or 0)
+            t1 = float(b.get("t1") or timeline.duration(q))
+            timeline.render(q, out, t0, t1, b.get("subs", True), b.get("intro", False),
+                            lambda f: setattr(j, "progress", f), lambda: j.cancelled, short)
+            subs = timeline.mapped_subs(q, timeline.get(q), t0, t1)
+            if b.get("srt", True) and subs:
+                out.with_suffix(".srt").write_text(subtitles.to_srt(subs, t0), "utf-8")
+            return {"file": f"exports/{out.name}"}
         render.render(q, out, float(b.get("t0") or 0), b.get("t1"), b.get("subs", True), b.get("intro", False),
                       lambda f: setattr(j, "progress", f), lambda: j.cancelled, short)
         if b.get("srt", True) and q.get("subtitles"):
@@ -352,9 +411,10 @@ async def export_audio(pid: str, req: Request):
     as WAV (16/24/32-bit) or MP3 (128-320 kbps), optionally loudness-normalized (mix only)."""
     b = await req.json()
     p = store.load(pid)
-    if not p.get("sync"):
-        raise HTTPException(400, "קודם מריצים סנכרון / עריכה אוטומטית")
     kind = b.get("kind", "mix")          # mix | stems
+    use_tl = kind == "mix" and not timeline.is_trivial(p)  # the free timeline's sound (cuts, clips, music)
+    if not p.get("sync") and not (use_tl and timeline.get(p)["clips"]):
+        raise HTTPException(400, "קודם מריצים סנכרון / עריכה אוטומטית")
     clean = bool(b.get("clean", True))
     t0 = float(b.get("t0") or 0)
     t1 = b.get("t1")
@@ -387,6 +447,19 @@ async def export_audio(pid: str, req: Request):
 
     def work(j):
         q = store.load(pid)
+        if use_tl:
+            j.step = "ייצוא אודיו"
+            T1 = float(t1 or timeline.duration(q))
+            tmp = store.path(pid, "cache", f"aexp_{stamp}.wav")
+            timeline.build_audio(q, tmp, t0, T1, lambda f: setattr(j, "progress", f * 0.6), lambda: j.cancelled)
+            af = None
+            if tgt:
+                j.step = "מדידת עוצמה"
+                af = loudness.filter_for(loudness.measure(tmp, lufs=tgt[1], tp=tgt[2]), tgt[1], tgt[2])
+            j.step = "קידוד"
+            out = exp / f"{name}_מיקס{f'_{loud}' if tgt else ''}_{stamp}{ext}"
+            finish(tmp, out, af, T1 - t0, lambda f: setattr(j, "progress", 0.7 + f * 0.3))
+            return {"file": f"exports/{out.name}"}
         if clean and q["settings"].get("clean_gate") and not q.get("activity"):
             j.step = "זיהוי דוברים"
             act = speakers.run(q, lambda f: setattr(j, "progress", f * 0.2))
@@ -697,7 +770,7 @@ def waveform(pid: str, rel: str = "", rate: int = 50, ch: int = -1, mid: str = "
     rel: a file inside the project folder; mid: an imported media item (also files linked from elsewhere)."""
     if mid:
         p = store.load(pid)
-        it = next((x for x in p["cameras"] + p["audio"] if x["id"] == mid), None)
+        it = next((x for x in p["cameras"] + p["audio"] + (p.get("library") or []) if x["id"] == mid), None)
         if not it:
             raise HTTPException(404)
         f = Path(store.media_path(p, it)).resolve()
@@ -733,7 +806,7 @@ def files(pid: str, rel: str):
     if rel.startswith("media:"):
         p = store.load(pid)
         mid = rel.split(":", 1)[1]
-        it = next((x for x in p["cameras"] + p["audio"] if x["id"] == mid), None)
+        it = next((x for x in p["cameras"] + p["audio"] + (p.get("library") or []) if x["id"] == mid), None)
         if not it:
             raise HTTPException(404)
         f = store.media_path(p, it)

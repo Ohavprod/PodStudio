@@ -22,8 +22,8 @@ def write(p, path=None):
         path = path.with_suffix(".pod")
     d = json.loads(json.dumps(p))  # deep copy
     base = path.parent
-    for key in ("cameras", "audio"):
-        for it in d[key]:
+    for key in ("cameras", "audio", "library"):
+        for it in d.get(key) or []:
             ab = store.media_path(p, it)
             it["abs"] = str(ab)
             try:
@@ -77,8 +77,8 @@ def read(path):
     p = doc["project"]
     base = path.parent
     missing = []
-    for key in ("cameras", "audio"):
-        for it in p[key]:
+    for key in ("cameras", "audio", "library"):
+        for it in p.get(key) or []:
             r = _resolve(it, base)
             if r:
                 it["file"] = r

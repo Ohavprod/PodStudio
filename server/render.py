@@ -237,7 +237,9 @@ def _fill(tw, th, z=1.0, fx=0.5, fy=0.4):
 
 
 def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progress=lambda x: None,
-           cancel=None, short=1080):
+           cancel=None, short=1080, audio=True, logo=True, crf=19, preset="veryfast"):
+    """Classic multicam render of the podcast range [t0, t1) (master time).
+    audio/logo=False + low crf: an intermediate piece for the free timeline (timeline.render)."""
     s = p["settings"]
     dur_total = p["sync"]["duration"]
     t1 = min(t1 or dur_total, dur_total)
@@ -332,18 +334,19 @@ def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progr
         (cache / assfile).write_text(subtitles.to_ass(p, W, H, t0, t1, include_subs=subs_on), "utf-8")
         fc.append(f"[{vlast}]ass={assfile}:fontsdir=fonts[vs]")  # the ass filter reads the file as written (the subtitles filter re-wraps lines)
         vlast = "vs"
-    # audio
-    mix = cache / "mix.wav"
-    ai = len(in_idx)
-    args += ["-ss", f"{t0:.4f}", "-t", f"{D:.4f}", "-i", str(mix)]
-    af = "aresample=48000"
-    tgt = loudness.target(s)
-    if tgt:
-        meas = loudness.measure(mix, t0, D, *tgt)
-        af = loudness.filter_for(meas, *tgt) + ",aresample=48000"
-    fc.append(f"[{ai}:a]{af},apad,atrim=0:{D:.4f}[aud]")
-    nxt = ai + 1
-    logo = s.get("logo_file")
+    nxt = len(in_idx)
+    if audio:
+        mix = cache / "mix.wav"
+        ai = nxt
+        args += ["-ss", f"{t0:.4f}", "-t", f"{D:.4f}", "-i", str(mix)]
+        af = "aresample=48000"
+        tgt = loudness.target(s)
+        if tgt:
+            meas = loudness.measure(mix, t0, D, *tgt)
+            af = loudness.filter_for(meas, *tgt) + ",aresample=48000"
+        fc.append(f"[{ai}:a]{af},apad,atrim=0:{D:.4f}[aud]")
+        nxt = ai + 1
+    logo = s.get("logo_file") if logo else None
     lpath = store.path(p["id"], logo) if logo else None
     lf = graphics.logo_filter(p, W, H, vlast, nxt, "vlogo") if lpath and lpath.exists() else None
     if lf:
@@ -353,7 +356,7 @@ def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progr
         nxt += 1
     fc.append(f"[{vlast}]trim=0:{D:.4f},setpts=PTS-STARTPTS[vmain]")
     vout, aout = "vmain", "aud"
-    if with_intro and s.get("intro_file"):
+    if audio and with_intro and s.get("intro_file"):
         ipath = store.path(p["id"], s["intro_file"])
         if ipath.exists():
             info = media.probe(ipath)
@@ -371,9 +374,9 @@ def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progr
     script = f"graph_{tag}.txt"
     (cache / script).write_text(";\n".join(fc), "utf-8")
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    media.run_ffmpeg(args + media.filter_script_args(script) + [ "-map", f"[{vout}]", "-map", f"[{aout}]",
-                             "-t", f"{D:.4f}", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
-                             "-pix_fmt", "yuv420p", "-r", str(fps), "-c:a", "aac", "-b:a", "192k",
-                             "-movflags", "+faststart", str(out_path)],
+    amap = ["-map", f"[{aout}]", "-c:a", "aac", "-b:a", "192k"] if audio else ["-an"]
+    media.run_ffmpeg(args + media.filter_script_args(script) + ["-map", f"[{vout}]"] + amap + [
+                             "-t", f"{D:.4f}", "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
+                             "-pix_fmt", "yuv420p", "-r", str(fps), "-movflags", "+faststart", str(out_path)],
                      D, progress, cwd=str(cache), cancel=cancel)
     return out_path
