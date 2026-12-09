@@ -14,7 +14,7 @@ HOP = 80  # 10 ms
 
 
 def _mono(p, item):
-    cache = store.path(p["id"], "cache", f"a8k_{item['id']}.npy")
+    cache = store.path(p["id"], "cache", f"a8k2_{item['id']}.npy")
     if cache.exists():
         return np.load(cache)
     x = media.read_audio(store.media_path(p, item), SR, 1)
