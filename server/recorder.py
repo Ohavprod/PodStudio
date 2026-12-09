@@ -115,13 +115,13 @@ class Recorder:
                     "name": info["name"], "api": api}
         self.state = "monitor"
 
-    def start(self, path, record=None):
+    def start(self, path, record=None, subtype="PCM_24"):
         if self.state != "monitor":
             raise RuntimeError("קודם בחר כרטיס קול")
         self.path = path
         self.rec_channels = [c for c in (record or self.channels) if c in self.channels] or list(self.channels)
         self.file = sf.SoundFile(str(path), "w", samplerate=self.cfg["rate"], channels=len(self.rec_channels),
-                                 subtype="PCM_24")
+                                 subtype=subtype)
         self.markers = []
         self.started = time.time()
         self.state = "recording"

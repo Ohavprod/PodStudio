@@ -361,7 +361,6 @@ async function openPod(path) {
     if (!p2) return; return openPod(p2);
   }
   if (!r || r.cancelled) return;
-  if (r.missing?.length) toast('לא נמצאו קבצים: ' + r.missing.join(', ') + '. מוסיפים אותם מחדש במסך המדיה', 6000);
   location.hash = `#/p/${r.project}/edit`;
 }
 async function saveAs(path) {
@@ -448,6 +447,33 @@ async function checkUpdate(manual) {
 
 /* ---------------- project shell ---------------- */
 async function loadP(pid) { S.p = await api('/api/projects/' + pid); return S.p; }
+const missingItems = p => ['cameras', 'audio', 'library'].flatMap(k => (p[k] || []).filter(x => x.missing));
+async function relinkMedia(mid, path) {
+  const p = S.p, it = [...p.cameras, ...p.audio, ...(p.library || [])].find(x => x.id === mid); if (!it) return;
+  let r;
+  try { r = await api(`/api/projects/${p.id}/relink`, 'POST', path ? { mid, path } : { mid }); } catch (e) { return toast(e.message, 6000); }
+  if (r.error) {  // no native dialog on this machine: ask for the path instead
+    const q = await modal({ title: `איפה נמצא "${it.name}"?`, text: 'הנתיב המלא לקובץ במחשב', input: '', ok: 'קישור' });
+    return q ? relinkMedia(mid, q) : undefined;
+  }
+  if (!r.relinked) return;  // cancelled
+  const q = r.project;
+  for (const k of ['cameras', 'audio', 'library']) S.p[k] = q[k] || [];
+  const n = r.relinked.length, left = missingItems(S.p).length;
+  toast((n > 1 ? `${n} קבצים קושרו מחדש (השאר נמצאו באותה תיקייה)` : `"${it.name}" קושר מחדש`) + (left ? ` · עוד ${left} חסרים` : '')
+    + (r.relinked.some(x => x.changed) ? '. האורך של הקובץ שונה מהקודם, כדאי לבדוק את הסנכרון' : ''), 6000);
+  S.player?.seqChanged?.(); S.tl?.loadWaves?.(); S.tl?.draw?.();
+  renderMissingTag();
+  if ($('#lib')) renderLib();
+  if (location.hash.endsWith('/media')) mediaTab();
+  pollJobs();
+}
+function renderMissingTag() {
+  const box = $('#missTag'); if (!box || !S.p) return;
+  const m = missingItems(S.p);
+  box.innerHTML = m.length ? `<button class="tag bad" title="לוחצים כדי לבחור מחדש את הקבצים מהמחשב">${ICON.alert} ${m.length === 1 ? 'קובץ אחד חסר' : m.length + ' קבצים חסרים'}</button>` : '';
+  if (m.length) $('button', box).onclick = () => relinkMedia(m[0].id);
+}
 const saveP = debounce(async (fields) => { try { await api('/api/projects/' + S.p.id, 'PATCH', fields); } catch (e) { toast('שמירה נכשלה: ' + e.message); } }, 400);
 const saveSet = (() => { let acc = {}; const f = debounce(() => { const a = acc; acc = {}; api('/api/projects/' + S.p.id, 'PATCH', { settings: a }).catch(e => toast('שמירה נכשלה: ' + e.message)); }, 300); return o => { Object.assign(S.p.settings, o); Object.assign(acc, o); f(); }; })();
 const saveSpk = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { speakers: S.p.speakers }), 500);
@@ -466,7 +492,10 @@ async function projectPage(pid, tab) {
   renderRail();
   $('#crumb').innerHTML = `<a href="#/" class="muted">פרויקטים</a><span class="dim">/</span><input id="pname" value="${esc(p.name)}">
     ${p.pod_path ? `<span class="tag ok" title="${esc(p.pod_path)} · נשמר אוטומטית בכל שינוי">${ICON.check.replace('class="icon"', 'class="icon" style="width:11px;height:11px"')}<span dir="ltr">${esc(p.pod_path.split(/[\\/]/).pop())}</span></span>`
-      : `<span class="tag warn" title="קובץ > שמירה בשם">לא נשמר כקובץ</span>`}`;
+      : `<span class="tag warn" title="קובץ > שמירה בשם">לא נשמר כקובץ</span>`}<span id="missTag"></span>`;
+  renderMissingTag();
+  { const m = missingItems(p); S.missWarned = S.missWarned || {};
+    if (m.length && !S.missWarned[pid]) { S.missWarned[pid] = 1; toast(`${m.length === 1 ? `הקובץ "${m[0].name}" לא נמצא` : `${m.length} קבצים לא נמצאו`} במחשב. לוחצים על הסימון האדום כדי לבחור אותם מחדש`, 7000); } }
   $('#pname').onchange = e => { S.p.name = e.target.value; saveP({ name: e.target.value }); };
   $('#bartools').innerHTML = `<button class="btn sm ico ghost" id="bUndo" title="ביטול (Ctrl+Z)">${ICON.undo}</button><button class="btn sm ico ghost" id="bRedo" title="ביצוע מחדש (Ctrl+Y)">${ICON.redo}</button>
     <button class="btn sm" id="bSave" title="שמירה (Ctrl+S)">${ICON.save} שמירה</button>
@@ -555,6 +584,7 @@ function syncTag(id) {
   if (r.manual) return `<span class="tag warn">ידני ${off}</span>`;
   return `<span class="tag ${r.ok ? 'ok' : 'bad'}" title="ביטחון ${r.confidence}${r.drift ? ' · סטייה ' + (r.drift * 3600).toFixed(2) + ' שנ׳/שעה' : ''}">${r.ok ? ICON.check.replace('class="icon"', 'class="icon" style="width:11px;height:11px"') : '!'} ${off}</span>`;
 }
+const missBtn = it => `<div class="missrow">${it.missing ? `<span class="tag bad">הקובץ לא נמצא</span>` : ''}<button class="btn sm ${it.missing ? 'pri' : 'ghost'}" data-relink="${it.id}" title="${esc(it.file)}">${ICON.link} ${it.missing ? 'בחירת הקובץ מהמחשב' : 'החלפת קובץ'}</button></div>`;
 function mediaTab() {
   const p = S.p;
   const spkOpts = (sel, wide) => `<option value="">—</option>` + p.speakers.map(s => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(s.name)}</option>`).join('') + (wide ? `<option value="wide" ${sel === 'wide' ? 'selected' : ''}>שוט רחב</option>` : '');
@@ -566,15 +596,15 @@ function mediaTab() {
     <div style="display:grid;grid-template-columns:1fr var(--gap) 1fr;min-height:0">
       <div class="panel dropzone" data-kind="camera"><div class="ph"><span class="t">וידאו</span><span class="dim">${p.cameras.length}</span><span class="spacer"></span><button class="btn sm" data-imp="camera">${ICON.imp} ייבוא</button></div>
         <div class="pb">${p.cameras.length ? `<table class="tbl"><thead><tr><th></th><th>שם</th><th>משך</th><th>פורמט</th><th>במצלמה</th><th>סנכרון</th><th></th></tr></thead><tbody>
-          ${p.cameras.map((c, i) => `<tr><td style="width:60px"><div class="thumb" style="${c.thumb ? `background-image:url('/files/${p.id}/${c.thumb}');` : ''}box-shadow:inset 0 -2px 0 ${PAL[i % PAL.length]}">${c.thumb ? '' : '<span class="spin"></span>'}</div></td>
-            <td><b>${esc(c.name)}</b></td><td class="mono dim">${tcs(c.duration)}</td><td class="mono dim" style="font-size:calc(11.5px*var(--fk))">${c.width}×${c.height} · ${Math.round(c.fps)}p</td>
+          ${p.cameras.map((c, i) => `<tr class="${c.missing ? 'miss' : ''}"><td style="width:60px"><div class="thumb" style="${c.thumb && !c.missing ? `background-image:url('/files/${p.id}/${c.thumb}');` : ''}box-shadow:inset 0 -2px 0 ${PAL[i % PAL.length]}">${c.missing ? ICON.alert : c.thumb ? '' : '<span class="spin"></span>'}</div></td>
+            <td><b>${esc(c.name)}</b>${missBtn(c)}</td><td class="mono dim">${tcs(c.duration)}</td><td class="mono dim" style="font-size:calc(11.5px*var(--fk))">${c.width}×${c.height} · ${Math.round(c.fps)}p</td>
             <td><select data-cam="${c.id}">${spkOpts(c.speaker, true)}</select></td><td>${syncTag(c.id)}</td>
             <td style="width:34px"><button class="btn sm ico ghost danger" data-del="${c.id}" title="הסר">${ICON.trash}</button></td></tr>`).join('')}</tbody></table>`
       : `<div class="emptyp"><div>${ICON.cam}גוררים לכאן את קבצי המצלמות<br><span style="font-size:calc(12px*var(--fk))">MP4 · MOV · MTS</span></div></div>`}</div></div>
       <div class="gutter"></div>
       <div class="panel dropzone" data-kind="audio"><div class="ph"><span class="t">אודיו</span><span class="dim">${p.audio.length}</span><span class="spacer"></span><button class="btn sm" data-imp="audio">${ICON.imp} ייבוא</button></div>
         <div class="pb">${p.audio.length ? `<table class="tbl"><thead><tr><th></th><th>שם</th><th>משך</th><th>ערוצים ושיוך לדובר</th><th>סנכרון</th><th></th></tr></thead><tbody>
-          ${p.audio.map(a => `<tr><td style="width:40px"><button class="btn sm ico" data-listen="${a.id}" title="השמעה">${ICON.play}</button></td><td><b>${esc(a.name)}</b></td><td class="mono dim">${tcs(a.duration)}</td>
+          ${p.audio.map(a => `<tr class="${a.missing ? 'miss' : ''}"><td style="width:40px">${a.missing ? ICON.alert : `<button class="btn sm ico" data-listen="${a.id}" title="השמעה">${ICON.play}</button>`}</td><td><b>${esc(a.name)}</b>${missBtn(a)}</td><td class="mono dim">${tcs(a.duration)}</td>
             <td><div class="chmap">${a.channel_map.map((m, ch) => `<label><span class="mono">${ch + 1}</span><select data-aud="${a.id}" data-ch="${ch}">${spkOpts(m)}</select></label>`).join('')}</div></td>
             <td>${syncTag(a.id)}</td><td style="width:34px"><button class="btn sm ico ghost danger" data-del="${a.id}">${ICON.trash}</button></td></tr>`).join('')}</tbody></table>`
       : `<div class="emptyp"><div>${ICON.mic}גוררים לכאן את קבצי המיקרופונים<br><span style="font-size:calc(12px*var(--fk))">WAV מכרטיס הקול או מהרקורדר. ערוץ נפרד לכל דובר נותן את הזיהוי הכי מדויק</span></div></div>`}</div><div id="mini"></div></div>
@@ -600,6 +630,7 @@ function mediaTab() {
   const pick = kind => { const f = $('#fpick'); f.accept = kind === 'camera' ? 'video/*,.mov,.mts,.mxf' : 'audio/*,.wav,.mp3,.m4a,.aif,.aiff,.flac,video/*'; f.onchange = () => uploadFiles([...f.files], kind); f.click(); };
   $$('[data-imp]').forEach(b => b.onclick = () => pick(b.dataset.imp));
   $$('[data-listen]').forEach(b => b.onclick = () => miniPlayer(p.audio.find(a => a.id === b.dataset.listen)));
+  $$('[data-relink]').forEach(b => b.onclick = () => relinkMedia(b.dataset.relink));
   $$('.emptyp').forEach(e => e.onclick = () => pick(e.closest('[data-kind]').dataset.kind));
   bindDrop($$('.dropzone'), (files, kind) => uploadFiles(files, kind));
 }
@@ -3255,8 +3286,8 @@ function renderLib() {
   const box = $('#lib'); if (!box) return;
   const p = S.p, L = p.library || [];
   box.innerHTML = `<div class="libdrop" id="libDrop"><button class="btn sm" id="libPick">${ICON.imp} ייבוא</button><span class="dim">או גוררים לכאן סרטונים, תמונות ומוזיקה</span></div>
-    ${L.length ? `<div class="libg">${L.map(it => `<div class="libi" draggable="true" data-lib="${it.id}" title="${esc(it.name)} · גוררים לציר הזמן, או +">
-      <div class="th k-${it.kind}" ${it.thumb ? `style="background-image:url('/files/${p.id}/${encodeURI(it.thumb)}')"` : ''}>${it.kind === 'audio' ? ICON.wave : it.thumb ? '' : '<span class="spin"></span>'}
+    ${L.length ? `<div class="libg">${L.map(it => `<div class="libi ${it.missing ? 'miss' : ''}" draggable="true" data-lib="${it.id}" title="${esc(it.name)} · ${it.missing ? 'הקובץ לא נמצא. לוחצים כדי לבחור אותו מחדש' : 'גוררים לציר הזמן, או +'}">
+      <div class="th k-${it.kind}" ${it.thumb && !it.missing ? `style="background-image:url('/files/${p.id}/${encodeURI(it.thumb)}')"` : ''}>${it.missing ? `<button class="lmiss" data-librel="${it.id}">${ICON.alert}<span>חסר · בחירה מחדש</span></button>` : it.kind === 'audio' ? ICON.wave : it.thumb ? '' : '<span class="spin"></span>'}
         <span class="d">${it.kind === 'image' ? 'תמונה' : tcs(it.duration)}</span>
         <button class="la" data-libadd="${it.id}" title="הוספה לציר הזמן">${ICON.plus}</button><button class="la del" data-libdel="${it.id}" title="הסרה מהפרויקט">${ICON.trash}</button></div>
       <div class="nm" dir="auto">${esc(it.name)}</div></div>`).join('')}</div>` : ''}
@@ -3266,6 +3297,7 @@ function renderLib() {
     el.ondblclick = () => addClip(libItem(p, el.dataset.lib), null, null);
   });
   $$('[data-libadd]', box).forEach(b => b.onclick = e => { e.stopPropagation(); addClip(libItem(p, b.dataset.libadd), null, null); });
+  $$('[data-librel]', box).forEach(b => b.onclick = e => { e.stopPropagation(); relinkMedia(b.dataset.librel); });
   $$('[data-libdel]', box).forEach(b => b.onclick = async e => {
     e.stopPropagation(); const it = libItem(p, b.dataset.libdel), n = tlOf(p).clips.filter(c => c.src === it.id).length;
     if (!await ask('הסרת קובץ', n ? `"${it.name}" מופיע ${n} פעמים בציר הזמן, והוא יוסר גם משם.` : `להסיר את "${it.name}" מהפרויקט?`, 'הסרה', true)) return;
@@ -4497,7 +4529,7 @@ const recPage = {
         <span class="muted" style="font-weight:600">כרטיס קול</span><select id="dev" style="height:26px;width:380px"><option value="">בחר…</option>${[...new Set(this.devs.map(x => x.api))].map(api => `<optgroup label="${esc(api)}${api === 'ASIO' ? ' (מומלץ לכרטיסים מקצועיים)' : ''}">${this.devs.filter(x => x.api === api).map(x => `<option value="${x.index}" ${dev && dev.index === x.index ? 'selected' : ''}>${esc(x.name)} · ${x.channels} ערוצים</option>`).join('')}</optgroup>`).join('')}</select>
         <button class="btn sm ico" id="devRefresh" title="רענון רשימת הכרטיסים">${I('<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>')}</button>
         <select id="rate" dir="ltr" style="height:26px">${[44100, 48000, 96000].map(r => `<option value="${r}" ${r === (st.cfg?.rate || 48000) ? 'selected' : ''}>${r / 1000} kHz</option>`).join('')}</select>
-        <span class="dim" style="font-size:calc(12px*var(--fk))">ערוץ לכל מיקרופון · <span class="mono">WAV 24-bit</span></span><span class="spacer"></span>
+        <span class="dim" style="font-size:calc(12px*var(--fk))">ערוץ לכל מיקרופון · <span class="mono" id="recSum"></span></span><span class="spacer"></span>
         <button class="btn sm" id="clipR">איפוס נורות Clip</button></div>
       <div class="wsbody"><div class="rgrid">
         <div class="panel"><div class="ph"><span class="t">ערוצים</span><span class="dim" style="font-weight:400">R = להקליט את הערוץ · שם = הדובר שלו</span><span class="spacer"></span>
@@ -4510,6 +4542,12 @@ const recPage = {
             <button class="btn" id="mark" ${st.state === 'recording' ? '' : 'disabled'} title="סמן רגע (M)">${ICON.flag} סמן<kbd>M</kbd></button></div>
           <div class="fld" style="margin:0"><label>יעד</label><select id="proj"><option value="">פרויקט חדש</option>${projects.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select>
             <input type="text" id="pnameNew" placeholder="שם הפרק" value="פרק ${new Date().toLocaleDateString('he-IL')}"></div>
+          <div class="fld recopt" style="margin:0"><label>קובץ ההקלטה</label>
+            <div class="segc" id="recFmt">${[['wav', 'WAV'], ['flac', 'FLAC'], ['mp3', 'MP3']].map(([v, n]) => `<button data-v="${v}">${n}</button>`).join('')}</div>
+            <div class="segc" id="recBits">${[[16, '16-bit'], [24, '24-bit'], [32, '32-bit float']].map(([v, n]) => `<button data-v="${v}" dir="ltr">${n}</button>`).join('')}</div>
+            <div class="dim" id="recHint" style="font-size:calc(11.5px*var(--fk))"></div></div>
+          <div class="fld recopt" style="margin:0"><label>שמירה ב</label>
+            <div class="recdir mono" id="recDir"></div><div class="row"><button class="btn sm" id="recDirPick">${ICON.folder} בחירת תיקייה</button><button class="btn sm ghost" id="recDirReset" title="חזרה לתיקיית הפרויקט">${ICON.x}</button></div></div>
           <div class="fld" style="margin:0"><label>סימונים</label><div class="mono dim" id="marks" style="font-size:calc(11.5px*var(--fk));min-height:18px">—</div></div>
           <div class="note">מפעילים את המצלמות, מתחילים להקליט, ו<b>מוחאים כף אחת</b> מול כולם. הסנכרון עובד גם בלי זה, אבל ככה הוא הכי בטוח.</div>
         </div></div>
@@ -4520,8 +4558,32 @@ const recPage = {
     $('#proj').onchange = e => { $('#pnameNew').style.display = e.target.value ? 'none' : ''; };
     $('#recBtn').onclick = () => this.toggle();
     $('#mark').onclick = () => api('/api/rec/marker', 'POST', {});
+    this.bindOpts(st.state === 'recording');
     if (st.cfg) this.buildStrips(st.cfg);
     this.loop();
+  },
+  opts() { const o = JSON.parse(localStorage.getItem('ps_rec_opts') || '{}'); return { fmt: o.fmt || 'wav', bits: o.bits || 24, dir: o.dir || '' }; },
+  bindOpts(locked) {
+    const show = () => {
+      const o = this.opts(), mp3 = o.fmt === 'mp3';
+      $$('#recFmt button').forEach(b => { b.classList.toggle('on', b.dataset.v === o.fmt); b.disabled = locked; });
+      $$('#recBits button').forEach(b => { b.classList.toggle('on', +b.dataset.v === +o.bits); b.disabled = locked || (o.fmt === 'flac' && b.dataset.v === '32'); });
+      $('#recBits').hidden = mp3;
+      $('#recHint').textContent = mp3 ? 'קובץ קטן באיכות 320kbps, עד 2 ערוצים. לעריכה מקצועית עדיף WAV' : o.fmt === 'flac' ? 'אותה איכות כמו WAV בלי שום איבוד, בערך בחצי מהגודל' : +o.bits === 32 ? 'אין עיוות גם כשהעוצמה גבוהה מדי. הקבצים הכי גדולים' : +o.bits === 16 ? 'איכות דיסק, קבצים קטנים יותר' : 'הסטנדרט באולפנים';
+      $('#recSum').textContent = mp3 ? 'MP3 320k' : `${o.fmt.toUpperCase()} ${+o.bits === 32 ? '32f' : o.bits + '-bit'}`;
+      $('#recDir').textContent = o.dir || 'תיקיית הפרויקט (ברירת מחדל)'; $('#recDir').title = o.dir || ''; $('#recDir').dir = o.dir ? 'ltr' : 'rtl'; $('#recDir').classList.toggle('dim', !o.dir);
+      $('#recDirReset').hidden = !o.dir; $('#recDirPick').disabled = $('#recDirReset').disabled = locked;
+    };
+    const set = v => { const o = { ...this.opts(), ...v }; if (o.fmt === 'flac' && +o.bits === 32) o.bits = 24; localStorage.setItem('ps_rec_opts', JSON.stringify(o)); show(); };
+    $$('#recFmt button').forEach(b => b.onclick = () => set({ fmt: b.dataset.v }));
+    $$('#recBits button').forEach(b => b.onclick = () => set({ bits: +b.dataset.v }));
+    $('#recDirPick').onclick = async () => {
+      const r = await api('/api/pick_dir', 'POST', { initial: this.opts().dir || null, title: 'איפה לשמור את ההקלטות?' }).catch(e => ({ error: e.message }));
+      if (r.error) { const q = await modal({ title: 'תיקייה להקלטות', text: 'הנתיב המלא לתיקייה', input: this.opts().dir, ok: 'שמירה' }); if (q) set({ dir: q.trim() }); return; }
+      if (r.path) set({ dir: r.path });
+    };
+    $('#recDirReset').onclick = () => set({ dir: '' });
+    show();
   },
   async open() {
     const di = $('#dev').value; if (di === '') return;
@@ -4578,8 +4640,10 @@ const recPage = {
     });
     if (!p.speakers.length) p.speakers = [{ id: 's1', name: 'מנחה', color: '#FFFFFF' }];
     await api('/api/projects/' + pid, 'PATCH', { speakers: p.speakers });
-    try { await api('/api/rec/start', 'POST', { project: pid, record: rows.map(r => +r.dataset.ch), assign }); } catch (e) { return toast(e.message); }
-    $('#mark').disabled = false;
+    const o = this.opts();
+    if (o.fmt === 'mp3' && rows.length > 2) return toast('MP3 שומר עד 2 ערוצים. כשמקליטים ערוץ לכל מיקרופון בוחרים WAV או FLAC', 6000);
+    try { await api('/api/rec/start', 'POST', { project: pid, record: rows.map(r => +r.dataset.ch), assign, fmt: o.fmt, bits: o.bits, dir: o.dir }); } catch (e) { return toast(e.message, 6000); }
+    $('#mark').disabled = false; this.bindOpts(true);
   },
   async loop() {
     clearTimeout(this.timer);
