@@ -1260,6 +1260,23 @@ def ping():
     return {"ok": True, "frozen": FROZEN}
 
 
+@app.get("/api/window/prefs")
+def window_prefs():
+    from . import appwindow
+    return {**appwindow.prefs(), "frozen": FROZEN}
+
+
+@app.post("/api/window/prefs")
+async def window_prefs_set(req: Request):
+    """Save the window options; with relaunch=1 the installed app opens a fresh window (the page closes itself)."""
+    from . import appwindow
+    b = await req.json()
+    out = appwindow.set_prefs(b)
+    if b.get("relaunch") and FROZEN:
+        appwindow.relaunch(str(req.base_url).rstrip("/") + "/")
+    return {**out, "frozen": FROZEN, "relaunching": bool(b.get("relaunch") and FROZEN)}
+
+
 @app.post("/api/bye")
 async def bye():
     if FROZEN:
