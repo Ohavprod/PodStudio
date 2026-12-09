@@ -392,7 +392,7 @@ document.addEventListener('keydown', e => {
 
 /* ---------------- app window lifetime ----------------
    The installed app has no console: it closes itself once no window is open. */
-const ping = () => fetch('/api/ping', { method: 'POST' }).catch(() => { });
+const ping = () => { if (!S.updating) fetch('/api/ping', { method: 'POST' }).catch(() => { }); };
 ping(); setInterval(ping, 30 * 1000);
 addEventListener('pagehide', () => { try { navigator.sendBeacon('/api/bye'); } catch (e) { } });
 
@@ -411,9 +411,18 @@ async function checkUpdate(manual) {
     $('#recIndicator').insertAdjacentHTML('afterend', `<button class="btn sm on" id="updBtn">${ICON.dl} עדכון ${esc(u.available)} זמין</button>`);
     $('#updBtn').onclick = async () => {
       if (!await modal({ title: `עדכון לגרסה ${u.available}`, text: (u.notes || '').replace(/^#.*$/gm, '').replace(/^- /gm, '• ').replace(/\n{2,}/g, '\n').trim().slice(0, 600) || 'גרסה חדשה זמינה.', ok: 'עדכן עכשיו', cancel: 'אחר כך' })) return;
-      const bg = document.createElement('div'); bg.className = 'modalbg'; bg.innerHTML = `<div class="modal"><div class="mb row"><span class="spin"></span> מעדכן ומפעיל מחדש…</div></div>`; document.body.appendChild(bg);
-      try { await api('/api/update/apply', 'POST'); } catch (e) { bg.remove(); return toast('העדכון נכשל: ' + e.message, 5000); }
-      const wait = async () => { try { const v2 = await api('/api/version'); if (v2.version) return location.reload(); } catch (e) { } setTimeout(wait, 1500); };
+      const bg = document.createElement('div'); bg.className = 'modalbg'; bg.innerHTML = `<div class="modal"><div class="mb"><div class="row"><span class="spin"></span> <b id="updMsg">מוריד את העדכון…</b></div><div class="hint" id="updSub" style="margin-top:8px">החלון יחזור לבד כשההתקנה תסתיים. זה לוקח בדרך כלל דקה עד שתיים.</div></div></div>`; document.body.appendChild(bg);
+      S.updating = true;
+      try { await api('/api/update/apply', 'POST'); } catch (e) { S.updating = false; bg.remove(); return toast('העדכון נכשל: ' + e.message, 5000); }
+      $('#updMsg').textContent = `מתקין את גרסה ${u.available}…`;
+      const t0 = Date.now();
+      const wait = async () => {
+        try { const r = await fetch('/api/version', { cache: 'no-store' }); if (r.ok) return location.reload(); } catch (e) { }  // fetch, not api(): no error toasts while the server is down
+        const s = Math.round((Date.now() - t0) / 1000);
+        $('#updMsg').textContent = `מתקין את גרסה ${u.available}… ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+        if (s > 180) $('#updSub').innerHTML = 'ההתקנה לוקחת יותר מהרגיל. אפשר לסגור את החלון ולפתוח את PodStudio מחדש מתפריט התחל או מסמל שולחן העבודה.<br>אם הוא לא נפתח, מורידים את ההתקנה מחדש: <a href="https://github.com/Ohavprod/PodStudio-Download/releases/latest/download/PodStudio-Setup.exe" target="_blank">PodStudio-Setup.exe</a>';
+        setTimeout(wait, 2000);
+      };
       setTimeout(wait, 3000);
     };
     // pop the update window by itself once per new version (not while recording or exporting); the button stays
@@ -4580,7 +4589,7 @@ const recPage = {
 };
 function recPill(st) { $('#recIndicator').innerHTML = st.state === 'recording' ? `<a href="#/rec" class="recpill"><i></i>REC ${tc(st.elapsed, false)}</a>` : ''; }
 document.addEventListener('keydown', e => { if (location.hash.startsWith('#/rec') && keyCode(e) === 'KeyM' && !e.target.matches('input')) api('/api/rec/marker', 'POST', {}); });
-setInterval(async () => { if (location.hash.startsWith('#/rec')) return; try { recPill(await api('/api/rec/status')); } catch (e) { } }, 2000);
+setInterval(async () => { if (S.updating || location.hash.startsWith('#/rec')) return; try { recPill(await api('/api/rec/status')); } catch (e) { } }, 2000);
 
 checkUpdate().then(() => renderStatus([]));
 loadFonts().then(route);

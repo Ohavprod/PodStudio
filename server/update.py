@@ -92,7 +92,14 @@ def _apply_release(log=print):
     if dst.stat().st_size < 5_000_000:
         raise RuntimeError("קובץ העדכון לא תקין")
     # the installer waits for PodStudio to close, installs over it and starts it again (see installer.iss)
-    subprocess.Popen([str(dst), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/UPDATE=1"],
+    from .appdirs import LOCAL
+    logf = LOCAL / "logs" / "update-install.log"
+    try:
+        logf.parent.mkdir(parents=True, exist_ok=True)
+    except Exception:
+        pass
+    subprocess.Popen([str(dst), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/UPDATE=1",
+                      f"/LOG={logf}"],
                      close_fds=True, creationflags=0x00000008 | 0x00000200)  # DETACHED_PROCESS | NEW_PROCESS_GROUP
     log(f"מתקין גרסה {rel['version']}…")
     return rel["version"]
