@@ -630,9 +630,10 @@ function mediaTab() {
       <div class="panel dropzone" data-kind="audio"><div class="ph"><span class="t">אודיו</span><span class="dim">${p.audio.length + (p.library || []).filter(x => x.kind === 'audio').length}</span><span class="spacer"></span><button class="btn sm" data-imp="audio">${ICON.imp} ייבוא</button></div>
         <div class="pb">${p.audio.length ? `<table class="tbl"><thead><tr><th></th><th>שם</th><th>משך</th><th>ערוצים ושיוך לדובר</th><th>סנכרון</th><th></th></tr></thead><tbody>
           ${p.audio.map(a => `<tr class="${a.missing ? 'miss' : ''}"><td style="width:40px">${a.missing ? ICON.alert : `<button class="btn sm ico" data-listen="${a.id}" title="השמעה">${ICON.play}</button>`}</td><td><b>${esc(a.name)}</b>${missBtn(a)}</td><td class="mono dim">${tcs(a.duration)}</td>
-            <td><div class="chmap">${a.channel_map.map((m, ch) => `<label><span class="mono">${ch + 1}</span><select data-aud="${a.id}" data-ch="${ch}">${spkOpts(m)}</select></label>`).join('')}</div></td>
+            <td><label class="mixt" title="הקלטה אחת שבה שומעים את כולם (רקורדר, זום, מיקרופון אחד על השולחן). הדוברים יזוהו לפי הקול"><input type="checkbox" data-mixed="${a.id}" ${a.mixed ? 'checked' : ''}> כל הדוברים בקובץ הזה</label>
+              ${a.mixed ? `<div class="dim mixn">${ICON.wave} זיהוי לפי הקול · ${p.speakers.length} דוברים</div>` : `<div class="chmap">${a.channel_map.map((m, ch) => `<label><span class="mono">${ch + 1}</span><select data-aud="${a.id}" data-ch="${ch}">${spkOpts(m)}</select></label>`).join('')}</div>`}</td>
             <td>${syncTag(a.id)}</td><td style="width:34px"><button class="btn sm ico ghost danger" data-del="${a.id}">${ICON.trash}</button></td></tr>`).join('')}</tbody></table>`
-      : `<div class="emptyp"><div>${ICON.mic}גוררים לכאן את קבצי המיקרופונים<br><span style="font-size:calc(12px*var(--fk))">WAV מכרטיס הקול או מהרקורדר. ערוץ נפרד לכל דובר נותן את הזיהוי הכי מדויק</span></div></div>`}${libRows(p, ['audio'])}</div><div id="mini"></div></div>
+      : `<div class="emptyp"><div>${ICON.mic}גוררים לכאן את קבצי המיקרופונים<br><span style="font-size:calc(12px*var(--fk))">WAV מכרטיס הקול או מהרקורדר. ערוץ נפרד לכל דובר, או קובץ אחד שבו כל הדוברים</span></div></div>`}${libRows(p, ['audio'])}</div><div id="mini"></div></div>
     </div>
     <div class="gutter"></div>
     <div class="panel"><div style="display:flex;align-items:center;gap:8px;padding:6px 10px">${ICON.link}<span class="muted" style="white-space:nowrap">הוספה לפי נתיב</span>
@@ -650,6 +651,12 @@ function mediaTab() {
   };
   $$('[data-cam]').forEach(s => s.onchange = () => { const c = p.cameras.find(c => c.id === s.dataset.cam); c.speaker = s.value; saveP({ cameras: [{ id: c.id, speaker: s.value }] }); });
   $$('[data-aud]').forEach(s => s.onchange = () => { const a = p.audio.find(a => a.id === s.dataset.aud); a.channel_map[+s.dataset.ch] = s.value || null; api('/api/projects/' + p.id, 'PATCH', { audio: [{ id: a.id, channel_map: a.channel_map }] }); });
+  $$('[data-mixed]').forEach(c => c.onchange = async () => {
+    const a = p.audio.find(a => a.id === c.dataset.mixed), on = c.checked;
+    a.mixed = on; if (on) a.channel_map = a.channel_map.map(() => null);
+    await api('/api/projects/' + p.id, 'PATCH', { audio: [{ id: a.id, mixed: on }] }); mediaTab();
+    if (p.sync && p.activity && p.speakers.length >= 2) runSteps(['speakers', 'edit']);  /* detect again (asks before replacing cuts) */
+  });
   $$('[data-del]').forEach(b => b.onclick = async () => { if (!await ask('הסרת קובץ', 'להסיר את הקובץ מהפרויקט?', 'הסר', true)) return; S.p = await api(`/api/projects/${p.id}/media/${b.dataset.del}`, 'DELETE'); mediaTab(); renderStatus([]); });
   $('#lbtn').onclick = async () => { try { await api(`/api/projects/${p.id}/link`, 'POST', { path: $('#lpath').value, kind: $('#lkind').value }); await loadP(p.id); mediaTab(); pollJobs(); } catch (e) { toast(e.message); } };
   const pick = kind => nativeImport(kind, null, () => { const f = $('#fpick'); f.accept = kind === 'camera' ? 'video/*,.mov,.mts,.mxf' : 'audio/*,.wav,.mp3,.m4a,.aif,.aiff,.flac,video/*'; f.onchange = () => uploadFiles([...f.files], kind); f.click(); });
