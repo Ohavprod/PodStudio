@@ -2221,6 +2221,7 @@ class Timeline {
       n > 1 && !this.selList().every(k => k.grp && k.grp === this.selList()[0].grp) ? it('grp', ICON.link || ICON.copy, `קיבוץ (${n}) – יזוזו יחד`, 'Ctrl+G') : '',
       this.selList().some(k => k.grp) ? it('ungrp', ICON.x, 'ביטול קיבוץ', 'Ctrl+Shift+G') : '',
       c && c.src !== 'pod' && c.src !== 'text' && !c.frz && clipInfo(this.p, c).kind === 'video' && (libItem(this.p, c.src)?.has_audio ?? true) && trackOf(this.p, c.track)?.kind !== 'audio' && (c.vol ?? 1) > 0 ? it('detach', ICON.mic, 'הפרדת האודיו לערוץ נפרד', '') : '',
+      c && c.src === 'pod' && !c.frz && !rampSegs(c) && (c.vol ?? 1) > 0 && trackOf(this.p, c.track)?.kind !== 'audio' ? it('detachp', ICON.mic, 'הפרדת האודיו לערוץ נפרד', '') : '',
       c && c.src !== 'pod' && c.src !== 'text' && c.ch == null && trackOf(this.p, c.track)?.kind === 'audio' && (libItem(this.p, c.src)?.channels ?? 2) >= 2 ? it('chs', ICON.wave, 'פיצול הסטריאו לערוצי מונו', '') : '',
       n ? it('del', ICON.trash, n > 1 ? `מחיקה (${n})` : 'מחיקה', 'Del') : '',
       '<div class="sep"></div>',
@@ -2235,7 +2236,7 @@ class Timeline {
     const r = m.getBoundingClientRect(); if (r.bottom > innerHeight - 8) m.style.top = Math.max(8, e.clientY - r.height) + 'px'; if (r.right > innerWidth - 8) m.style.left = Math.max(8, e.clientX - r.width) + 'px';
     m.onclick = ev => {
       const b = ev.target.closest('[data-m]'); if (!b || b.disabled) return; closeFloat();
-      ({ split: splitClip, copy: () => copyClips(), cut: () => copyClips(true), paste: () => pasteClips(), dup: duplicateClips, frz: () => freezeFrame(), shots: () => splitShots(c), del: deleteClip, grp: groupClips, ungrp: ungroupClips, detach: () => detachAudio(c), chs: () => splitChannels(c),
+      ({ split: splitClip, copy: () => copyClips(), cut: () => copyClips(true), paste: () => pasteClips(), dup: duplicateClips, frz: () => freezeFrame(), shots: () => splitShots(c), del: deleteClip, grp: groupClips, ungrp: ungroupClips, detach: () => detachAudio(c), detachp: () => detachPod(c), chs: () => splitChannels(c),
         mk: toggleMarker, snap: toggleSnap, all: () => this.selectClips(tlOf(this.p).clips.slice()) })[b.dataset.m]();
     };
     return true;
@@ -3054,6 +3055,31 @@ function detachAudio(c) {
     a.start = r4(c.start); t.clips.push(a); S.tl.clipSel = a.id;
   });
   toast('האודיו הופרד לערוץ משלו. הוא מקובץ עם הווידאו (Ctrl+Shift+G מבטל)');
+}
+/* the sound of the main video (a synced podcast / video piece) -> clips of its sound files on audio tracks,
+   cut and placed exactly like the piece. The piece itself is muted; all of them are grouped. */
+async function detachPod(c) {
+  const p = S.p, src = p.audio.length ? p.audio.filter(a => !a.muted) : p.cameras.filter(x => x.has_audio !== false).slice(0, 1);
+  if (!src.length) return toast('אין לסרטון הזה סאונד');
+  const items = [];
+  for (const a of src) { const it = await podToLib(a.id); if (!it) return; items.push([a, it]); }
+  const sp = clipSp(c);
+  tlEdit(() => {
+    const t = tlOf(p), g = c.grp || 'g' + Math.random().toString(36).slice(2, 7);
+    let first = null;
+    for (const [a, it] of items) {
+      const r = p.sync?.sources?.[a.id] || {}, st = r.start || 0, dr = r.drift || 0;
+      let i0 = (c.in - st) / (1 + dr), i1 = (c.out - st) / (1 + dr), T = c.start;
+      if (i0 < 0) { T += -i0 * (1 + dr) / sp; i0 = 0; }
+      i1 = Math.min(i1, it.duration || i1); if (i1 - i0 < 0.05) continue;
+      const k = { id: newId(), track: newTrack('audio'), src: it.id, start: r4(T), in: r4(i0), out: r4(i1), vol: c.vol ?? 1, grp: g };
+      if (sp !== 1) k.sp = sp;
+      t.clips.push(k); first ||= k;
+    }
+    if (!first) return;
+    c.vol = 0; c.grp = g; S.tl.clipSel = first.id;
+  });
+  toast(items.length > 1 ? `האודיו הופרד ל-${items.length} ערוצים, קובץ סאונד בכל ערוץ. הם מקובצים עם הווידאו (Ctrl+Shift+G מבטל)` : 'האודיו הופרד לערוץ משלו. הוא מקובץ עם הווידאו (Ctrl+Shift+G מבטל)', 5000);
 }
 /* a stereo (or multichannel) sound clip -> one mono clip per channel, each on its own audio track, grouped */
 function splitChannels(c) {
