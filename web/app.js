@@ -234,9 +234,9 @@ function menus() {
       ['x', 'ניקוי In/Out', () => { S.inT = S.outT = null; S.tl?.draw(); }, '', S.inT == null && S.outT == null],
     ]],
     ['actions', 'פעולות', [
-      ['wand', 'עריכה אוטומטית מלאה', () => runSteps(['sync', 'speakers', 'mix', 'edit', 'subs']), '', !p],
+      ['wand', 'עריכה אוטומטית מלאה', () => autoEdit(), '', !p],
       '-',
-      ['refresh', 'סנכרון מחדש', () => runSteps(['sync', 'speakers', 'mix', 'edit']), '', !p],
+      ['refresh', 'סנכרון מחדש', () => runSteps(isGeneral(p) ? ['sync', 'mix', 'edit'] : ['sync', 'speakers', 'mix', 'edit']), '', !p],
       ['film', 'בניית המולטיקאם מחדש', () => runSteps(['speakers', 'edit']), '', !synced],
       ['wave', 'עיבוד הסאונד מחדש', () => runSteps(['mix']), '', !synced],
       ['cc', 'תמלול מחדש', () => runSteps(['subs']), '', !synced],
@@ -288,7 +288,31 @@ function spkEdited() {
 function closeMenus() { $$('.mi.open').forEach(m => m.classList.remove('open')); }
 document.addEventListener('mousedown', e => { if (e.target.isConnected && !e.target.closest('#menubar')) closeMenus(); });
 function go(tab) { const pid = S.p?.id || S.lastPid; if (pid) location.hash = `#/p/${pid}/${tab}`; }
-async function newProject() { const name = await modal({ title: 'פרויקט חדש', text: 'שם הפרק', input: 'פרק חדש', ok: 'צור' }); if (!name) return; const p = await api('/api/projects', 'POST', { name }); location.hash = `#/p/${p.id}/media`; }
+const MODES = [['podcast', 'פודקאסט', 'כמה מצלמות ומיקרופונים. העריכה האוטומטית מזהה מי מדבר וחותכת בין המצלמות', 'mic'],
+  ['general', 'סרטון רגיל', 'סרטון אחד (אפשר גם עם קובץ סאונד חיצוני). העריכה האוטומטית מסנכרנת את הסאונד, מתמללת ומוסיפה כתוביות', 'film']];
+const isGeneral = p => p?.settings?.mode === 'general';
+function modeCards(cur) { return `<div class="modec">${MODES.map(([k, t, d, ic]) => `<button type="button" class="mcard ${k === cur ? 'on' : ''}" data-mode="${k}">${ICON[ic]}<b>${t}</b><span>${d}</span></button>`).join('')}</div>`; }
+function newProject() {
+  const bg = document.createElement('div'); bg.className = 'modalbg';
+  bg.innerHTML = `<div class="modal newpm"><div class="mh">פרויקט חדש</div><div class="mb"><label class="dim">שם</label><input type="text" value="פרק חדש">
+    <label class="dim" style="margin-top:12px;display:block">מה עורכים?</label>${modeCards('podcast')}<div class="dim" style="font-size:calc(11.5px*var(--fk));margin-top:6px">אפשר לשנות אחר כך בלשונית מדיה</div></div>
+    <div class="mf"><button class="btn" data-c>ביטול</button><button class="btn pri" data-o>צור</button></div></div>`;
+  document.body.appendChild(bg);
+  let mode = 'podcast'; const inp = $('input', bg); inp.focus(); inp.select();
+  $$('.mcard', bg).forEach(b => b.onclick = () => { mode = b.dataset.mode; $$('.mcard', bg).forEach(x => x.classList.toggle('on', x === b)); });
+  const close = () => bg.remove();
+  const ok = async () => { const name = inp.value.trim() || 'פרויקט חדש'; close(); const p = await api('/api/projects', 'POST', { name }); if (mode !== 'podcast') await api('/api/projects/' + p.id, 'PATCH', { settings: { mode, format: '16:9' } }); location.hash = `#/p/${p.id}/media`; };
+  $('[data-o]', bg).onclick = ok; $('[data-c]', bg).onclick = close;
+  bg.onkeydown = e => { if (e.key === 'Enter') ok(); if (e.key === 'Escape') close(); };
+  bg.onmousedown = e => { if (e.target === bg) close(); };
+}
+async function setMode(mode) {
+  const p = S.p; if (!p || p.settings.mode === mode) return;
+  p.settings.mode = mode; await api('/api/projects/' + p.id, 'PATCH', { settings: { mode } });
+  toast(mode === 'general' ? 'סרטון רגיל: העריכה האוטומטית תסנכרן, תתמלל ותוסיף כתוביות, בלי חיתוכי מולטיקאם' : 'פודקאסט: העריכה האוטומטית מזהה דוברים וחותכת בין המצלמות', 5000);
+  mediaTab();
+}
+const AUTO_STEPS = p => isGeneral(p) ? ['sync', 'mix', 'edit', 'subs'] : ['sync', 'speakers', 'mix', 'edit', 'subs'];
 async function saveNow() {
   if (!S.p) return;
   const r = await api(`/api/projects/${S.p.id}/save`, 'POST');
@@ -520,17 +544,26 @@ async function projectPage(pid, tab) {
   $('#bUndo').onclick = undo; $('#bRedo').onclick = redo; $('#bSave').onclick = saveNow;
   histButtons();
   $('#view').innerHTML = `<div class="ws"><div class="wsbody" id="tab"></div></div>`;
-  $('#autoBtn').onclick = () => runSteps(['sync', 'speakers', 'mix', 'edit', 'subs']);
+  $('#autoBtn').onclick = () => autoEdit();
   ({ media: mediaTab, edit: editTab, subs: subsTab, text: textTab, gfx: gfxTab, shorts: shortsTab, export: exportTab })[tab]?.();
   pollJobs();
   if ((S.p.timeline?.tracks || []).some(t => fxSig(t.fx))) fxEnsure();
   if (!FXV.open) api('/api/vst/editor').then(st => { if (st.open && st.pid === pid) { FXV.open = st; fxPoll(); } }).catch(() => { });
 }
 
+async function autoEdit() { return runSteps(AUTO_STEPS(S.p)); }
 async function runSteps(steps) {
-  const p = S.p;
+  let p = S.p;
+  if (isGeneral(p) && !p.cameras.length) {  // the video was imported for free editing: make it the main video
+    const vids = (p.library || []).filter(x => x.kind === 'video' && !x.missing);
+    if (!vids.length) return toast('קודם מייבאים סרטון (בלשונית מדיה, או ל"מדיה לעריכה")');
+    const first = tlV1(p).map(c => libItem(p, c.src)).find(it => it?.kind === 'video') || vids[0];
+    if (!await ask('עריכה אוטומטית', `הסרטון "${first.name}" יהיה הסרטון הראשי: הוא יסונכרן לסאונד (אם יש קובץ סאונד), יתומלל ויקבל כתוביות, וייכנס לתחילת ציר הזמן.`)) return;
+    try { S.p = p = await api(`/api/projects/${p.id}/promote`, 'POST', { lid: first.id }); } catch (e) { return toast(e.message); }
+    S.undo = []; S.redo = [];
+  }
   if (!p.cameras.length && !p.audio.length) return toast('קודם מייבאים קבצים');
-  if (steps.includes('edit') && p.segments.length && !await ask('עריכה אוטומטית', 'העריכה האוטומטית תחליף את החיתוכים הקיימים בציר הזמן.')) return;
+  if (steps.includes('edit') && p.segments.length && !isGeneral(p) && !await ask('עריכה אוטומטית', 'העריכה האוטומטית תחליף את החיתוכים הקיימים בציר הזמן.')) return;
   try { await api(`/api/projects/${p.id}/run`, 'POST', { steps }); pollJobs(); } catch (e) { toast(e.message); }
 }
 
@@ -619,8 +652,9 @@ function mediaTab() {
   const p = S.p;
   const spkOpts = (sel, wide) => `<option value="">—</option>` + p.speakers.map(s => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(s.name)}</option>`).join('') + (wide ? `<option value="wide" ${sel === 'wide' ? 'selected' : ''}>שוט רחב</option>` : '');
   $('#tab').innerHTML = `<div style="flex:1;display:grid;grid-template-rows:auto var(--gap) 1fr var(--gap) auto;min-height:0">
-    <div class="panel"><div class="ph"><span class="t">משתתפים</span><span class="dim" style="font-weight:400">הצבע הוא צבע הכתוביות של כל דובר</span></div>
-      <div style="padding:8px 10px"><div class="chips" id="spks">${p.speakers.map((s, i) => `<div class="chip"><input type="color" value="${s.color}" data-i="${i}" data-k="color"><input type="text" value="${esc(s.name)}" data-i="${i}" data-k="name">${p.speakers.length > 1 ? `<button class="btn sm ico ghost" data-rm="${i}" title="הסר">${ICON.x}</button>` : ''}</div>`).join('')}
+    <div class="panel"><div class="ph"><span class="t">סוג הפרויקט</span><div class="segc" id="pmode" style="width:230px">${MODES.map(([k, t, d, ic]) => `<button data-pm="${k}" class="${(p.settings.mode || 'podcast') === k ? 'on' : ''}" title="${d}">${ICON[ic]} ${t}</button>`).join('')}</div>
+      ${isGeneral(p) ? `<span class="dim" style="font-weight:400">מייבאים סרטון (ואם יש, קובץ סאונד חיצוני) ולוחצים "עריכה אוטומטית": סנכרון, תמלול וכתוביות</span></div>` : `<span class="t" style="margin-inline-start:14px">משתתפים</span><span class="dim" style="font-weight:400">הצבע הוא צבע הכתוביות של כל דובר</span></div>`}
+      <div style="padding:8px 10px" ${isGeneral(p) ? 'hidden' : ''}><div class="chips" id="spks">${p.speakers.map((s, i) => `<div class="chip"><input type="color" value="${s.color}" data-i="${i}" data-k="color"><input type="text" value="${esc(s.name)}" data-i="${i}" data-k="name">${p.speakers.length > 1 ? `<button class="btn sm ico ghost" data-rm="${i}" title="הסר">${ICON.x}</button>` : ''}</div>`).join('')}
         <button class="btn sm ghost" id="addSpk">${ICON.plus} דובר</button></div></div></div>
     <div class="gutter"></div>
     <div style="display:grid;grid-template-columns:1fr var(--gap) 1fr;min-height:0">
@@ -630,7 +664,7 @@ function mediaTab() {
             <td><b>${esc(c.name)}</b>${missBtn(c)}</td><td class="mono dim">${tcs(c.duration)}</td><td class="mono dim" style="font-size:calc(11.5px*var(--fk))">${c.width}×${c.height} · ${Math.round(c.fps)}p</td>
             <td><select data-cam="${c.id}">${spkOpts(c.speaker, true)}</select></td><td>${syncTag(c.id)}</td>
             <td style="width:34px"><button class="btn sm ico ghost danger" data-del="${c.id}" title="הסר">${ICON.trash}</button></td></tr>`).join('')}</tbody></table>`
-      : `<div class="emptyp"><div>${ICON.cam}גוררים לכאן את קבצי המצלמות<br><span style="font-size:calc(12px*var(--fk))">MP4 · MOV · MTS</span></div></div>`}${libRows(p, ['video', 'image'])}</div></div>
+      : `<div class="emptyp ${libRows(p, ['video', 'image']) ? 'mini' : ''}"><div>${ICON.cam}${isGeneral(p) ? 'גוררים לכאן את הסרטון' : 'גוררים לכאן את קבצי המצלמות'}<br><span style="font-size:calc(12px*var(--fk))">MP4 · MOV · MTS</span></div></div>`}${libRows(p, ['video', 'image'])}</div></div>
       <div class="gutter"></div>
       <div class="panel dropzone" data-kind="audio"><div class="ph"><span class="t">אודיו</span><span class="dim">${p.audio.length + (p.library || []).filter(x => x.kind === 'audio').length}</span><span class="spacer"></span><button class="btn sm" data-imp="audio">${ICON.imp} ייבוא</button></div>
         <div class="pb">${p.audio.length ? `<table class="tbl"><thead><tr><th></th><th>שם</th><th>משך</th><th>ערוצים ושיוך לדובר</th><th>סנכרון</th><th></th></tr></thead><tbody>
@@ -638,7 +672,7 @@ function mediaTab() {
             <td><label class="mixt" title="הקלטה אחת שבה שומעים את כולם (רקורדר, זום, מיקרופון אחד על השולחן). הדוברים יזוהו לפי הקול"><input type="checkbox" data-mixed="${a.id}" ${a.mixed ? 'checked' : ''}> כל הדוברים בקובץ הזה</label>
               ${a.mixed ? `<div class="dim mixn">${ICON.wave} זיהוי לפי הקול · ${p.speakers.length} דוברים</div>` : `<div class="chmap">${a.channel_map.map((m, ch) => `<label><span class="mono">${ch + 1}</span><select data-aud="${a.id}" data-ch="${ch}">${spkOpts(m)}</select></label>`).join('')}</div>`}</td>
             <td>${syncTag(a.id)}</td><td style="width:34px"><button class="btn sm ico ghost danger" data-del="${a.id}">${ICON.trash}</button></td></tr>`).join('')}</tbody></table>`
-      : `<div class="emptyp"><div>${ICON.mic}גוררים לכאן את קבצי המיקרופונים<br><span style="font-size:calc(12px*var(--fk))">WAV מכרטיס הקול או מהרקורדר. ערוץ נפרד לכל דובר, או קובץ אחד שבו כל הדוברים</span></div></div>`}${libRows(p, ['audio'])}</div><div id="mini"></div></div>
+      : `<div class="emptyp ${libRows(p, ['audio']) ? 'mini' : ''}"><div>${ICON.mic}${isGeneral(p) ? 'סאונד חיצוני (לא חובה)' : 'גוררים לכאן את קבצי המיקרופונים'}<br><span style="font-size:calc(12px*var(--fk))">${isGeneral(p) ? 'הקלטה ממיקרופון או רקורדר שתסונכרן לסרטון. בלי קובץ כזה משתמשים בסאונד של הסרטון' : 'WAV מכרטיס הקול או מהרקורדר. ערוץ נפרד לכל דובר, או קובץ אחד שבו כל הדוברים'}</span></div></div>`}${libRows(p, ['audio'])}</div><div id="mini"></div></div>
     </div>
     <div class="gutter"></div>
     <div class="panel"><div style="display:flex;align-items:center;gap:8px;padding:6px 10px">${ICON.link}<span class="muted" style="white-space:nowrap">הוספה לפי נתיב</span>
@@ -647,6 +681,7 @@ function mediaTab() {
       <span class="dim" style="font-size:calc(11.5px*var(--fk));white-space:nowrap">בלי להעתיק את הקובץ · Shift+קליק ימני ← "העתק כנתיב"</span></div></div>
   </div><input type="file" id="fpick" multiple hidden>`;
 
+  $$('[data-pm]').forEach(b => b.onclick = () => setMode(b.dataset.pm));
   $$('#spks input').forEach(inp => inp.onchange = () => { p.speakers[+inp.dataset.i][inp.dataset.k] = inp.value; saveP({ speakers: p.speakers }); });
   $$('[data-rm]').forEach(b => b.onclick = () => { p.speakers.splice(+b.dataset.rm, 1); api('/api/projects/' + p.id, 'PATCH', { speakers: p.speakers }).then(mediaTab); });
   $('#addSpk').onclick = () => {
@@ -1870,11 +1905,12 @@ class Timeline {
     for (const r of TL.rows) {
       const vbtn = btn('video', !set.video_off, ICON.eye, ICON.eyeoff, set.video_off ? 'הצגת הווידאו' : 'הסתרת הווידאו (מסך שחור, הסאונד נשאר)');
       if (r.main && TL.lanes.length) {
-        h += `<div class="lanehd" style="top:${r.y - 3}px;height:20px">${ICON.film}<span class="tn">מצלמות</span><em>V1</em><span class="tbs">${vbtn}</span></div>`;
+        h += `<div class="lanehd" style="top:${r.y - 3}px;height:20px">${ICON.film}<span class="tn">מצלמות</span><em>V1</em><span class="tbs">${vbtn}${btn('v1del', true, ICON.trash, ICON.trash, 'מחיקת כל מה שבערוץ הווידאו הראשי', 1)}</span></div>`;
         h += TL.lanes.map((id, k) => `<div class="lane" style="top:${laneY(id) - 2}px;height:${TL.laneH + 4}px" title="גוררים שוט למעלה או למטה כדי להחליף מצלמה"><i class="tdot" style="background:${shotColor(id)}"></i><span class="tn">${esc(shotName(id))}</span><em>C${k + 1}</em></div>`).join('');
         continue;
       }
-      if (r.main) { h += row(r.y, TL.shotH, ICON.film, 'וידאו', 'V1', vbtn); continue; }
+      const v1del = btn('v1del', true, ICON.trash, ICON.trash, 'מחיקת כל מה שבערוץ הווידאו הראשי', 1);
+      if (r.main) { h += row(r.y, TL.shotH, ICON.film, 'וידאו', 'V1', vbtn + v1del); continue; }
       const tr = trackOf(p, r.id), vid = r.kind === 'video';
       h += row(r.y, r.h, vid ? ICON.photo : ICON.wave, vid ? 'שכבה' : 'אודיו', r.id,
         (vid ? btn('hide:' + r.id, !tr.hidden, ICON.eye, ICON.eyeoff, tr.hidden ? 'הצגת הערוץ' : 'הסתרת הערוץ') : fxb('tfx:' + r.id, fxSig(tr.fx), 'אפקטים (VST) על הערוץ') + btn('tmute:' + r.id, !tr.muted, ICON.vol, ICON.voloff, tr.muted ? 'החזרת הסאונד' : 'השתקת הערוץ'))
@@ -1903,6 +1939,12 @@ class Timeline {
     if (a.startsWith('hide:') || a.startsWith('tmute:')) {
       const [k, id] = a.split(':'), tr = trackOf(p, id); if (!tr) return;
       pushUndo(); if (k === 'hide') tr.hidden = !tr.hidden; else tr.muted = !tr.muted; saveTL(); return redraw();
+    }
+    if (a === 'v1del') {
+      const n = tlOf(p).clips.filter(c => c.track === 'V1').length;
+      if (!n) return toast('ערוץ הווידאו הראשי כבר ריק');
+      if (!await ask('ניקוי ערוץ הווידאו', `${n === 1 ? 'הקליפ' : `כל ${n} הקליפים`} בערוץ V1 יימחקו. הערוץ עצמו נשאר (הוא הערוץ הראשי). אפשר לבטל עם Ctrl+Z.`, 'מחיקה', true)) return;
+      tlEdit(() => { const t = tlOf(p); t.clips = t.clips.filter(c => c.track !== 'V1'); }, true); return;
     }
     if (a.startsWith('tdel:')) {
       const id = a.slice(5), n = tlOf(p).clips.filter(c => c.track === id).length;
@@ -2549,10 +2591,10 @@ class Timeline {
     addEventListener('mousemove', move); addEventListener('mouseup', up);
   }
   drawClip(k, r, COL) {
-    const c = this.ctx, { kind, name } = clipInfo(this.p, k), it = libItem(this.p, k.src) || { kind, name };
+    const c = this.ctx, { kind, name } = clipInfo(this.p, k), it0 = libItem(this.p, k.src) || { kind, name };
     const x = this.X(k.start), w = Math.max(2, clipLen(k) * this.pps - 1), y = r.y, h = r.h;
     if (x + w < 0 || x > this.W) return;
-    const tr = trackOf(this.p, k.track), dimmed = tr?.hidden || tr?.muted || (k.track === 'V1' && this.p.settings.video_off);
+    const tr = trackOf(this.p, k.track), it = tr?.kind === 'audio' && it0.kind !== 'audio' ? { ...it0, kind: 'audio' } : it0, dimmed = tr?.hidden || tr?.muted || (k.track === 'V1' && this.p.settings.video_off);
     c.globalAlpha = dimmed ? 0.35 : 1;
     c.fillStyle = k.frz ? '#3d6f8f' : CLIPCOL[it.kind] || CLIPCOL.video; rr(c, x, y, w, h, 8); c.fill();
     c.save(); rr(c, x, y, w, h, 8); c.clip();
@@ -4125,7 +4167,7 @@ function needSync(title) {
   $('#tab').innerHTML = `<div class="panel" style="flex:1"><div class="emptyp"><div style="max-width:420px">${ICON.wand}
     <div style="color:var(--text);font-weight:700;font-size:calc(15px*var(--fk));margin-bottom:6px">${title}: עוד אין עריכה</div>
     <div style="margin-bottom:14px">אחרי ייבוא המצלמות והמיקרופונים, "עריכה אוטומטית" מסנכרנת את הקבצים, מזהה מי מדבר ובונה את ציר הזמן.</div>
-    <div class="row" style="justify-content:center"><button class="btn pri" onclick="runSteps(['sync','speakers','mix','edit','subs'])">${ICON.wand} עריכה אוטומטית</button><button class="btn" onclick="runSteps(['sync','mix'])">סנכרון בלבד</button></div>
+    <div class="row" style="justify-content:center"><button class="btn pri" onclick="autoEdit()">${ICON.wand} עריכה אוטומטית</button><button class="btn" onclick="runSteps(['sync','mix'])">סנכרון בלבד</button></div>
     <div style="border-top:1px solid var(--line);margin:18px 0 14px"></div>
     <div style="margin-bottom:12px">או עריכה חופשית, כמו בתוכנות עריכה רגילות: מייבאים סרטונים, תמונות ומוזיקה ומסדרים אותם בציר הזמן.</div>
     <button class="btn" id="nsClips">${ICON.imp} ייבוא קליפים לעריכה חופשית</button><input type="file" id="nsFile" multiple accept="video/*,audio/*,image/*" hidden></div></div></div>`;
@@ -4158,12 +4200,12 @@ function editTab() {
       <details class="sec" id="subSelSec" open hidden><summary>כתוביות נבחרות</summary><div class="in" id="subProps"></div></details>
       <details class="sec" id="clipSec" open hidden><summary>קליפ נבחר</summary><div class="in" id="clipProps"></div></details>
       <details class="sec" ${S.libOpen === false ? '' : 'open'} id="libSec"><summary>מדיה לעריכה</summary><div class="in" id="lib"></div></details>
-      <details class="sec" open ${pod ? '' : 'hidden'}><summary>שוטים</summary><div class="in" style="padding-top:0">${p.cameras.length ? '' : '<div class="dim" style="font-size:calc(12px*var(--fk));padding:4px 0">אין עדיין מצלמות בפרויקט, אז העריכה כרגע היא שמע בלבד.</div>'}${shotList(p).map((s, i) => `<div class="shotrow" data-shot="${s.id}"><span class="sw" style="background:${s.color}"></span><span class="nm"><b>${esc(s.label)}</b><span>${esc(s.sub)}</span></span><kbd>${i + 1}</kbd></div>`).join('')}</div></details>
-      <details class="sec" open ${p.cameras.length ? '' : 'hidden'}><summary>כלים למצלמות</summary><div class="in"><div class="toolgrid">
+      <details class="sec" open ${pod && !isGeneral(p) ? '' : 'hidden'}><summary>שוטים</summary><div class="in" style="padding-top:0">${p.cameras.length ? '' : '<div class="dim" style="font-size:calc(12px*var(--fk));padding:4px 0">אין עדיין מצלמות בפרויקט, אז העריכה כרגע היא שמע בלבד.</div>'}${shotList(p).map((s, i) => `<div class="shotrow" data-shot="${s.id}"><span class="sw" style="background:${s.color}"></span><span class="nm"><b>${esc(s.label)}</b><span>${esc(s.sub)}</span></span><kbd>${i + 1}</kbd></div>`).join('')}</div></details>
+      <details class="sec" open ${p.cameras.length && !isGeneral(p) ? '' : 'hidden'}><summary>כלים למצלמות</summary><div class="in"><div class="toolgrid">
         <button class="btn sm" id="cBtn">${ICON.cut} חיתוך<kbd>S</kbd></button><button class="btn sm" id="zBtn">${ICON.zoom} תקריב<kbd>Z</kbd></button>
         <button class="btn sm" id="dBtn">${ICON.join} מחק חיתוך<kbd>Del</kbd></button><button class="btn sm" id="uBtn">${ICON.undo} ביטול<kbd>⌃Z</kbd></button><button class="btn sm" id="rBtn">${ICON.redo} ביצוע מחדש<kbd>⌃Y</kbd></button></div>
         <div class="note" style="margin-top:10px">בזמן ניגון, המקשים <b>1–${shotList(p).length}</b> חותכים חי למצלמה. בעצירה הם מחליפים את המצלמה של השוט הנבחר. כדי להזיז נקודת חיתוך, גוררים את הגבול בין שני קליפים.</div></div></details>
-      <details class="sec" id="focSec" ${S.focOpen ? 'open' : ''} ${pod ? '' : 'hidden'}><summary>מיקוד פריים</summary><div class="in">
+      <details class="sec" id="focSec" ${S.focOpen ? 'open' : ''} ${pod && !isGeneral(p) ? '' : 'hidden'}><summary>מיקוד פריים</summary><div class="in">
         <button class="btn sm" id="faceCams" style="width:100%;justify-content:center">${ICON.wand} מיקוד אוטומטי לפי פנים</button>
         <div class="note" id="faceCamsSt" style="margin:6px 0 4px">מוצא את הפנים בכל מצלמה ומרכז את החיתוך עליהן, בכל פורמט ובכל תקריב. הזזת הסליידרים חוזרת למיקוד ידני.</div>
         ${p.cameras.map(c => `<div style="font-weight:700;font-size:calc(12px*var(--fk));margin:6px 0 2px">${esc(c.name)}${c.face ? ' <span class="dim" style="font-weight:400">· לפי פנים ✓</span>' : ''}</div>
@@ -4180,7 +4222,7 @@ function editTab() {
         <div class="note" style="margin:6px 0 8px">כל מיקרופון מנוקה בנפרד. הרעש מופחת, והמיקרופון יורד בכל פעם שהדובר שלו לא מדבר. ההשתקה צריכה ערוץ נפרד לכל דובר כדי לעבוד הכי טוב. השוואה: במצב <b>שמע</b> בוחרים "מיקס מקורי".</div>
         <button class="btn sm pri" id="cleanBtn">${ICON.wand} החל ועבד מחדש</button></div></details>
       <details class="sec" id="silSec" ${S.silOpen ? 'open' : ''}><summary>הסרת שתיקות ו"אממ"</summary><div class="in" id="silBox"></div></details>
-      <details class="sec" ${pod ? '' : 'hidden'}><summary>עריכה אוטומטית</summary><div class="in">
+      <details class="sec" ${pod && !isGeneral(p) ? '' : 'hidden'}><summary>עריכה אוטומטית</summary><div class="in">
         ${prop('intro_split', 'שוט משותף בפתיחה', 0, 30, 1, v => v + 's')}${prop('min_shot', 'אורך שוט מינימלי', 0.5, 6, 0.1, v => v + 's')}
         ${prop('switch_delay', 'השהיית החלפה', 0.1, 2, 0.05, v => v + 's')}${prop('punch_every', 'תקריב כל', 4, 30, 1, v => v + 's')}
         ${prop('zoom', 'עוצמת תקריב', 1.05, 1.6, 0.01, v => v + '×')}${chk('punch_in', 'תקריבים')}${chk('overlap_split', 'חפיפה ← שוט משותף')}
