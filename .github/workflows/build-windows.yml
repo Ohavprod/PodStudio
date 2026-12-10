@@ -87,6 +87,22 @@ jobs:
         run: |
           $s = Get-ChildItem build\PodStudio-Setup-*.exe | Select-Object -First 1
           ./packaging/ci/screenshots.ps1 -Setup $s.FullName -Out build\shots
+      - name: Update while another program holds our files (like an antivirus)
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $s = Get-ChildItem build\PodStudio-Setup-*.exe | Select-Object -First 1
+          $f = Get-ChildItem "$env:LOCALAPPDATA\Programs\PodStudio\_internal" -Filter *.dll | Select-Object -First 1
+          $h = [IO.File]::Open($f.FullName, 'Open', 'Read', 'ReadWrite,Delete')
+          # same switches an older PodStudio uses for in-app updates
+          $p = Start-Process $s.FullName -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/UPDATE=1',"/LOG=$PWD\locked.log" -PassThru
+          # wait for setup only: -Wait would also wait for the PodStudio it starts again at the end
+          if (-not $p.WaitForExit(300000)) { Write-Host "setup still running after 5 minutes"; $h.Close(); Get-Content locked.log; exit 1 }
+          $h.Close()
+          Get-Content locked.log | Select-String 'RestartManager|could not|canceled|Abort|succeeded|Log closed'
+          Write-Host "setup exit code: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { exit 1 }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

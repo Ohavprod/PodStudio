@@ -42,6 +42,9 @@ ChangesAssociations=yes
 ; Restart Manager off: it also picks up antivirus processes that scan our files (e.g. McAfee Framework
 ; Host), which it can't close, and the silent update then hangs. We close PodStudio ourselves below.
 CloseApplications=no
+; older PodStudio versions start updates with /CLOSEAPPLICATIONS, which turns Restart Manager back on:
+; a filter that matches none of our files keeps it from checking (and aborting on) anything
+CloseApplicationsFilter=*.podstudio-none
 RestartApplications=no
 ShowLanguageDialog=no
 
