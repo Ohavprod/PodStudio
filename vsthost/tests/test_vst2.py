@@ -10,7 +10,7 @@ import soundfile as sf
 
 HERE = Path(__file__).resolve().parent
 HOST = HERE.parent / "vsthost.py"
-plug = sys.argv[1]
+plug = os.path.abspath(sys.argv[1])
 try:  # CI: ffmpeg from the static_ffmpeg package
     import static_ffmpeg
     static_ffmpeg.add_paths()

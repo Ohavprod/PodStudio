@@ -14,7 +14,7 @@ Public License as published by the Free Software Foundation, either version 3 of
 any later version. It uses pedalboard (https://github.com/spotify/pedalboard, GPL v3). This program is distributed
 WITHOUT ANY WARRANTY; see the GNU General Public License (LICENSE.txt next to this file) for details.
 """
-import base64, json, subprocess, sys, threading, time
+import base64, json, os, subprocess, sys, threading, time
 from pathlib import Path
 
 VERSION = "1.1"
@@ -133,7 +133,13 @@ class Vst2Plugin:
         C = T["C"]
         if _V2_CB is None:
             _V2_CB = T["master"](_v2_master)
+        path = os.path.abspath(path)
         try:
+            if sys.platform == "win32":
+                try:  # libraries the plugin ships next to itself
+                    self._dlldir = os.add_dll_directory(os.path.dirname(path))
+                except OSError:
+                    pass
             self.lib = C.WinDLL(path) if sys.platform == "win32" else C.CDLL(path)
         except OSError as e:
             raise RuntimeError(f"הקובץ לא נטען ({e}). אולי זה פלאגין של 32 ביט")
