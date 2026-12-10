@@ -548,6 +548,11 @@ def main(argv):
     """PodStudioVST <cmd> <job.json>  |  PodStudioVST version  |  PodStudioVST --script newer/vsthost.py <cmd> ...
     --script: the installed app runs a newer copy of this file, downloaded with the app's code updates, inside
     this program (same libraries)."""
+    for st in (sys.stdout, sys.stderr):  # messages are Hebrew; PodStudio reads them as UTF-8
+        try:
+            st.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     if len(argv) > 2 and argv[0] == "--script" and Path(argv[1]).is_file():
         import runpy
         sys.argv = [argv[1]] + argv[2:]
