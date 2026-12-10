@@ -282,7 +282,9 @@ def probe(path):
     """{"names": [...]} of the plugins in a file (a "shell" such as WaveShell holds many), or {"error"}."""
     if not available():
         return {"error": "רכיב ה-VST לא מותקן. מעדכנים את PodStudio (או מריצים שוב את install.bat)"}
-    out = Path(tempfile.mkstemp(suffix=".json")[1])
+    fd, out = tempfile.mkstemp(suffix=".json", prefix="vst_")
+    os.close(fd)  # an open handle here locks the file on Windows (the helper can't write it, unlink fails)
+    out = Path(out)
     job = _job_file({"path": path, "out": str(out)})
     cmd = None
     try:
@@ -302,7 +304,12 @@ def probe(path):
         return {"error": f"לא הצלחתי להפעיל את רכיב ה-VST (PodStudioVST.exe): {e}. "
                          "אם יש אנטי-וירוס, בודקים שהוא לא חסם או העביר להסגר את הקובץ"}
     finally:
-        job.unlink(missing_ok=True); out.unlink(missing_ok=True)
+        _rm(job); _rm(out)
+
+
+def _rm(f):
+    from . import store
+    store.unlink(f)
 
 
 _LOCKS = {}
@@ -361,14 +368,14 @@ def ensure(p_id, src, pre, chans, chain, dur, progress=lambda f: None, preview=F
                         proc.kill()
                 proc.wait()
                 if proc.returncode != 0 or not tmp.exists():
-                    tmp.unlink(missing_ok=True)
+                    _rm(tmp)
                     names = ", ".join(it.get("name", "?") for it in active(chain))
                     raise RuntimeError(f"האפקטים ({names}) לא רצו: " +
                                        (_err_text("\n".join(log)).rstrip(". ") or "הפלאגין קרס") +
                                        ". אפשר לכבות אותם בחלון האפקטים של הערוץ")
                 os.replace(tmp, wav)
             finally:
-                job.unlink(missing_ok=True)
+                _rm(job)
         if preview and not m4a.exists():
             t = m4a.with_name("tmp_" + m4a.name)
             media.run_ffmpeg(["-i", str(wav), "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", str(t)], dur)

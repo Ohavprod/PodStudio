@@ -103,7 +103,7 @@ def read(path):
             with tempfile.NamedTemporaryFile(delete=False, suffix=Path(fe["file"]).suffix or ".ttf") as t:
                 t.write(base64.b64decode(fe["data"]))
             fonts.add_file(t.name, "pod", fe["file"])
-            os.unlink(t.name)
+            store.unlink(t.name)
         except Exception:
             pass
     emb = p.pop("logo_embed", None)
@@ -143,7 +143,7 @@ def dialog(save, initial_name="episode.pod", initial_dir=None):
                                      initial_name or "", initial_dir or ""], timeout=600).returncode
                 txt = Path(res).read_text("utf-8").strip()
             finally:
-                Path(res).unlink(missing_ok=True)
+                store.unlink(Path(res))
             return {"error": "no-dialog"} if rc != 0 else {"path": txt or None}
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=600,
                              encoding="utf-8", errors="replace")
@@ -185,7 +185,7 @@ def _ask(mode, title, initial_dir):
                                     timeout=600).returncode
                 txt = Path(res).read_text("utf-8").strip()
             finally:
-                Path(res).unlink(missing_ok=True)
+                store.unlink(Path(res))
             return {"error": "no-dialog"} if rc != 0 else {"path": txt or None}
         out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=600,
                              encoding="utf-8", errors="replace")

@@ -1,7 +1,7 @@
 """Chapters inside the exported MP4 (ffmetadata, no re-encode) and a YouTube description text next to it."""
 import os
 from pathlib import Path
-from . import media
+from . import media, store
 
 
 def clip(chapters, t0=0.0, t1=None):
@@ -62,7 +62,7 @@ def embed(out_path, chapters, t0=0.0, t1=None):
                           "-c", "copy", "-movflags", "+faststart", str(tmp)])
         os.replace(tmp, out_path)
     finally:
-        mf.unlink(missing_ok=True)
-        tmp.unlink(missing_ok=True)
+        store.unlink(mf)
+        store.unlink(tmp)
     out_path.with_suffix(".chapters.txt").write_text("\n".join(f"{hms(t)} {title}" for t, title in chs) + "\n", "utf-8")
     return len(chs)

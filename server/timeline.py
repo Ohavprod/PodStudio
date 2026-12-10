@@ -794,9 +794,9 @@ def build_audio(p, out_wav, T0=0.0, T1=None, progress=lambda f: None, cancel=Non
                                                                     "-ar", "48000", str(out_wav)],
                          D, progress, cancel=cancel)
     finally:
-        script.unlink(missing_ok=True)
+        store.unlink(script)
         if env:
-            env.unlink(missing_ok=True)
+            store.unlink(env)
     return out_wav
 
 
@@ -1034,7 +1034,7 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
     finally:
         for f in temps:
             try:
-                Path(f).unlink(missing_ok=True)
+                store.unlink(Path(f))
             except Exception:
                 pass
     return out_path

@@ -515,7 +515,7 @@ async def storage_clean(req: Request):
             for f in (d / "cache").glob(g):
                 if f.is_file():
                     freed += f.stat().st_size
-                    f.unlink(missing_ok=True)
+                    store.unlink(f)
 
         def nostab(p):
             for it in p.get("library") or []:
@@ -525,7 +525,7 @@ async def storage_clean(req: Request):
         for f in (d / "proxies").glob("*"):
             if f.is_file() and f.suffix.lower() in (".mp4", ".m4a"):
                 freed += f.stat().st_size
-                f.unlink(missing_ok=True)
+                store.unlink(f)
 
         def noprox(p):
             for k in ("cameras", "library"):
@@ -609,7 +609,7 @@ def remove_media(pid: str, mid: str):
     def drop_file(p, f):  # delete a copied file only when no other camera / mic / editor file still uses it
         if os.path.isabs(f) or any(x["file"] == f for k in ("cameras", "audio", "library") for x in p.get(k) or []):
             return
-        store.path(pid, f).unlink(missing_ok=True)
+        store.unlink(store.path(pid, f))
 
     def fn(p):
         lib = next((it for it in p.get("library") or [] if it["id"] == mid), None)
@@ -1025,7 +1025,7 @@ async def export_audio(pid: str, req: Request):
         try:
             media.run_ffmpeg(args + [str(dst)], dur, prog)
         finally:
-            Path(src).unlink(missing_ok=True)
+            store.unlink(Path(src))
 
     def work(j):
         q = store.load(pid)
@@ -1125,7 +1125,7 @@ async def fonts_upload(file: UploadFile = File(...)):
     except Exception as e:
         raise HTTPException(400, f"הקובץ הזה לא נקרא כגופן: {e}")
     finally:
-        os.unlink(t.name)
+        store.unlink(t.name)
 
 
 @app.delete("/api/fonts/{name}")
@@ -1663,8 +1663,8 @@ def timeline_frame(pid: str, t: float = 0.0):
     except Exception as e:
         raise HTTPException(400, f"לא הצלחתי להכין את התמונה: {e}")
     finally:
-        vid.unlink(missing_ok=True)
-        jpg.unlink(missing_ok=True)
+        store.unlink(vid)
+        store.unlink(jpg)
     from fastapi.responses import Response
     return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
