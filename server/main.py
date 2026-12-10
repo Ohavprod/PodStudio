@@ -628,9 +628,62 @@ def remove_media(pid: str, mid: str):
     return store.update(pid, fn)
 
 
+@app.post("/api/projects/{pid}/promote")
+async def promote(pid: str, req: Request):
+    """A video of the free timeline becomes the project's main video (a camera), so the automatic edit can
+    sync, transcribe and subtitle it. Its clips leave the timeline; the synced video takes their place."""
+    b = await req.json()
+    p = store.load(pid)
+    it = next((x for x in p.get("library") or [] if x["id"] == b.get("lid")), None)
+    if not it or it.get("kind") != "video":
+        raise HTTPException(400, "אפשר להפוך לסרטון הראשי רק סרטון")
+    cam = _add_media(pid, "camera", it["file"], it["name"])
+
+    def fn(q):
+        q["library"] = [x for x in q.get("library") or [] if x["id"] != it["id"]]
+        tl = q.get("timeline")
+        if tl:
+            tl["clips"] = [c for c in tl.get("clips") or [] if c.get("src") != it["id"]]
+            if not tl["clips"]:
+                q["timeline"] = None
+        for c in q["cameras"]:  # reuse the preview that the editor already made
+            if c["id"] == cam["id"]:
+                for k in ("proxy", "thumb"):
+                    if it.get(k) and not c.get(k):
+                        c[k] = it[k]
+    return store.update(pid, fn)
+
+
 # ---------------- pipeline ----------------
 STEPS = {"sync": "סנכרון", "mix": "מיקס וניקוי סאונד", "speakers": "זיהוי דוברים", "edit": "עריכת מולטיקאם",
          "subs": "תמלול וכתוביות"}
+
+
+def is_general(p):
+    return (p.get("settings") or {}).get("mode") == "general"
+
+
+def _place_pod(p, dur):
+    """After a sync the synced recording must be on the timeline. A timeline that was started by hand (free
+    editing) has no podcast piece yet: put it first on V1 and move everything else after it."""
+    tl = p.get("timeline")
+    if not tl or dur <= 0:
+        return
+    clips = tl.get("clips") or []
+    if any(c.get("src") == "pod" for c in clips):
+        return
+    if not clips:
+        p["timeline"] = None
+        return
+    d = round(dur, 4)
+    for c in clips:
+        c["start"] = round(float(c.get("start") or 0) + d, 4)
+    for k in ("markers", "chapters"):
+        for m in p.get(k) or []:
+            if isinstance(m, dict) and "t" in m:
+                m["t"] = round(float(m["t"]) + d, 4)
+    clips.insert(0, {"id": "pod" + uuid.uuid4().hex[:5], "track": "V1", "src": "pod", "start": 0, "in": 0, "out": d, "vol": 1})
+    tl["clips"] = clips
 
 
 def do_steps(pid, steps, j):
@@ -655,6 +708,7 @@ def do_steps(pid, steps, j):
                 tl = p.get("timeline")  # the whole podcast as one clip: follow the new length
                 if tl and len(tl.get("clips") or []) == 1 and tl["clips"][0]["src"] == "pod" and tl["clips"][0]["in"] <= 0.01:
                     tl["clips"][0]["out"] = res["duration"]
+                _place_pod(p, res["duration"])
             store.update(pid, put)
         elif st == "mix":
             render.build_mix(p, prog)
@@ -664,6 +718,9 @@ def do_steps(pid, steps, j):
             j.say(f"  שיטה: {'ערוץ מיקרופון לכל דובר' if act['mode'] == 'channels' else 'זיהוי לפי הקול (כל הדוברים בקובץ אחד)'}")
             if act["mode"] == "cluster":
                 j.say("  ⓘ אם הדוברים יצאו הפוכים: 'החלף בין הדוברים' בעריכה")
+        elif st == "edit" and is_general(p):  # one ordinary video: no multicam, the first camera all along
+            segs = [{"start": 0.0, "end": round(p["sync"]["duration"], 2), "shot": p["cameras"][0]["id"], "zoom": 0}] if p["cameras"] else []
+            store.update(pid, lambda p: p.update(segments=segs))
         elif st == "edit":
             segs = edit.auto_edit(p)
             store.update(pid, lambda p: p.update(segments=segs))
@@ -690,7 +747,9 @@ async def run_steps(pid: str, req: Request):
         raise HTTPException(400, "קודם מוסיפים קבצים")
     if any(s in steps for s in ("mix", "speakers", "edit", "subs")) and not p.get("sync") and "sync" not in steps:
         steps = ["sync"] + steps
-    if "mix" in steps and p["settings"].get("clean_gate") and not p.get("activity") and "speakers" not in steps:
+    if is_general(p):  # an ordinary video: nobody to tell apart, no multicam
+        steps = [s for s in steps if s != "speakers"]
+    if "mix" in steps and p["settings"].get("clean_gate") and not p.get("activity") and "speakers" not in steps and not is_general(p):
         steps.insert(steps.index("mix"), "speakers")
     if ("edit" in steps or "subs" in steps) and "mix" not in steps and \
             not store.path(pid, "cache", "mix.wav").exists():

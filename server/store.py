@@ -10,6 +10,7 @@ _lock = threading.RLock()
 SPEAKER_COLORS = ["#FFFFFF", "#FFD84D", "#7FE3FF", "#FF9EC7", "#B4FF8A", "#FFB070"]
 
 DEFAULT_SETTINGS = {
+    "mode": "podcast",         # podcast (cameras per speaker + mics) | general (one ordinary video)
     "format": "9:16",          # 9:16 | 16:9 | 1:1 | 4:5
     "height": 1920,
     "fps": 30,
