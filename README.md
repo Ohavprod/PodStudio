@@ -54,6 +54,8 @@
 
 **אפקטים:** בפאנל הקליף, "אפקטים": מראה מוכן בלחיצה או סליידר לכל אפקט.
 
+**אפקטים מהמחשב (VST3):** כפתור האפקטים (שלושה סליידרים) בכותרת של מיקרופון או של ערוץ אודיו פותח שרשרת אפקטים מתוך הפלאגינים שמותקנים במחשב (UAD, FabFilter, Waves וכו'). "הגדרות" פותח את החלון של הפלאגין, ו"האזנה עם האפקטים" מנגן את הערוץ דרכם בזמן שמכוונים. ההגדרות נשמרות כשסוגרים את החלון, והאפקטים נכנסים לתצוגה ולייצוא. רק VST3 (ובמק גם AU), לא VST2.
+
 **עריכה מהירה:** Shift+קליק או גרירת מלבן בוחרים כמה קליפים; Ctrl+C/V/D מעתיקים, מדביקים ומשכפלים; M מוסיף סמן; N מדליק/מכבה הצמדה; חצים למעלה/למטה קופצים בין חיתוכים וסמנים.
 
 **ייצוא לפי פלטפורמה:** בלשונית הייצוא, "לאן מעלים?" בוחר את כל ההגדרות לפלטפורמה. אם יש פרקים, הם נכנסים לקובץ ונשמר לידו קובץ `.chapters.txt` לתיאור ביוטיוב.
@@ -84,3 +86,7 @@ Hebrew installer with a desktop shortcut and the `.pod` file type. GitHub Action
 (`.github/workflows/build-windows.yml`) builds it on every push to main and, when VERSION is new, publishes it
 to the public downloads repo, which the installed app checks for updates.
 Wizard images: `python tools/make_installer_art.py`.
+
+VST plugins run in a separate program, `vsthost/vsthost.py` (GPL v3, like the pedalboard library it uses), built
+by `packaging/vsthost.spec` into `vst/PodStudioVST.exe` next to the app and shipped with its source and licence.
+The app never imports pedalboard; it starts that program and exchanges files with it (`server/vst.py`).

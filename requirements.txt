@@ -8,3 +8,4 @@ sounddevice>=0.5.1
 faster-whisper>=1.1.0
 static-ffmpeg>=2.5
 fonttools>=4.40
+pedalboard>=0.9.12

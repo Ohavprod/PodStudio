@@ -19,6 +19,7 @@ if __name__ == "__main__":
             ("sounddevice", lambda: __import__("sounddevice").get_portaudio_version()[1]),
             ("scipy", lambda: __import__("scipy.signal", fromlist=["x"]).__name__),
             ("tkinter", lambda: __import__("tkinter").TkVersion),
+            ("vst_host", lambda: __import__("server.vst", fromlist=["x"]).host_version()),
             ("source_hidden", lambda: __import__("server").__file__),
         ]:
             try:
