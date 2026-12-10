@@ -4,6 +4,7 @@
 2. copies the UI and minifies the JavaScript (when Node is available)
 3. downloads ffmpeg (Windows) with its licence
 4. bundles everything with PyInstaller into build/dist/PodStudio/
+   plus the VST host (vsthost/, GPL v3 like pedalboard) as a separate program in build/dist/PodStudio/vst/
 5. builds the Windows installer with Inno Setup -> build/PodStudio-Setup-<version>.exe
 """
 import io, json, os, shutil, subprocess, sys, urllib.request, zipfile
@@ -139,6 +140,27 @@ def bundle():
     assert not leaks, f"app source leaked into the bundle: {leaks}"
 
 
+def bundle_vst():
+    """The VST host: its own program (vst/PodStudioVST.exe), shipped with its source and licence, like ffmpeg.
+    PodStudio never imports pedalboard: it only starts this program and exchanges files with it."""
+    run([sys.executable, "-m", "PyInstaller", str(ROOT / "packaging" / "vsthost.spec"), "--noconfirm",
+         "--distpath", str(BUILD / "vstdist"), "--workpath", str(BUILD / "vstpyi")], cwd=ROOT)
+    dst = BUILD / "dist" / "PodStudio" / "vst"
+    shutil.rmtree(dst, ignore_errors=True)
+    shutil.copytree(BUILD / "vstdist" / "PodStudioVST", dst)
+    shutil.copy2(ROOT / "vsthost" / "vsthost.py", dst / "vsthost.py")
+    import importlib.metadata as md
+    lic = [f for f in (md.files("pedalboard") or []) if f.name.upper().startswith(("LICENSE", "COPYING"))]
+    if lic:
+        (dst / "LICENSE.txt").write_text(lic[0].read_text("utf-8", errors="replace"), "utf-8")
+    (dst / "SOURCE.txt").write_text(
+        "PodStudioVST is a separate program that runs VST3 plugins for PodStudio. It is licensed under the GNU GPL\n"
+        "v3 (LICENSE.txt). Its full source is vsthost.py in this folder. It uses pedalboard " + md.version("pedalboard")
+        + "\n(https://github.com/spotify/pedalboard, GPL v3), whose source is at that address.\n"
+        "VST is a trademark of Steinberg Media Technologies GmbH.\n", "utf-8")
+    print("vst host:", dst)
+
+
 def installer():
     iscc = shutil.which("iscc") or r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
     run([iscc, f"/DAppVersion={VERSION}", f"/DSourceDir={BUILD / 'dist' / 'PodStudio'}", f"/O{BUILD}",
@@ -156,5 +178,6 @@ if __name__ == "__main__":
     (BUILD / "tree.json").unlink(missing_ok=True)
     tree_info()
     bundle()
+    bundle_vst()
     if WIN and "--no-installer" not in sys.argv:
         installer()

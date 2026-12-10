@@ -98,6 +98,7 @@ const ICON = {
   star: I('<path d="m12 17.8-6.2 3.2 1.2-6.9-5-4.9 6.9-1L12 2l3.1 6.2 6.9 1-5 4.9 1.2 6.9z" fill="currentColor" stroke="none"/>'),
   bolt: I('<path d="M13 3v7h6l-8 11v-7H5z"/>'),
   wave: I('<path d="M3 12h2M7 8v8M11 5v14M15 9v6M19 7v10M21 12h0"/>'),
+  fx: I('<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/>'),
 };
 
 /* ---------------- modal ---------------- */
@@ -522,6 +523,8 @@ async function projectPage(pid, tab) {
   $('#autoBtn').onclick = () => runSteps(['sync', 'speakers', 'mix', 'edit', 'subs']);
   ({ media: mediaTab, edit: editTab, subs: subsTab, text: textTab, gfx: gfxTab, shorts: shortsTab, export: exportTab })[tab]?.();
   pollJobs();
+  if ((S.p.timeline?.tracks || []).some(t => fxSig(t.fx))) fxEnsure();
+  if (!FXV.open) api('/api/vst/editor').then(st => { if (st.open && st.pid === pid) { FXV.open = st; fxPoll(); } }).catch(() => { });
 }
 
 async function runSteps(steps) {
@@ -573,6 +576,7 @@ async function pollJobs() {
     if (prev && prev !== 'done' && j.status === 'done') {
       if (j.kind === 'pipeline' || curTab === 'media' || (j.kind === 'export' && curTab === 'export')) refresh = true;
       if (j.kind === 'export') toast('הייצוא הסתיים');
+      if (j.kind === 'fx') fxRefresh();
       if (j.kind === 'youtube') { toast('הסרטון עלה ליוטיוב. הקישור בשורת הסטטוס למטה', 5000); $('#pop').classList.add('on'); }
     }
     if (prev && prev !== 'error' && j.status === 'error') toast('המשימה נכשלה – פרטים בשורת הסטטוס', 4000);
@@ -1064,9 +1068,9 @@ function clipBox(W, H, c, it) {
 /* the file a library clip plays from: the stabilized copy when it asks for one and it is ready */
 const stabK = v => Math.max(1, Math.min(10, Math.round((+v || 0) * 10)));
 function stabReady(it, c) { return !!(c?.stab && it?.stab?.includes(stabK(c.stab))); }
-function clipURL(p, c, it = libItem(p, c.src)) { return `/files/${p.id}/${stabReady(it, c) ? `cache/stab_${it.id}_${stabK(c.stab)}.mp4` : it.proxy || 'media:' + it.id}`; }
+function clipURL(p, c, it = libItem(p, c.src)) { return fxURL(p, c, it) || `/files/${p.id}/${stabReady(it, c) ? `cache/stab_${it.id}_${stabK(c.stab)}.mp4` : it.proxy || 'media:' + it.id}`; }
 function clipById(p, id) { return id ? tlOf(p).clips.find(c => c.id === id) : null; }
-const saveTL = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { timeline: S.p.timeline }).catch(e => toast('שמירה נכשלה: ' + e.message)), 300);
+const saveTL = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { timeline: S.p.timeline }).then(() => fxEnsure()).catch(e => toast('שמירה נכשלה: ' + e.message)), 300);
 
 /* ---------------- player ---------------- */
 function fitStage(fmt, maxW, maxH) {
@@ -1860,6 +1864,7 @@ class Timeline {
   head() {
     const p = this.p, set = p.settings;
     const btn = (act, on, iconOn, iconOff, tip, danger) => `<button class="tb ${on ? '' : 'off'} ${danger ? 'danger' : ''}" data-tr="${act}" title="${tip}">${on ? iconOn : iconOff}</button>`;
+    const fxb = (act, on, tip) => `<button class="tb ${on ? 'fxon' : ''}" data-tr="${act}" title="${tip}${on ? ' (פעילים)' : ''}">${ICON.fx}</button>`;
     const row = (y, h, icon, name, code, btns) => `<div style="top:${y - 3}px;height:${h + 6}px">${icon}<span class="tn">${name}</span><em>${code}</em><span class="tbs">${btns}</span></div>`;
     let h = `<div style="top:0;height:${TL.ruler}px"></div>`;
     for (const r of TL.rows) {
@@ -1872,17 +1877,19 @@ class Timeline {
       if (r.main) { h += row(r.y, TL.shotH, ICON.film, 'וידאו', 'V1', vbtn); continue; }
       const tr = trackOf(p, r.id), vid = r.kind === 'video';
       h += row(r.y, r.h, vid ? ICON.photo : ICON.wave, vid ? 'שכבה' : 'אודיו', r.id,
-        (vid ? btn('hide:' + r.id, !tr.hidden, ICON.eye, ICON.eyeoff, tr.hidden ? 'הצגת הערוץ' : 'הסתרת הערוץ') : btn('tmute:' + r.id, !tr.muted, ICON.vol, ICON.voloff, tr.muted ? 'החזרת הסאונד' : 'השתקת הערוץ'))
+        (vid ? btn('hide:' + r.id, !tr.hidden, ICON.eye, ICON.eyeoff, tr.hidden ? 'הצגת הערוץ' : 'הסתרת הערוץ') : fxb('tfx:' + r.id, fxSig(tr.fx), 'אפקטים (VST) על הערוץ') + btn('tmute:' + r.id, !tr.muted, ICON.vol, ICON.voloff, tr.muted ? 'החזרת הסאונד' : 'השתקת הערוץ'))
         + btn('tdel:' + r.id, true, ICON.trash, ICON.trash, 'מחיקת הערוץ', 1));
     }
     if (TL.pod) h += row(TL.gfxY, TL.gfxH, ICON.type, 'גרפיקה', 'G', btn('gfx', !set.gfx_off, ICON.eye, ICON.eyeoff, set.gfx_off ? 'הצגת הגרפיקה' : 'הסתרת הגרפיקה') + btn('gfxdel', true, ICON.trash, ICON.trash, 'מחיקת כל הגרפיקה', 1))
       + row(TL.actY, TL.actH, ICON.users, 'דוברים', 'SP', '')
       + row(TL.subY, TL.subH, ICON.cc, 'כתוביות', 'ST', btn('subs', !!set.sub_enabled, ICON.eye, ICON.eyeoff, set.sub_enabled ? 'הסתרת הכתוביות' : 'הצגת הכתוביות') + btn('subdel', true, ICON.trash, ICON.trash, 'מחיקת כל הכתוביות', 1))
-      + audTracks(p).map((r, k) => row(TL.audY + k * TL.audGap, TL.audH, `<i class="tdot" style="background:${r.color}"></i>`, esc(r.name) + (r.sub ? `<small>${r.sub}</small>` : ''), 'M' + (k + 1), btn('micedit:' + k, true, ICON.cut, ICON.cut, 'עריכת האודיו של המיקרופון (פיצול, חיתוך, פיצול סטריאו)') + btn('mute:' + r.key, !r.muted, ICON.vol, ICON.voloff, r.muted ? 'החזרת הסאונד של המיקרופון' : 'השתקת המיקרופון') + btn('micdel:' + k, true, ICON.trash, ICON.trash, 'מחיקת ערוץ האודיו', 1))).join('');
+      + audTracks(p).map((r, k) => row(TL.audY + k * TL.audGap, TL.audH, `<i class="tdot" style="background:${r.color}"></i>`, esc(r.name) + (r.sub ? `<small>${r.sub}</small>` : ''), 'M' + (k + 1), fxb('micfx:' + k, fxSig((r.a.fx || {})[r.ch]), 'אפקטים (VST) על המיקרופון') + btn('micedit:' + k, true, ICON.cut, ICON.cut, 'עריכת האודיו של המיקרופון (פיצול, חיתוך, פיצול סטריאו)') + btn('mute:' + r.key, !r.muted, ICON.vol, ICON.voloff, r.muted ? 'החזרת הסאונד של המיקרופון' : 'השתקת המיקרופון') + btn('micdel:' + k, true, ICON.trash, ICON.trash, 'מחיקת ערוץ האודיו', 1))).join('');
     this.hd.innerHTML = h;
     this.loadWaves();
     $$('[data-tr]', this.hd).forEach(b => b.onclick = e => {
       if (b.dataset.tr.startsWith('micdel:')) { const r = audTracks(p)[+b.dataset.tr.slice(7)]; return r && micDelete(r); }
+      if (b.dataset.tr.startsWith('micfx:')) { const r = audTracks(p)[+b.dataset.tr.slice(6)]; return r && fxPanel(`mic:${r.a.id}:${r.ch}`); }
+      if (b.dataset.tr.startsWith('tfx:')) return fxPanel('track:' + b.dataset.tr.slice(4));
       if (b.dataset.tr.startsWith('micedit:')) { const r = audTracks(p)[+b.dataset.tr.slice(8)], q = b.getBoundingClientRect(); return r && micMenu(r, q.left, q.bottom + 4); }
       this.trackAct(b.dataset.tr);
     });
@@ -3078,10 +3085,227 @@ function micMenu(r, x, y) {
   const m = document.createElement('div'); m.className = 'menu float cmenu';
   m.style.cssText = `display:block;position:fixed;left:${x}px;top:${y}px`;
   m.innerHTML = it('free', ICON.cut, 'עריכת האודיו: פיצול, חיתוך והזזה') + (!mapped && n >= 2 ? it('split', ICON.wave, `פיצול הסטריאו ל-${n} ערוצי מונו (דובר בכל ערוץ)`) : '')
-    + it('mute', r.muted ? ICON.vol : ICON.voloff, r.muted ? 'החזרת הסאונד' : 'השתקה') + it('del', ICON.trash, 'מחיקת הערוץ');
+    + it('fx', ICON.fx, 'אפקטים (VST)…') + it('mute', r.muted ? ICON.vol : ICON.voloff, r.muted ? 'החזרת הסאונד' : 'השתקה') + it('del', ICON.trash, 'מחיקת הערוץ');
   document.body.appendChild(m);
   const b = m.getBoundingClientRect(); if (b.bottom > innerHeight - 8) m.style.top = Math.max(8, y - b.height) + 'px'; if (b.right > innerWidth - 8) m.style.left = Math.max(8, x - b.width) + 'px';
-  m.onclick = ev => { const q = ev.target.closest('[data-m]'); if (!q) return; closeFloat(); ({ free: () => micToClips(r), split: () => micSplit(r), mute: () => S.tl.trackAct('mute:' + r.key), del: () => micDelete(r) })[q.dataset.m](); };
+  m.onclick = ev => { const q = ev.target.closest('[data-m]'); if (!q) return; closeFloat(); ({ free: () => micToClips(r), split: () => micSplit(r), fx: () => fxPanel(`mic:${r.a.id}:${r.ch}`), mute: () => S.tl.trackAct('mute:' + r.key), del: () => micDelete(r) })[q.dataset.m](); };
+}
+/* ---------------- VST effects on audio channels ----------------
+   A chain = [{id, path, plugin, name, vendor, on, state}] on a microphone channel (p.audio[i].fx["<ch>"], -1 =
+   the whole file) or on an audio track of the timeline (track.fx). The server renders the sound through the
+   plugins (a separate program, server/vst.py): the mix of the mics is rebuilt, and audio tracks play a processed
+   copy (S.fxReady). A plugin's own window opens on the computer; its settings come back when it closes. */
+function fxActive(ch) { return (ch || []).filter(x => x.on !== false && x.path); }
+function fxSig(ch) {
+  const a = fxActive(ch).map(x => [x.path, x.plugin || '', x.state || '']); if (!a.length) return '';
+  const s = JSON.stringify(a); let h = 5381; for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+  return h.toString(36) + s.length.toString(36);
+}
+function fxURL(p, c, it) {
+  const tr = trackOf(p, c.track); if (!tr || tr.kind !== 'audio') return null;
+  const sig = fxSig(tr.fx); if (!sig || !it) return null;
+  const e = S.fxReady?.[`${c.track}|${it.id}|${c.ch ?? ''}`];
+  return e && e.sig === sig ? `/files/${p.id}/${e.url}` : null;
+}
+async function fxRefresh() {
+  const p = S.p; if (!p) return;
+  const sigs = {}; for (const t of (p.timeline?.tracks || [])) sigs[t.id] = fxSig(t.fx);
+  let r = {}; try { r = await api(`/api/projects/${p.id}/fx/status`); } catch (e) { return; }
+  if (S.p !== p) return;
+  const ready = {};
+  for (const [k, url] of Object.entries(r)) { const tid = k.split('|')[0]; if (sigs[tid] && sigs[tid] === fxSig(trackOf(p, tid)?.fx)) ready[k] = { url, sig: sigs[tid] }; }
+  const changed = JSON.stringify(ready) !== JSON.stringify(S.fxReady || {});
+  S.fxReady = ready; if (changed) S.player?.seqChanged?.();
+}
+/* the timeline was saved: files on tracks with effects need their processed copy (cached on the server) */
+const fxEnsure = debounce(async () => {
+  const p = S.p; if (!p) return;
+  const any = (p.timeline?.tracks || []).some(t => t.kind === 'audio' && fxSig(t.fx));
+  if (!any) { if (S.fxReady && Object.keys(S.fxReady).length) { S.fxReady = {}; S.player?.seqChanged?.(); } return; }
+  try { const r = await api(`/api/projects/${p.id}/fx/apply`, 'POST'); if (r.id) pollJobs(); }
+  catch (e) { toast(e.message, 5000); }
+  fxRefresh();
+}, 800);
+
+function fxTarget(target) {
+  const p = S.p;
+  if (target.startsWith('mic:')) {
+    const [, aid, chs] = target.split(':'), ch = +chs, a = p.audio.find(x => x.id === aid); if (!a) return null;
+    const r = audTracks(p).find(x => x.a === a && x.ch === ch);
+    return {
+      name: r ? r.name + (r.sub ? ' · ' + r.sub : '') : a.name, what: 'המיקרופון',
+      chain: () => (a.fx || {})[chs] || [],
+      async save(chain) {
+        const before = fxSig((a.fx || {})[chs]), fx = { ...(a.fx || {}) };
+        if (chain.length) fx[chs] = chain; else delete fx[chs];
+        a.fx = fx;
+        await api('/api/projects/' + p.id, 'PATCH', { audio: [{ id: a.id, fx }] });
+        S.tl?.head();
+        if (fxSig(chain) !== before) { await api(`/api/projects/${p.id}/run`, 'POST', { steps: ['mix'] }); pollJobs(); toast('מעדכן את הסאונד עם האפקטים…'); }
+      }
+    };
+  }
+  if (target.startsWith('track:')) {
+    const id = target.slice(6);
+    return {
+      name: 'ערוץ ' + id, what: 'הערוץ',
+      chain: () => trackOf(p, id)?.fx || [],
+      async save(chain) {
+        const tr = trackOf(p, id); if (!tr) return;
+        pushUndo(); if (chain.length) tr.fx = chain; else delete tr.fx;
+        await api('/api/projects/' + p.id, 'PATCH', { timeline: p.timeline });
+        S.tl?.head(); fxEnsure();
+      }
+    };
+  }
+  return null;
+}
+const FXV = { list: null, open: null };
+async function fxPlugins(rescan) {
+  if (!FXV.list || rescan) FXV.list = await api('/api/vst/plugins' + (rescan ? '?rescan=1' : ''));
+  return FXV.list;
+}
+async function fxPanel(target) {
+  const T = fxTarget(target); if (!T) return;
+  closeFloat(); $('.modalbg.fxm')?.remove();
+  const bg = document.createElement('div'); bg.className = 'modalbg fxm';
+  bg.innerHTML = `<div class="modal fxmodal"><div class="mh">${ICON.fx}&nbsp; אפקטים (VST) · ${esc(T.name)}</div><div class="mb fxbody"></div>
+    <div class="mf"><span class="fxnote">הסאונד של ${T.what} עובר דרך האפקטים מלמעלה למטה, בתצוגה ובייצוא</span><button class="btn pri" data-c>סגירה</button></div></div>`;
+  document.body.appendChild(bg);
+  const close = () => { bg.remove(); document.removeEventListener('keydown', esck, true); };
+  const esck = e => { if (e.key === 'Escape' && !$('input:focus', bg) && !$('.modalbg:not(.fxm)')) { e.stopPropagation(); close(); } };
+  document.addEventListener('keydown', esck, true);
+  $('[data-c]', bg).onclick = close;
+  bg.onmousedown = e => { if (e.target === bg) close(); };
+  const body = $('.fxbody', bg);
+  let picking = false, q = '', busy = '';
+  const save = async chain => { try { await T.save(chain); } catch (e) { toast(e.message, 5000); } draw(); };
+  const draw = async () => {
+    const chain = T.chain().map(x => ({ ...x }));
+    let info = null; try { info = await fxPlugins(); } catch (e) { }
+    if (!bg.isConnected) return;
+    const ed = FXV.open?.open && FXV.open.target === target ? FXV.open.item : null;
+    let h = '';
+    if (info && !info.available) h += `<div class="fxwarn">רכיב ה-VST לא מותקן במחשב הזה. מעדכנים את PodStudio לגרסה האחרונה (או מריצים שוב את install.bat)</div>`;
+    h += chain.length ? `<div class="fxchain">${chain.map((x, i) => `<div class="fxit ${x.on === false ? 'off' : ''} ${ed === x.id ? 'ed' : ''}" data-i="${i}">
+        <span class="fxn">${i + 1}</span>
+        <label class="fxsw" title="${x.on === false ? 'הפעלת האפקט' : 'עקיפה (bypass)'}"><input type="checkbox" data-a="on" ${x.on === false ? '' : 'checked'}><i></i></label>
+        <div class="fxname"><b>${esc(x.name)}</b><small>${esc(x.vendor || '')}${x.state ? '' : (x.vendor ? ' · ' : '') + 'הגדרות ברירת מחדל'}</small></div>
+        <button class="btn sm ${ed === x.id ? 'on' : ''}" data-a="edit" title="פתיחת החלון של הפלאגין לשינוי ההגדרות">${ICON.fx}<span>${ed === x.id ? 'פתוח' : 'הגדרות'}</span></button>
+        <button class="btn sm ico ghost" data-a="up" title="למעלה" ${i ? '' : 'disabled'}>▲</button>
+        <button class="btn sm ico ghost" data-a="down" title="למטה" ${i < chain.length - 1 ? '' : 'disabled'}>▼</button>
+        <button class="btn sm ico ghost danger" data-a="del" title="הסרת האפקט">${ICON.trash}</button></div>`).join('')}</div>`
+      : `<div class="fxempty">אין עדיין אפקטים על ${T.what}. מוסיפים פלאגין מתוך מה שמותקן במחשב (VST3), למשל EQ, קומפרסור או דה-אסר</div>`;
+    if (!picking) h += `<button class="btn fxadd" data-a="pick" ${info && !info.available ? 'disabled' : ''}>${ICON.plus}<span>הוספת אפקט</span></button>`;
+    else {
+      const all = info?.plugins || [], qq = q.trim().toLowerCase();
+      const list = qq ? all.filter(x => (x.name + ' ' + x.vendor).toLowerCase().includes(qq)) : all;
+      h += `<div class="fxpick"><div class="row"><input type="text" class="grow" placeholder="חיפוש פלאגין או יצרן…" value="${esc(q)}" data-a="q">
+          <button class="btn sm" data-a="rescan" title="סריקה מחדש של תיקיות הפלאגינים">סריקה</button><button class="btn sm" data-a="adddir" title="תיקייה נוספת עם פלאגינים">${ICON.folder}<span>תיקייה</span></button><button class="btn sm ghost" data-a="nopick">ביטול</button></div>
+        <div class="fxlist">${busy ? `<div class="fxempty">${esc(busy)}</div>` : list.length ? list.map((x, i) => `<button data-p="${all.indexOf(x)}"><b>${esc(x.name)}</b><small>${esc(x.vendor)}${x.fmt !== 'VST3' ? ' · ' + x.fmt : ''}</small></button>`).join('')
+          : `<div class="fxempty">${all.length ? 'לא נמצא פלאגין בשם הזה' : 'לא נמצאו פלאגינים מסוג VST3 בתיקיות:<br>' + (info?.dirs || []).map(d => `<span class="mono">${esc(d.path)}</span>`).join('<br>')}</div>`}</div>
+        <div class="fxdirs">${info ? `${all.length} פלאגינים · VST3${info.vst2 ? ` · ${info.vst2} פלאגינים בפורמט VST2 הישן לא נתמכים (רוב היצרנים מתקינים גם גרסת VST3)` : ''}` : ''}
+          ${(info?.dirs || []).filter(d => d.custom).map(d => `<span class="tag">${esc(d.path)} <a data-rmdir="${esc(d.path)}" title="הסרת התיקייה">✕</a></span>`).join(' ')}</div></div>`;
+    }
+    body.innerHTML = h;
+    const inp = $('[data-a="q"]', body);
+    if (inp) { inp.oninput = () => { q = inp.value; const pos = inp.selectionStart; draw().then(() => { const n = $('[data-a="q"]', body); if (n) { n.focus(); n.setSelectionRange(pos, pos); } }); }; if (!busy) inp.focus(); }
+    $$('[data-rmdir]', body).forEach(a => a.onclick = async () => { FXV.list = await api('/api/vst/dirs', 'POST', { remove: a.dataset.rmdir }); draw(); });
+    body.onclick = async ev => {
+      const b = ev.target.closest('[data-a],[data-p]'); if (!b || b.dataset.a === 'q') return;
+      const row = b.closest('[data-i]'), i = row ? +row.dataset.i : -1, a = b.dataset.a;
+      if (b.dataset.p !== undefined) return fxAdd(info.plugins[+b.dataset.p]);
+      if (a === 'pick') { picking = true; return draw(); }
+      if (a === 'nopick') { picking = false; q = ''; return draw(); }
+      if (a === 'rescan') { busy = 'סורק את תיקיות הפלאגינים…'; draw(); try { await fxPlugins(true); } catch (e) { toast(e.message); } busy = ''; return draw(); }
+      if (a === 'adddir') { try { FXV.list = await api('/api/vst/dirs', 'POST', { add: true }); } catch (e) { toast(e.message); } return draw(); }
+      if (a === 'on') { chain[i].on = b.checked; return save(chain); }
+      if (a === 'up' && i > 0) { [chain[i - 1], chain[i]] = [chain[i], chain[i - 1]]; return save(chain); }
+      if (a === 'down' && i < chain.length - 1) { [chain[i + 1], chain[i]] = [chain[i], chain[i + 1]]; return save(chain); }
+      if (a === 'del') { chain.splice(i, 1); return save(chain); }
+      if (a === 'edit') return fxOpen(target, chain, i);
+    };
+  };
+  const fxAdd = async pl => {
+    busy = `טוען את ${pl.name}…`; draw();
+    let r;
+    try { r = await api('/api/vst/probe', 'POST', { path: pl.path }); }
+    catch (e) { busy = ''; draw(); return toast(`${pl.name} לא נטען: ${e.message}`, 6000); }
+    busy = '';
+    let sub = null;
+    if ((r.names || []).length > 1) {  // a file with several plugins inside (e.g. WaveShell)
+      sub = await fxChoose(pl.name, r.names); if (!sub) return draw();
+    }
+    if (r.instrument && !r.effect) toast('זה כלי נגינה (VSTi), לא אפקט. הוא כנראה לא ישנה את הסאונד', 5000);
+    const chain = T.chain().map(x => ({ ...x }));
+    chain.push({ id: newId(), path: pl.path, plugin: sub || undefined, name: sub || r.name || pl.name, vendor: r.vendor || pl.vendor, on: true, state: null });
+    picking = false; q = '';
+    await save(chain);
+    fxOpen(target, T.chain(), T.chain().length - 1);  // straight to its window
+  };
+  FXV.redraw = () => bg.isConnected && draw();
+  draw();
+}
+function fxChoose(file, names) {
+  return new Promise(res => {
+    const bg = document.createElement('div'); bg.className = 'modalbg';
+    bg.innerHTML = `<div class="modal fxmodal"><div class="mh">איזה פלאגין מתוך ${esc(file)}?</div><div class="mb"><input type="text" placeholder="חיפוש…"><div class="fxlist"></div></div>
+      <div class="mf"><button class="btn" data-c>ביטול</button></div></div>`;
+    document.body.appendChild(bg);
+    const inp = $('input', bg), list = $('.fxlist', bg);
+    const fill = () => { const qq = inp.value.trim().toLowerCase(); list.innerHTML = names.filter(n => n.toLowerCase().includes(qq)).map(n => `<button data-n="${esc(n)}"><b>${esc(n)}</b></button>`).join(''); };
+    const done = v => { bg.remove(); res(v); };
+    inp.oninput = fill; fill(); inp.focus();
+    list.onclick = e => { const b = e.target.closest('[data-n]'); if (b) done(b.dataset.n); };
+    $('[data-c]', bg).onclick = () => done(null);
+    bg.onkeydown = e => { if (e.key === 'Escape') done(null); };
+  });
+}
+/* the plugin's own window, on the computer. While it's open, "listen" plays the channel through the effects */
+async function fxCloseOpen() {  // one plugin window at a time: the open one closes first and keeps its settings
+  if (!FXV.open?.open) return;
+  try { await api('/api/vst/editor', 'POST', { close: true }); } catch (e) { }
+  for (let k = 0; k < 40 && FXV.open; k++) { await new Promise(r => setTimeout(r, 250)); await fxPoll(); }
+}
+async function fxOpen(target, chain, i) {
+  await fxCloseOpen();
+  const T0 = fxTarget(target); if (T0) chain = T0.chain();
+  const p = S.p, P = S.player;
+  let mt = 0;
+  if (P) { const c1 = clipAt(p, 'V1', P.T); mt = c1 && c1.src === 'pod' ? srcAt(c1, P.T) : 0; }
+  try {
+    const st = await api(`/api/projects/${p.id}/vst/edit`, 'POST', { target, chain, index: i, mt, T: P?.T || 0 });
+    FXV.open = { ...st, target }; FXV.done = false;
+    toast(`פותח את החלון של ${chain[i].name} במחשב (אם הוא לא קופץ, הוא מאחורי PodStudio)`, 4500);
+  } catch (e) { return toast(e.message, 6000); }
+  fxBar(); FXV.redraw?.();
+  fxPoll();
+}
+async function fxPoll() {
+  clearTimeout(FXV.t);
+  let st; try { st = await api('/api/vst/editor'); } catch (e) { FXV.t = setTimeout(fxPoll, 1500); return; }
+  const cur = FXV.open; if (!cur || st.sid !== cur.sid) { fxBar(); return; }
+  FXV.open = { ...st, target: cur.target };
+  if (st.listen_error && st.listen_error !== cur.listen_error) toast(st.listen_error, 6000);
+  if (st.open) { fxBar(); FXV.t = setTimeout(fxPoll, 700); return; }
+  // the window closed: keep the settings it had
+  FXV.open = null; fxBar(); FXV.redraw?.();
+  if (st.error) return toast(st.error, 7000);
+  const T = fxTarget(cur.target); if (!T || !S.p || S.p.id !== st.pid) return;
+  const chain = T.chain().map(x => ({ ...x })); let changed = false;
+  for (const s of st.states || []) { const x = chain.find(y => y.id === s.id); if (x && s.state && x.state !== s.state) { x.state = s.state; changed = true; } }
+  if (changed) { await T.save(chain); FXV.redraw?.(); }
+}
+function fxBar() {
+  let el = $('#fxbar'); const o = FXV.open;
+  if (!o || !o.open) { el?.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'fxbar'; document.body.appendChild(el); }
+  el.innerHTML = `<span class="fxdot"></span><b>${esc(o.name)}</b><span class="fxmute">החלון פתוח במחשב · ההגדרות נשמרות כשסוגרים אותו</span>
+    ${o.can_listen ? `<button class="btn sm ${o.playing ? 'on' : ''}" data-l>${o.playing ? ICON.pause + '<span>עצירה</span>' : ICON.play + '<span>האזנה עם האפקטים</span>'}</button>` : ''}
+    <button class="btn sm" data-x>סגירת החלון</button>`;
+  const l = $('[data-l]', el);
+  if (l) l.onclick = async () => { if (!o.playing) S.player?.pause?.(); try { FXV.open = { ...(await api('/api/vst/editor', 'POST', { play: !o.playing })), target: o.target }; } catch (e) { toast(e.message); } fxBar(); };
+  $('[data-x]', el).onclick = () => api('/api/vst/editor', 'POST', { close: true }).then(fxPoll).catch(e => toast(e.message));
 }
 function duplicateClips() {
   const list = S.tl.selList(); if (!list.length) return toast('בוחרים קודם קליפ');

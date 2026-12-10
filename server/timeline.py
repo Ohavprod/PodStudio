@@ -718,8 +718,12 @@ def build_audio(p, out_wav, T0=0.0, T1=None, progress=lambda f: None, cancel=Non
     muted = {t["id"] for t in tl["tracks"] if t.get("muted")}
     args, fc, labels = [], [], []
     mix = store.path(p["id"], "cache", "mix.wav")
-    from . import voice as VX
+    from . import voice as VX, vst
     env = None
+    if vst.track_jobs(p, tl):  # audio tracks with effects (VST): their processed files first (cached)
+        vst.prepare_tracks(p, tl, lambda f: progress(f * 0.5), cancel)
+        prog0 = progress
+        progress = lambda f: prog0(0.5 + f * 0.5)
     if VX.needs_duck(tl):
         env = store.path(p["id"], "cache", f"duck_{uuid.uuid4().hex[:6]}.f32")
         VX.envelope(VX.voice(p, tl), T0, D, env)
@@ -733,6 +737,7 @@ def build_audio(p, out_wav, T0=0.0, T1=None, progress=lambda f: None, cancel=Non
         if c["src"] == "text" or c.get("frz"):  # a freeze frame is silent
             continue
         sp = speed(c)
+        fxw = None
         if c["src"] == "pod":
             if not mix.exists():
                 continue
@@ -741,10 +746,14 @@ def build_audio(p, out_wav, T0=0.0, T1=None, progress=lambda f: None, cancel=Non
             it = lib_item(p, c["src"])
             if it["kind"] == "image" or not it.get("has_audio", it["kind"] == "audio"):
                 continue
-            args += ["-ss", f"{src_in:.4f}", "-t", f"{src_span(c, src_in, length):.4f}", "-i", str(store.media_path(p, it))]
+            fxw = vst.clip_fx(p, tl, c, cancel=cancel)  # the track's effects: the processed file, same timing
+            args += ["-ss", f"{src_in:.4f}", "-t", f"{src_span(c, src_in, length):.4f}", "-i",
+                     str(fxw or store.media_path(p, it))]
         i = len(labels)
         ch = c.get("ch")
         pick = f"pan=stereo|c0=c{int(ch)}|c1=c{int(ch)}," if ch is not None and c["src"] != "pod" else ""  # one channel of the file
+        if pick and c["src"] != "pod" and fxw:
+            pick = "pan=stereo|c0=c0|c1=c0,"  # the processed file is that channel already
         f = f"[{_n_inputs(args) - 1}:a]{pick}aformat=sample_fmts=fltp:channel_layouts=stereo,aresample=48000,asetpts=PTS-STARTPTS"
         if VX.vox_filter(c.get("vox")):
             f += "," + VX.vox_filter(c.get("vox"))
