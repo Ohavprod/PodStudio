@@ -1,6 +1,8 @@
 """Self-update.
 
-Installed app (PodStudio-Setup.exe): reads the latest GitHub Release of the public downloads repo
+Installed app, code only: when GitHub main runs with the libraries inside this EXE, the newer code is downloaded
+(packaging/livecode.py) and PodStudio restarts into it. No installer.
+Installed app (PodStudio-Setup.exe), when an installer is needed: reads the latest GitHub Release of the public downloads repo
 (RELEASES_REPO), downloads the new installer and runs it silently; it closes PodStudio, installs and reopens it.
 
 From source (PodStudio.bat): updates from GitHub (Ohavprod/PodStudio, branch main).
@@ -14,7 +16,7 @@ from pathlib import Path
 
 REPO = os.environ.get("PODSTUDIO_REPO", "Ohavprod/PodStudio")
 BRANCH = os.environ.get("PODSTUDIO_BRANCH", "main")
-from .appdirs import ROOT, FROZEN
+from .appdirs import ROOT, FROZEN, CODE
 RELEASES_REPO = os.environ.get("PODSTUDIO_RELEASES", "Ohavprod/PodStudio-Download")
 KEEP = {".venv", ".python_path", "install_log.txt", ".git", "update.json"}
 UA = {"User-Agent": "PodStudio-updater"}
@@ -22,7 +24,7 @@ UA = {"User-Agent": "PodStudio-updater"}
 
 def local_version():
     try:
-        return (ROOT / "VERSION").read_text().strip()
+        return (CODE / "VERSION").read_text().strip()
     except Exception:
         return "0.0.0"
 
@@ -145,9 +147,48 @@ def _apply_release(log=print):
     return rel["version"]
 
 
+RELAUNCH = False   # set by a code update of the installed app: restart PodStudio to run the new code
+
+
+def _live():
+    """packaging/livecode.py (part of the installed EXE), when this EXE can take code updates from GitHub."""
+    if not FROZEN:
+        return None
+    try:
+        import livecode
+        return livecode if livecode.enabled() else None
+    except ImportError:
+        return None
+
+
+def _check_live():
+    """Newer code on GitHub main that runs in this EXE (no installer needed). None: can't tell / not possible."""
+    lc = _live()
+    if not lc:
+        return None
+    try:
+        rem = lc.remote(6)
+    except Exception as e:
+        return {"error": str(e)}
+    if not lc.compatible(rem):
+        return None  # main needs other libraries: that one comes as an installer
+    run = os.environ.get("PODSTUDIO_LIVE")
+    now = lc.key_of(rem)
+    if (run and Path(run).name == now) or (not run and lc.is_builtin(rem)):
+        return {"current": local_version(), "available": local_version(), "update": False}
+    try:
+        rv = remote_version()
+    except Exception:
+        rv = local_version()
+    return {"current": local_version(), "available": rv, "update": True, "notes": remote_notes(), "live": True}
+
+
 def check():
     if FROZEN:
-        return _check_release()
+        rel, live = _check_release(), _check_live()
+        if live and live.get("update") and not (rel.get("update") and _v(rel["available"]) > _v(live["available"])):
+            return live
+        return rel
     cur = local_version()
     try:
         rem = remote_version()
@@ -163,8 +204,25 @@ def _sha(p):
         return None
 
 
+def _apply_live(log=print):
+    global RELAUNCH
+    lc = _live()
+    rem = lc.remote(8)
+    log("מוריד עדכון…")
+    PROGRESS.update(stage="download", total=0, done=0, pct=0)
+    d = lc.download(rem, progress=lambda f: PROGRESS.update(pct=int(f * 100)))
+    lc.select(d)
+    RELAUNCH = True
+    return lc.version_of(d) or local_version()
+
+
 def apply(log=print):
     if FROZEN:
+        live = _check_live()
+        if live and live.get("update"):
+            rel = _check_release()
+            if not (rel.get("update") and _v(rel["available"]) > _v(live["available"])):
+                return _apply_live(log)
         return _apply_release(log)
     url = f"https://codeload.github.com/{REPO}/zip/refs/heads/{BRANCH}"
     log("מוריד עדכון…")

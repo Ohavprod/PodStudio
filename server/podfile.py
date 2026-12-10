@@ -4,14 +4,14 @@ so a folder with the .pod + media can be moved or opened on another computer."""
 import json, os, subprocess, sys, time
 from pathlib import Path
 from . import store
-from .appdirs import ROOT, FROZEN
+from .appdirs import ROOT, FROZEN, CODE
 
 FORMAT = "podstudio-project"
 
 
 def _app_version():
     try:
-        return (ROOT / "VERSION").read_text().strip()
+        return (CODE / "VERSION").read_text().strip()
     except Exception:
         return "?"
 

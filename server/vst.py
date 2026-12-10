@@ -16,10 +16,11 @@ the timeline sound (audio tracks) read it instead of the original, and the previ
 import hashlib, json, os, subprocess, sys, tempfile, threading, time
 from pathlib import Path
 
-from .appdirs import FROZEN, ROOT, LOCAL
+from .appdirs import FROZEN, ROOT, LOCAL, CODE
 
 SR = 48000
 EXT = (".vst3", ".component")
+EXT_ANY = EXT + (".dll", ".so")
 
 
 # ---------------- which plugins are installed ----------------
@@ -30,7 +31,12 @@ def host_cmd():
         exe = ROOT.parent / "vst" / ("PodStudioVST.exe" if sys.platform == "win32" else "PodStudioVST")
         if not exe.exists():
             exe = ROOT / "vst" / exe.name
-        return [str(exe)] if exe.exists() else None
+        if not exe.exists():
+            return None
+        script = CODE / "vsthost" / "vsthost.py"
+        if CODE != ROOT and script.is_file():  # newer host code from GitHub, run by the installed host program
+            return [str(exe), "--script", str(script)]
+        return [str(exe)]
     import importlib.util
     if importlib.util.find_spec("pedalboard") is None:
         return None
@@ -83,7 +89,7 @@ def default_dirs():
 
 
 def dirs():
-    return default_dirs() + [Path(d) for d in _cfg().get("dirs", [])]
+    return default_dirs() + vst2_dirs() + [Path(d) for d in _cfg().get("dirs", [])]
 
 
 def add_dir(d):
@@ -102,49 +108,139 @@ def remove_dir(d):
     _save_cfg(c)
 
 
-def _vst2_count():
-    """VST2 plugins (.dll) in the usual folders: they can't be used, the screen says so."""
-    if sys.platform != "win32":
-        return 0
-    n = 0
-    for v in ("ProgramW6432", "ProgramFiles"):
-        base = os.environ.get(v)
-        if not base:
-            continue
-        for sub in ("VSTPlugins", "Steinberg/VSTPlugins", "Common Files/VST2", "VstPlugins"):
-            d = Path(base) / sub
-            if d.is_dir():
-                n += sum(1 for _ in d.rglob("*.dll"))
-    return n
+def vst2_dirs():
+    """Usual VST2 folders (+ the one in the registry that installers use)."""
+    out = []
+    if sys.platform == "win32":
+        for v in ("ProgramW6432", "ProgramFiles"):
+            base = os.environ.get(v)
+            if base:
+                for sub in ("VSTPlugins", "Steinberg/VSTPlugins", "Common Files/VST2", "Common Files/Steinberg/VST2",
+                            "VstPlugins", "Vstplugins64"):
+                    out.append(Path(base) / sub)
+        try:
+            import winreg
+            for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+                try:
+                    with winreg.OpenKey(hive, r"SOFTWARE\VST") as k:
+                        out.append(Path(winreg.QueryValueEx(k, "VSTPluginsPath")[0]))
+                except OSError:
+                    pass
+        except ImportError:
+            pass
+    elif sys.platform.startswith("linux"):
+        out = [Path.home() / ".vst", Path("/usr/lib/vst"), Path("/usr/local/lib/vst")]
+    seen, res = set(), []
+    for d in out:
+        k = str(d).lower().rstrip("\\/")
+        if k not in seen:
+            seen.add(k); res.append(d)
+    return res
+
+
+def pe_vst2(path):
+    """Without loading it: is this .dll a VST2 plugin, and for which CPU? -> "x64" | "x86" | None.
+    Reads the PE headers and the export table, looking for VSTPluginMain (or the old "main")."""
+    import struct
+    try:
+        with open(path, "rb") as f:
+            h = f.read(4096)
+            if h[:2] != b"MZ":
+                return None
+            pe = struct.unpack_from("<I", h, 0x3C)[0]
+            f.seek(pe)
+            hdr = f.read(24 + 240)
+            if hdr[:4] != b"PE\0\0":
+                return None
+            machine, nsec = struct.unpack_from("<HH", hdr, 4)
+            optsize = struct.unpack_from("<H", hdr, 20)[0]
+            f.seek(pe + 24)
+            opt = f.read(optsize)
+            magic = struct.unpack_from("<H", opt, 0)[0]
+            dd = 112 if magic == 0x20B else 96
+            if len(opt) < dd + 8:
+                return None
+            exp_rva, exp_size = struct.unpack_from("<II", opt, dd)
+            if not exp_rva:
+                return None
+            f.seek(pe + 24 + optsize)
+            secs = [struct.unpack_from("<IIII", f.read(40), 8) for _ in range(nsec)]  # vsize, va, rawsize, rawptr
+
+            def off(rva):
+                for vs, va, rs, rp in secs:
+                    if va <= rva < va + max(vs, rs):
+                        return rva - va + rp
+                return None
+            o = off(exp_rva)
+            if o is None:
+                return None
+            f.seek(o)
+            ed = f.read(40)
+            nnames, names_rva = struct.unpack_from("<I", ed, 24)[0], struct.unpack_from("<I", ed, 32)[0]
+            if not nnames or nnames > 20000:
+                return None
+            f.seek(off(names_rva))
+            rvas = struct.unpack(f"<{nnames}I", f.read(4 * nnames))
+            found = False
+            for r in rvas:
+                o = off(r)
+                if o is None:
+                    continue
+                f.seek(o)
+                nm = f.read(32).split(b"\0", 1)[0]
+                if nm in (b"VSTPluginMain", b"main"):
+                    found = True
+                    break
+            if not found:
+                return None
+            return {0x8664: "x64", 0x14C: "x86", 0xAA64: "arm64"}.get(machine, "?")
+    except (OSError, struct.error, TypeError, ValueError):
+        return None
 
 
 def scan(force=False):
-    """[{path, name, vendor, fmt}] of the plugin files in the plugin folders. Files are only listed, not loaded
-    (loading runs a plugin's code: that happens in the helper process, when a plugin is added)."""
+    """[{path, name, vendor, fmt}] of the plugins in the plugin folders: VST3 (and AU on a Mac) by name, VST2 .dll
+    files checked by their headers. Files are only listed, never loaded here (loading runs a plugin's own code:
+    that happens in the VST host program, when a plugin is added)."""
     c = _cfg()
-    if not force and c.get("cache"):
+    if not force and c.get("cache") and "vst2_32" in c["cache"]:
         return c["cache"]
-    out, seen = [], set()
-    for root in dirs():
+    out, seen, n32 = [], set(), 0
+    win, lin = sys.platform == "win32", sys.platform.startswith("linux")
+    v2ext = ".dll" if win else (".so" if lin else None)
+    custom = [Path(d) for d in _cfg().get("dirs", [])]
+    roots = [(d, "3") for d in default_dirs()] + [(d, "2") for d in vst2_dirs()] + [(d, "32") for d in custom]
+    for root, kinds in roots:
         if not root.is_dir():
             continue
         for cur, ds, fs in os.walk(root):
             cur = Path(cur)
             for name in list(ds) + fs:
-                if not name.lower().endswith(EXT):
+                low = name.lower()
+                if low.endswith(EXT) and "3" in kinds:
+                    fmt = "AU" if low.endswith(".component") else "VST3"
+                    if name in ds:
+                        ds.remove(name)  # a bundle folder: the plugin itself, don't look inside
+                elif v2ext and low.endswith(v2ext) and "2" in kinds and name in fs:
+                    cpu = pe_vst2(cur / name) if win else "x64"
+                    if cpu is None:
+                        continue  # a helper library, not a plugin
+                    if cpu != "x64":
+                        n32 += 1  # a 32-bit plugin can't load in a 64-bit program
+                        continue
+                    fmt = "VST2"
+                else:
                     continue
                 f = cur / name
-                if name in ds:
-                    ds.remove(name)  # a bundle folder: the plugin itself, don't look inside
                 k = str(f).lower()
                 if k in seen:
                     continue
                 seen.add(k)
                 rel = f.relative_to(root).parts
                 out.append({"path": str(f), "name": Path(name).stem, "vendor": rel[0] if len(rel) > 1 else "",
-                            "fmt": "AU" if name.lower().endswith(".component") else "VST3"})
-    out.sort(key=lambda x: (x["name"].lower(), x["vendor"].lower()))
-    c["cache"] = {"time": time.time(), "plugins": out, "vst2": _vst2_count()}
+                            "fmt": fmt})
+    out.sort(key=lambda x: (x["name"].lower(), x["fmt"] != "VST3", x["vendor"].lower()))
+    c["cache"] = {"time": time.time(), "plugins": out, "vst2_32": n32}
     _save_cfg(c)
     return c["cache"]
 

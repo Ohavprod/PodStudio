@@ -1,7 +1,7 @@
 """Start PodStudio.  python -m server [--no-browser] [--open path/to/file.pod]   (see __main__.py)"""
 import json, os, socket, sys, threading, time, urllib.request, webbrowser
 
-from .appdirs import ROOT, FROZEN
+from .appdirs import ROOT, FROZEN, CODE
 
 BASE_PORT = int(os.environ.get("PODSTUDIO_PORT", 8765))
 PORT = BASE_PORT
@@ -22,7 +22,7 @@ def _is_podstudio(port):
 
 def _disk_version():
     try:
-        return (ROOT / "VERSION").read_text().strip()
+        return (CODE / "VERSION").read_text().strip()
     except Exception:
         return None
 

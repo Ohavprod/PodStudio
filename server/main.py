@@ -11,7 +11,7 @@ from . import store, media, sync, speakers, edit, subtitles, render, podfile, up
 from . import timeline, color, matte, silence, voice, chapters, stabilize, youtube, vst
 from .recorder import REC
 
-from .appdirs import ROOT, FROZEN
+from .appdirs import ROOT, FROZEN, CODE
 app = FastAPI(title="PodStudio")
 pool = ThreadPoolExecutor(max_workers=2)
 # exports wait in their own line, one at a time: two full renders side by side starve each other (and the
@@ -1232,6 +1232,11 @@ def update_apply(bg: int = 0):
         try:
             ver = update.apply()
             update.PROGRESS.update(stage="restart", pct=100, version=ver)
+            if FROZEN and update.RELAUNCH:  # a code update: start again (the new process waits for this one)
+                import subprocess
+                vst.EDITOR.close()
+                subprocess.Popen([sys.executable, "--wait-pid", str(os.getpid()), "--no-browser"], close_fds=True,
+                                 creationflags=0x00000008 | 0x00000200)  # DETACHED_PROCESS | NEW_PROCESS_GROUP
             # source: PodStudio.bat restarts on exit code 3. Installed app: the installer closes and relaunches us.
             threading.Timer(2.5, lambda: os._exit(0 if FROZEN else 3)).start()
         except Exception as e:
@@ -1299,7 +1304,7 @@ def quit_app():
 
 @app.get("/api/changelog")
 def changelog():
-    f = ROOT / "CHANGELOG.md"
+    f = CODE / "CHANGELOG.md"
     return PlainTextResponse(f.read_text("utf-8") if f.exists() else "")
 
 
@@ -1447,7 +1452,7 @@ def voice_ranges(pid: str, b: dict):
 def vst_plugins(rescan: int = 0):
     res = vst.scan(force=bool(rescan))
     custom = set(vst._cfg().get("dirs", []))
-    return {"available": vst.available(), "plugins": res.get("plugins", []), "vst2": res.get("vst2", 0),
+    return {"available": vst.available(), "plugins": res.get("plugins", []), "vst2_32": res.get("vst2_32", 0),
             "time": res.get("time"),
             "dirs": [{"path": str(d), "exists": d.is_dir(), "custom": str(d) in custom} for d in vst.dirs()]}
 
@@ -1457,7 +1462,7 @@ def vst_dirs(b: dict):
     if b.get("remove"):
         vst.remove_dir(b["remove"])
     elif b.get("add"):
-        d = b["add"] if isinstance(b["add"], str) else podfile.pick_folder(None, "תיקייה של פלאגינים (VST3)").get("path")
+        d = b["add"] if isinstance(b["add"], str) else podfile.pick_folder(None, "תיקייה של פלאגינים (VST3 / VST2)").get("path")
         if not d:
             return vst_plugins(0)
         vst.add_dir(d)
@@ -1467,7 +1472,7 @@ def vst_dirs(b: dict):
 @app.post("/api/vst/probe")
 def vst_probe(b: dict):
     path = b.get("path") or ""
-    if not path.lower().endswith(vst.EXT) or not Path(path).exists():
+    if not path.lower().endswith(vst.EXT_ANY) or not Path(path).exists():
         raise HTTPException(400, "קובץ פלאגין לא נמצא")
     r = vst.probe(path)
     if r.get("error"):

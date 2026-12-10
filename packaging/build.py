@@ -105,12 +105,18 @@ def tree_info():
     """Git tree hashes of server/ and web/ this build is made from: lets the installed app take newer screens
     from GitHub only while its server code is unchanged (server/liveweb.py)."""
     try:
-        t = {k: subprocess.run(["git", "rev-parse", f"HEAD:{k}"], cwd=ROOT, capture_output=True, text=True,
-                               check=True).stdout.strip() for k in ("server", "web")}
-        dirty = subprocess.run(["git", "status", "--porcelain", "server", "web"], cwd=ROOT, capture_output=True,
+        sha = lambda k: subprocess.run(["git", "rev-parse", f"HEAD:{k}"], cwd=ROOT, capture_output=True, text=True,
+                                       check=True).stdout.strip()
+        t = {k: sha(k) for k in ("server", "web", "vsthost")}
+        # what the code needs from the EXE: newer code from GitHub runs in it only while these are unchanged
+        # (packaging/livecode.py)
+        t["deps"] = {k: sha(k) for k in ("requirements.txt", "packaging/podstudio.spec", "packaging/vsthost.spec")}
+        t["live"] = 1
+        dirty = subprocess.run(["git", "status", "--porcelain", "server", "web", "vsthost", "requirements.txt",
+                                "packaging/podstudio.spec", "packaging/vsthost.spec"], cwd=ROOT, capture_output=True,
                                text=True).stdout.strip()
         if dirty:
-            print("(server/ or web/ has uncommitted changes: quick screen updates off for this build)")
+            print("(uncommitted changes: updates from GitHub without an installer are off for this build)")
             return
         (BUILD / "tree.json").write_text(json.dumps(t), "utf-8")
         print("tree:", t)

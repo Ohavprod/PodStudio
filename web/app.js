@@ -3195,7 +3195,7 @@ async function fxPanel(target) {
         <button class="btn sm ico ghost" data-a="up" title="למעלה" ${i ? '' : 'disabled'}>▲</button>
         <button class="btn sm ico ghost" data-a="down" title="למטה" ${i < chain.length - 1 ? '' : 'disabled'}>▼</button>
         <button class="btn sm ico ghost danger" data-a="del" title="הסרת האפקט">${ICON.trash}</button></div>`).join('')}</div>`
-      : `<div class="fxempty">אין עדיין אפקטים על ${T.what}. מוסיפים פלאגין מתוך מה שמותקן במחשב (VST3), למשל EQ, קומפרסור או דה-אסר</div>`;
+      : `<div class="fxempty">אין עדיין אפקטים על ${T.what}. מוסיפים פלאגין מתוך מה שמותקן במחשב (VST3 או VST2), למשל EQ, קומפרסור או דה-אסר</div>`;
     if (!picking) h += `<button class="btn fxadd" data-a="pick" ${info && !info.available ? 'disabled' : ''}>${ICON.plus}<span>הוספת אפקט</span></button>`;
     else {
       const all = info?.plugins || [], qq = q.trim().toLowerCase();
@@ -3203,8 +3203,8 @@ async function fxPanel(target) {
       h += `<div class="fxpick"><div class="row"><input type="text" class="grow" placeholder="חיפוש פלאגין או יצרן…" value="${esc(q)}" data-a="q">
           <button class="btn sm" data-a="rescan" title="סריקה מחדש של תיקיות הפלאגינים">סריקה</button><button class="btn sm" data-a="adddir" title="תיקייה נוספת עם פלאגינים">${ICON.folder}<span>תיקייה</span></button><button class="btn sm ghost" data-a="nopick">ביטול</button></div>
         <div class="fxlist">${busy ? `<div class="fxempty">${esc(busy)}</div>` : list.length ? list.map((x, i) => `<button data-p="${all.indexOf(x)}"><b>${esc(x.name)}</b><small>${esc(x.vendor)}${x.fmt !== 'VST3' ? ' · ' + x.fmt : ''}</small></button>`).join('')
-          : `<div class="fxempty">${all.length ? 'לא נמצא פלאגין בשם הזה' : 'לא נמצאו פלאגינים מסוג VST3 בתיקיות:<br>' + (info?.dirs || []).map(d => `<span class="mono">${esc(d.path)}</span>`).join('<br>')}</div>`}</div>
-        <div class="fxdirs">${info ? `${all.length} פלאגינים · VST3${info.vst2 ? ` · ${info.vst2} פלאגינים בפורמט VST2 הישן לא נתמכים (רוב היצרנים מתקינים גם גרסת VST3)` : ''}` : ''}
+          : `<div class="fxempty">${all.length ? 'לא נמצא פלאגין בשם הזה' : 'לא נמצאו פלאגינים (VST3 / VST2) בתיקיות:<br>' + (info?.dirs || []).map(d => `<span class="mono">${esc(d.path)}</span>`).join('<br>')}</div>`}</div>
+        <div class="fxdirs">${info ? `${all.length} פלאגינים (VST3 ו-VST2)${info.vst2_32 ? ` · ${info.vst2_32} פלאגינים של 32 ביט לא נטענים בתוכנה של 64 ביט` : ''}` : ''}
           ${(info?.dirs || []).filter(d => d.custom).map(d => `<span class="tag">${esc(d.path)} <a data-rmdir="${esc(d.path)}" title="הסרת התיקייה">✕</a></span>`).join(' ')}</div></div>`;
     }
     body.innerHTML = h;
