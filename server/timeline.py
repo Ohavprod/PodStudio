@@ -682,6 +682,12 @@ def _input(p, c, src_in, length):
     return ["-ss", f"{src_in:.4f}", "-t", f"{src_span(c, src_in, length):.4f}", "-i", path], it
 
 
+def _layer_fmt(it):
+    """A picture layer goes on the video as YUV with alpha: a picture file (RGB) converted with the BT.709
+    colours the browser shows, a video kept as it is (see media.RGB709)."""
+    return media.RGB709 if it.get("kind") == "image" else media.YUVA
+
+
 def _src(p, c, it, a, L, add, fc, cache, lab):
     """Start of a library clip's picture chain: its input, speed/freeze and, with smart background removal,
     the person mask as alpha; then the key and colour filters. Returns the chain's head to continue with
@@ -712,8 +718,12 @@ def build_audio(p, out_wav, T0=0.0, T1=None, progress=lambda f: None, cancel=Non
     muted = {t["id"] for t in tl["tracks"] if t.get("muted")}
     args, fc, labels = [], [], []
     mix = store.path(p["id"], "cache", "mix.wav")
-    from . import voice as VX
+    from . import voice as VX, vst
     env = None
+    if vst.track_jobs(p, tl):  # audio tracks with effects (VST): their processed files first (cached)
+        vst.prepare_tracks(p, tl, lambda f: progress(f * 0.5), cancel)
+        prog0 = progress
+        progress = lambda f: prog0(0.5 + f * 0.5)
     if VX.needs_duck(tl):
         env = store.path(p["id"], "cache", f"duck_{uuid.uuid4().hex[:6]}.f32")
         VX.envelope(VX.voice(p, tl), T0, D, env)
@@ -727,6 +737,7 @@ def build_audio(p, out_wav, T0=0.0, T1=None, progress=lambda f: None, cancel=Non
         if c["src"] == "text" or c.get("frz"):  # a freeze frame is silent
             continue
         sp = speed(c)
+        fxw = None
         if c["src"] == "pod":
             if not mix.exists():
                 continue
@@ -735,9 +746,15 @@ def build_audio(p, out_wav, T0=0.0, T1=None, progress=lambda f: None, cancel=Non
             it = lib_item(p, c["src"])
             if it["kind"] == "image" or not it.get("has_audio", it["kind"] == "audio"):
                 continue
-            args += ["-ss", f"{src_in:.4f}", "-t", f"{src_span(c, src_in, length):.4f}", "-i", str(store.media_path(p, it))]
+            fxw = vst.clip_fx(p, tl, c, cancel=cancel)  # the track's effects: the processed file, same timing
+            args += ["-ss", f"{src_in:.4f}", "-t", f"{src_span(c, src_in, length):.4f}", "-i",
+                     str(fxw or store.media_path(p, it))]
         i = len(labels)
-        f = f"[{_n_inputs(args) - 1}:a]aformat=sample_fmts=fltp:channel_layouts=stereo,aresample=48000,asetpts=PTS-STARTPTS"
+        ch = c.get("ch")
+        pick = f"pan=stereo|c0=c{int(ch)}|c1=c{int(ch)}," if ch is not None and c["src"] != "pod" else ""  # one channel of the file
+        if pick and c["src"] != "pod" and fxw:
+            pick = "pan=stereo|c0=c0|c1=c0,"  # the processed file is that channel already
+        f = f"[{_n_inputs(args) - 1}:a]{pick}aformat=sample_fmts=fltp:channel_layouts=stereo,aresample=48000,asetpts=PTS-STARTPTS"
         if VX.vox_filter(c.get("vox")):
             f += "," + VX.vox_filter(c.get("vox"))
         if ramp_segs(c):
@@ -906,8 +923,8 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
                 a, it = _input(p, c, a0, L - pre)
                 vf, X, Y = _visual(W, H, c, it, h0 - pre, h0, a0)
                 fc.append(f"{_src(p, c, it, a, L, add, fc, cache, lab)}{vf},fps={fps},setpts=PTS-STARTPTS,"
-                          f"tpad=start_mode=clone:start_duration={pre:.4f}:stop_mode=clone:stop_duration={L:.4f}[{lab}l]")
-                fc.append(f"color=c=black:s={W}x{H}:r={fps}:d={L:.4f}[{lab}b]")
+                          f"tpad=start_mode=clone:start_duration={pre:.4f}:stop_mode=clone:stop_duration={L:.4f},{_layer_fmt(it)}[{lab}l]")
+                fc.append(f"color=c=black:s={W}x{H}:r={fps}:d={L:.4f},format=yuv420p[{lab}b]")
                 fc.append(f"[{lab}b][{lab}l]overlay=x={X}:y={Y}:eof_action=repeat:format=auto,"
                           f"format=yuv420p,setsar=1,trim=0:{L:.4f},setpts=PTS-STARTPTS,"
                           f"{fade_black(c, T0 + rel - h0 - float(c['start']))}settb=AVTB[{lab}]")
@@ -949,7 +966,7 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
                     head_ = (f"[{i}:v]setpts=PTS-STARTPTS,{_tchain(c, length)}{color.filt(p, c, cache)}"
                              f"{pod_zoom(c, W, H, 0.0)}{effects.filt(c)}")
                     fc.append(f"{head_}{vf},fps={fps}"
-                              f"{fade_alpha(c, T0 + rel - float(c['start']))},setpts=PTS-STARTPTS+{rel:.4f}/TB[ov{k}]")
+                              f"{fade_alpha(c, T0 + rel - float(c['start']))},{media.YUVA},setpts=PTS-STARTPTS+{rel:.4f}/TB[ov{k}]")
                     fc.append(f"[{vlast}][ov{k}]overlay=x={X}:y={Y}:eof_action=pass:format=auto:"
                               f"enable='between(t,{rel:.4f},{rel + length:.4f})'[vo{k}]")
                     vlast = f"vo{k}"
@@ -958,7 +975,7 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
                 a, it = _input(p, c, src_in, length)
                 vf, X, Y = _visual(W, H, c, it, 0.0, rel, src_in)
                 fc.append(f"{_src(p, c, it, a, length, add, fc, cache, f'o{k}')}{vf},fps={fps}"
-                          f"{fade_alpha(c, T0 + rel - float(c['start']))},setpts=PTS-STARTPTS+{rel:.4f}/TB[ov{k}]")
+                          f"{fade_alpha(c, T0 + rel - float(c['start']))},{_layer_fmt(it)},setpts=PTS-STARTPTS+{rel:.4f}/TB[ov{k}]")
                 fc.append(f"[{vlast}][ov{k}]overlay=x={X}:y={Y}:eof_action=pass:format=auto:"
                           f"enable='between(t,{rel:.4f},{rel + length:.4f})'[vo{k}]")
                 vlast = f"vo{k}"
@@ -975,7 +992,7 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
             af = cache / f"text_{tag}.ass"
             temps.append(af)
             af.write_text(ass, "utf-8")
-            fc.append(f"[{vlast}]ass={af.name}:fontsdir=fonts[vtx]")
+            fc.append(media.ass_layer(af.name, W, H, fps, D, vlast, "vtx"))
             vlast = "vtx"
         # logo on top of everything
         logo = s.get("logo_file")

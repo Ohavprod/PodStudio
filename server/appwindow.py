@@ -62,6 +62,32 @@ def _find_app_browser():
     return shutil.which("chrome") or shutil.which("msedge")
 
 
+PREFS = LOCAL / "window.json"
+
+
+def prefs():
+    """Window options kept across launches: {"gpu": True|False} (hardware acceleration of the app window)."""
+    try:
+        import json
+        return {"gpu": True, **json.loads(PREFS.read_text("utf-8"))}
+    except Exception:
+        return {"gpu": True}
+
+
+def set_prefs(d):
+    import json
+    cur = prefs()
+    cur.update({k: v for k, v in d.items() if k in ("gpu",)})
+    PREFS.parent.mkdir(parents=True, exist_ok=True)
+    PREFS.write_text(json.dumps(cur), "utf-8")
+    return cur
+
+
+def relaunch(url, delay=2.5):
+    """Open the window again once the current one has closed (new flags need a fresh browser process)."""
+    threading.Timer(delay, lambda: open_window(url)).start()
+
+
 def open_window(url):
     exe = _find_app_browser()
     if exe:
@@ -71,7 +97,8 @@ def open_window(url):
             prof.mkdir(parents=True, exist_ok=True)
             subprocess.Popen([exe, f"--app={url}", f"--user-data-dir={prof}", "--no-first-run",
                               "--no-default-browser-check", "--disable-background-mode",
-                              "--disable-features=msEdgeStartupBoost,Translate", "--lang=he", "--start-maximized"],
+                              "--disable-features=msEdgeStartupBoost,Translate", "--lang=he", "--start-maximized"]
+                             + ([] if prefs().get("gpu", True) else ["--disable-gpu", "--disable-gpu-compositing"]),
                              close_fds=True)
             return
         except Exception as e:

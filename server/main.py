@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, HTM
 from fastapi.staticfiles import StaticFiles
 
 from . import store, media, sync, speakers, edit, subtitles, render, podfile, update, loudness, graphics, shorts, fonts
-from . import timeline, color, matte, silence, voice, chapters, stabilize, youtube
+from . import timeline, color, matte, silence, voice, chapters, stabilize, youtube, vst
 from .recorder import REC
 
 from .appdirs import ROOT, FROZEN
@@ -87,9 +87,29 @@ def _mark_missing(p):
 @app.get("/api/projects/{pid}")
 def get_project(pid: str):
     try:
-        return _mark_missing(store.load(pid))
+        p = _mark_missing(store.load(pid))
     except FileNotFoundError:
         raise HTTPException(404)
+    # editor files added before 1.41 have no channel count (needed to split stereo into mono clips)
+    todo = [it for it in p.get("library") or [] if "channels" not in it and it.get("kind") != "image" and not it.get("missing")]
+    if todo:
+        found = {}
+        for it in todo:
+            try:
+                a = media.probe(store.media_path(p, it))["audio"]
+                found[it["id"]] = a["channels"] if a else 0
+            except Exception:
+                pass
+        for it in todo:
+            if it["id"] in found:
+                it["channels"] = found[it["id"]]
+
+        def fn(q):
+            for it in q.get("library") or []:
+                if it["id"] in found:
+                    it["channels"] = found[it["id"]]
+        store.update(pid, fn)
+    return p
 
 
 def _find_item(p, mid):
@@ -199,7 +219,7 @@ async def pick_dir(req: Request):
 
 EDITABLE_TOP = ("name", "speakers", "segments", "subtitles", "graphics", "timeline", "chapters", "markers")
 CAM_FIELDS = ("speaker", "name", "fx", "fy", "cz", "face", "manual_offset")
-AUD_FIELDS = ("channel_map", "name", "gain_db", "muted", "manual_offset", "ch_muted", "mixed")
+AUD_FIELDS = ("channel_map", "name", "gain_db", "muted", "manual_offset", "ch_muted", "mixed", "fx")
 
 
 @app.patch("/api/projects/{pid}")
@@ -244,7 +264,7 @@ def _same_lr(path):
         a, b = x[:, 0].astype(np.float64), x[:, 1].astype(np.float64)
         if a.std() < 1e-4 or b.std() < 1e-4:
             return False
-        return float(np.corrcoef(a, b)[0, 1]) > 0.97
+        return abs(float(np.corrcoef(a, b)[0, 1])) > 0.97  # same signal, also with one side inverted
     except Exception:
         return False
 
@@ -316,6 +336,8 @@ def _add_clip_media(pid, rel_or_abs, name, info, reuse=None):
     item = {"id": "l" + uuid.uuid4().hex[:6], "file": rel_or_abs, "name": name, "kind": kind,
             "duration": timeline.IMAGE_LEN if kind == "image" else info["duration"],
             "has_audio": bool(info["audio"])}
+    if info["audio"]:
+        item["channels"] = info["audio"]["channels"]
     if info["video"]:
         item.update(width=info["video"]["width"], height=info["video"]["height"])
     if kind == "image":
@@ -466,7 +488,7 @@ def _size(d):
 
 TEMP_GLOBS = ("graph_*.txt", "cmd_*.txt", "subs_*.ass", "agraph_*.txt", "tlgraph_*.txt", "piece_*.mp4", "aexp_*.wav",
               "tlaudio_*.wav", "text_*.ass", "duck_*.f32", "mix_float.wav", "rec_*.wav", "prof*.mp4", "g_*.txt",
-              "rmask_*.png", "stab_*.mp4", "stab_*.trf")
+              "rmask_*.png", "stab_*.mp4", "stab_*.trf", "fx/*.wav", "fx/*.m4a")  # fx/: VST renders, made again
 
 
 @app.get("/api/storage")
@@ -1238,6 +1260,23 @@ def ping():
     return {"ok": True, "frozen": FROZEN}
 
 
+@app.get("/api/window/prefs")
+def window_prefs():
+    from . import appwindow
+    return {**appwindow.prefs(), "frozen": FROZEN}
+
+
+@app.post("/api/window/prefs")
+async def window_prefs_set(req: Request):
+    """Save the window options; with relaunch=1 the installed app opens a fresh window (the page closes itself)."""
+    from . import appwindow
+    b = await req.json()
+    out = appwindow.set_prefs(b)
+    if b.get("relaunch") and FROZEN:
+        appwindow.relaunch(str(req.base_url).rstrip("/") + "/")
+    return {**out, "frozen": FROZEN, "relaunching": bool(b.get("relaunch") and FROZEN)}
+
+
 @app.post("/api/bye")
 async def bye():
     if FROZEN:
@@ -1248,6 +1287,10 @@ async def bye():
 
 @app.post("/api/quit")
 def quit_app():
+    try:
+        vst.EDITOR.close()  # an open plugin window keeps its settings and closes with the app
+    except Exception:
+        pass
     if FROZEN:
         from . import appwindow
         appwindow.quit_now()
@@ -1326,12 +1369,12 @@ def waveform(pid: str, rel: str = "", rate: int = 50, ch: int = -1, mid: str = "
         if not it:
             raise HTTPException(404)
         f = Path(store.media_path(p, it)).resolve()
-        cache = store.path(pid, "cache") / f"wave_{mid}_{rate}{'' if ch < 0 else f'_c{ch}'}.json"
+        cache = store.path(pid, "cache") / f"wave2_{mid}_{rate}{'' if ch < 0 else f'_c{ch}'}.json"
     else:
         f = store.path(pid, rel).resolve()
         if store.path(pid).resolve() not in f.parents:
             raise HTTPException(404)
-        cache = f.with_name(f.name + f".wave{rate}{'' if ch < 0 else f'.c{ch}'}.json")
+        cache = f.with_name(f.name + f".wave2_{rate}{'' if ch < 0 else f'.c{ch}'}.json")
     if not f.exists():
         raise HTTPException(404)
     if cache.exists() and cache.stat().st_mtime >= f.stat().st_mtime:
@@ -1399,11 +1442,142 @@ def voice_ranges(pid: str, b: dict):
 
 
 # ---------------- transcript, chapters, thumbnail ----------------
+# ---------------- VST effects on audio channels ----------------
+@app.get("/api/vst/plugins")
+def vst_plugins(rescan: int = 0):
+    res = vst.scan(force=bool(rescan))
+    custom = set(vst._cfg().get("dirs", []))
+    return {"available": vst.available(), "plugins": res.get("plugins", []), "vst2": res.get("vst2", 0),
+            "time": res.get("time"),
+            "dirs": [{"path": str(d), "exists": d.is_dir(), "custom": str(d) in custom} for d in vst.dirs()]}
+
+
+@app.post("/api/vst/dirs")
+def vst_dirs(b: dict):
+    if b.get("remove"):
+        vst.remove_dir(b["remove"])
+    elif b.get("add"):
+        d = b["add"] if isinstance(b["add"], str) else podfile.pick_folder(None, "תיקייה של פלאגינים (VST3)").get("path")
+        if not d:
+            return vst_plugins(0)
+        vst.add_dir(d)
+    return vst_plugins(1)
+
+
+@app.post("/api/vst/probe")
+def vst_probe(b: dict):
+    path = b.get("path") or ""
+    if not path.lower().endswith(vst.EXT) or not Path(path).exists():
+        raise HTTPException(400, "קובץ פלאגין לא נמצא")
+    r = vst.probe(path)
+    if r.get("error"):
+        raise HTTPException(400, r["error"])
+    return r
+
+
+def _listen_src(p, target, b):
+    """What the plugin window plays while it's open: the channel itself, from the playhead."""
+    if target.startswith("mic:"):
+        _, aid, ch = target.split(":")
+        a = next((x for x in p["audio"] if x["id"] == aid), None)
+        if not a:
+            return None
+        src = store.media_path(p, a)
+        r = ((p.get("sync") or {}).get("sources") or {}).get(aid) or {"start": 0, "drift": 0}
+        t = (float(b.get("mt") or 0) - float(r.get("start") or 0)) / (1 + float(r.get("drift") or 0))
+        pre, n = vst.mic_pre(src, int(ch))
+        return {"src": str(src), "pre": pre, "chans": n, "t": max(0.0, t)}
+    if target.startswith("track:"):
+        tid, T = target[6:], float(b.get("T") or 0)
+        tl = timeline.get(p)
+        cs = [c for c in tl["clips"] if c["track"] == tid and c["src"] not in ("pod", "text")]
+        if not cs:
+            return None
+        c = next((c for c in cs if c["start"] <= T < c["start"] + timeline.clip_len(c)), None)
+        t = timeline.src_at(c, T) if c else None
+        c = c or min(cs, key=lambda c: c["start"])
+        it = timeline.lib_item(p, c["src"])
+        if not it:
+            return None
+        pre, n = vst.track_pre(c)
+        return {"src": str(store.media_path(p, it)), "pre": pre, "chans": n, "t": float(c["in"] if t is None else t)}
+    return None
+
+
+@app.post("/api/projects/{pid}/vst/edit")
+def vst_edit(pid: str, b: dict):
+    p = store.load(pid)
+    chain, k, target = b.get("chain") or [], int(b.get("index", 0)), b.get("target", "")
+    if not (0 <= k < len(chain)):
+        raise HTTPException(400, "אין פלאגין כזה")
+    try:
+        listen = _listen_src(p, target, b)
+    except Exception as e:
+        print("listen:", e); listen = None
+    try:
+        return vst.EDITOR.start({"pid": pid, "target": target, "name": chain[k].get("name", ""), "item": chain[k]["id"],
+                                 "can_listen": bool(listen)}, chain, k, listen)
+    except RuntimeError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/vst/editor")
+def vst_editor():
+    return vst.EDITOR.status()
+
+
+@app.post("/api/vst/editor")
+def vst_editor_ctl(b: dict):
+    if b.get("close"):
+        vst.EDITOR.close()
+        return vst.EDITOR.status()
+    return vst.EDITOR.control(play=b.get("play"), t=b.get("t"))
+
+
+@app.post("/api/projects/{pid}/fx/apply")
+def fx_apply(pid: str):
+    """Render the audio tracks' effects (for the preview and the export) in the background."""
+    p = store.load(pid)
+    tl = timeline.get(p)
+    js = vst.track_jobs(p, tl)
+    if not js:
+        return {"none": True}
+    st = vst.track_status(p, tl)
+    if all(k in st for k, *_ in js):  # all rendered already (the usual case after a plain timeline edit)
+        return {"fx": st}
+
+    def go(j):
+        n = vst.prepare_tracks(p, tl, lambda f: setattr(j, "progress", f), lambda: j.cancelled)
+        vst.prune(store.load(pid))
+        j.say(f"  {n} קבצים עם אפקטים")
+        return {"fx": vst.track_status(p, tl)}
+    return submit(Job(pid, "fx", "אפקטים (VST)"), go)
+
+
+@app.get("/api/projects/{pid}/fx/status")
+def fx_status(pid: str):
+    p = store.load(pid)
+    return vst.track_status(p, timeline.get(p))
+
+
 @app.get("/api/projects/{pid}/words")
 def get_words(pid: str):
     """Word timings of the podcast (master time), as transcribed."""
     wf = store.path(pid, "cache", "words.json")
     return json.loads(wf.read_text("utf-8")) if wf.exists() else []
+
+
+@app.put("/api/projects/{pid}/words")
+async def put_words(pid: str, req: Request):
+    """Replace the transcript (e.g. after loading an SRT): [{start, end, text}] in master time."""
+    b = await req.json()
+    words = [{"start": round(float(w["start"]), 3), "end": round(float(w["end"]), 3), "text": str(w["text"])}
+             for w in (b if isinstance(b, list) else b.get("words") or []) if str(w.get("text") or "").strip()]
+    wf = store.path(pid, "cache", "words.json")
+    if wf.exists() and not store.path(pid, "cache", "words_asr.json").exists():
+        shutil.copyfile(wf, store.path(pid, "cache", "words_asr.json"))  # keep the original transcription
+    wf.write_text(json.dumps(words, ensure_ascii=False), "utf-8")
+    return {"ok": True, "words": len(words)}
 
 
 @app.get("/api/projects/{pid}/frame")

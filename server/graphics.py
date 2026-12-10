@@ -302,7 +302,8 @@ def logo_filter(p, W, H, in_label, logo_idx, out_label):
     if s.get("logo_fx") is not None and s.get("logo_fy") is not None:  # dragged on the preview (top-left corner)
         x, y = f"{float(s['logo_fx']) * W:.0f}", f"{float(s['logo_fy']) * H:.0f}"
     op = max(0.05, min(1.0, float(s.get("logo_opacity") or 1)))
-    return (f"[{logo_idx}:v]scale={lw}:-2,format=rgba,colorchannelmixer=aa={op:.2f}[lg];"
+    from .media import RGB709
+    return (f"[{logo_idx}:v]scale={lw}:-2,format=rgba,colorchannelmixer=aa={op:.2f},{RGB709}[lg];"
             f"[{in_label}][lg]overlay=x={x}:y={y}:eof_action=repeat:format=auto[{out_label}]")
 
 

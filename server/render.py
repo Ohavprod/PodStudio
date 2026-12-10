@@ -62,26 +62,45 @@ def _align_filters(p, a):
     return f
 
 
+def _parts(p, a, mapped, used):
+    """[(input file, first ffmpeg filter (-> stereo), channels)] of one mic file: its mapped channels summed,
+    or, for channels with effects (VST), the processed channel file on its own."""
+    from . import vst
+    src = store.media_path(p, a)
+    if not used:
+        w = vst.mic_fx(p, a, -1)
+        if w:
+            return [(w, "pan=stereo|c0=c0|c1=c0" if vst.mic_pre(src, -1)[1] == 1 else "aformat=channel_layouts=stereo")]
+        fold = media.fold_filter(src)
+        return [(src, fold + ",aformat=channel_layouts=stereo" if fold.startswith("pan") else "aformat=channel_layouts=stereo")]
+    out, dry = [], []
+    for i in used:
+        w = vst.mic_fx(p, a, i)
+        if w:
+            out.append((w, "pan=stereo|c0=c0|c1=c0"))
+        else:
+            dry.append(i)
+    if dry:
+        expr = "+".join(f"c{i}" for i in dry)
+        out.insert(0, (src, f"pan=stereo|c0={expr}|c1={expr}"))
+    return out
+
+
 def _raw_mix(p, out, codec, progress):
     dur = p["sync"]["duration"]
     args, chains = [], []
     tracks = [a for a in _tracks(p) if not (_chans(a)[0] and not _chans(a)[1])] or _tracks(p)[:1]
-    for k, a in enumerate(tracks):
-        args += ["-i", str(store.media_path(p, a))]
-        f = []
+    for a in tracks:
         mapped, audible = _chans(a)
         used = [i for i, _ in audible] if mapped and audible else [i for i, s in enumerate(a.get("channel_map") or []) if s]
-        if used:  # mapped mic channels -> summed to the center
-            expr = "+".join(f"c{i}" for i in used)
-            f.append(f"pan=stereo|c0={expr}|c1={expr}")
-        else:
-            f.append("aformat=channel_layouts=stereo")
-        f.append("aresample=48000")
-        f += _align_filters(p, a)
-        chains.append(f"[{k}:a]{','.join(f)}[a{k}]")
-    mix = "".join(f"[a{k}]" for k in range(len(tracks)))
+        for path, first in _parts(p, a, mapped, used):  # mapped mic channels -> summed to the center
+            k = len(chains)
+            args += ["-i", str(path)]
+            f = [first, "aresample=48000"] + _align_filters(p, a)
+            chains.append(f"[{k}:a]{','.join(f)}[a{k}]")
+    mix = "".join(f"[a{k}]" for k in range(len(chains)))
     from . import loudness
-    fc = ";".join(chains) + f";{mix}amix=inputs={len(tracks)}:normalize=0:duration=longest," \
+    fc = ";".join(chains) + f";{mix}amix=inputs={len(chains)}:normalize=0:duration=longest," \
                             f"{loudness.limiter(-1.0)},apad,atrim=0:{dur:.3f}[m]"  # summed mics: limit, don't clip
     media.run_ffmpeg(args + ["-filter_complex", fc, "-map", "[m]"] + codec + [str(out)], dur, progress)
 
@@ -140,18 +159,25 @@ def process_audio(p, progress=lambda x: None, clean=True, t0=0.0, t1=None, mix_o
     SR = 48000
     total = int((t1 - t0) * SR)
     streams = []
+    from . import vst
     for a in _tracks(p):
         mapped, used = _chans(a)
-        parts = [(f"pan=mono|c0=c{i}", sid) for i, sid in used] if mapped else \
-                [("aformat=channel_layouts=mono", f"trk:{a['id']}")]
-        for first, key in parts:
+        src = store.media_path(p, a)
+        parts = []
+        for i, sid in (used if mapped else [(-1, f"trk:{a['id']}")]):
+            w = vst.mic_fx(p, a, i)  # effects (VST) on this channel: its processed file
+            if w:
+                parts.append((w, media.fold_filter(w) if i < 0 else "pan=mono|c0=c0", sid))
+            else:
+                parts.append((src, f"pan=mono|c0=c{i}" if i >= 0 else media.fold_filter(src), sid))
+        for path, first, key in parts:
             f = [first]
             if clean and s.get("clean_hpf"):
                 f.append(f"highpass=f={int(s['clean_hpf'])}:poles=2")
             f.append(f"aresample={SR}")
             f += _align_filters(p, a)
             f.append(f"apad,atrim={t0:.4f}:{t1:.4f},asetpts=PTS-STARTPTS")
-            cmd = [media.ffbin(), "-v", "error", "-i", str(store.media_path(p, a)), "-vn", "-af", ",".join(f),
+            cmd = [media.ffbin(), "-v", "error", "-i", str(path), "-vn", "-af", ",".join(f),
                    "-ac", "1", "-ar", str(SR), "-f", "f32le", "-"]
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **media.NOWIN)
             nr = float(s.get("clean_nr") or 0) if clean else 0
@@ -230,6 +256,11 @@ def build_mix(p, progress=lambda x: None):
 
 
 def _build_mix(p, progress):
+    from . import vst
+    if not all_muted(p) and vst.mic_jobs(p):  # mics with effects (VST): render them first (cached)
+        vst.prepare_mics(p, lambda f: progress(f * 0.5))
+        prog0 = progress
+        progress = lambda f: prog0(0.5 + f * 0.5)
     dur = p["sync"]["duration"]
     cache = store.path(p["id"], "cache")
     mixwav = cache / "mix.wav"
@@ -257,6 +288,7 @@ def _build_mix(p, progress):
     media.run_ffmpeg(["-i", str(mixwav), "-c:a", "aac", "-b:a", "128k", str(cache / "mix.m4a")], dur,
                      lambda f: progress(0.9 + f * 0.1))
     store.update(p["id"], lambda q: q.update(mix_info={"clean": clean, "time": __import__("time").time()}))
+    vst.prune(store.load(p["id"]))
     return mixwav
 
 
@@ -374,7 +406,7 @@ def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progr
         _fonts.copy_to(fdir)  # fonts the user installed (Google Fonts / own files)
         assfile = f"subs_{tag}.ass"
         (cache / assfile).write_text(subtitles.to_ass(p, W, H, t0, t1, include_subs=subs_on), "utf-8")
-        fc.append(f"[{vlast}]ass={assfile}:fontsdir=fonts[vs]")  # the ass filter reads the file as written (the subtitles filter re-wraps lines)
+        fc.append(media.ass_layer(assfile, W, H, fps, D, vlast, "vs"))  # the ass filter reads the file as written (the subtitles filter re-wraps lines)
         vlast = "vs"
     nxt = len(in_idx)
     if audio:
@@ -417,7 +449,7 @@ def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progr
     post = ["-r", str(fps), "-movflags", "+faststart", str(out_path)]
     try:
         if preset == "ultrafast":  # an intermediate piece of the timeline render: fast and near lossless
-            media.run_ffmpeg(pre + ["-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-pix_fmt", "yuv420p"] + post,
+            media.run_ffmpeg(pre + ["-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-pix_fmt", "yuv420p"] + media.COLOR_ARGS + post,
                              D, progress, cwd=str(cache), cancel=cancel)
         else:
             media.encode(pre, post, s.get("render_speed") or "auto", crf, D, progress, cwd=str(cache), cancel=cancel)

@@ -87,14 +87,57 @@ def probe(path):
     return info
 
 
+_FOLD = {}
+
+
+def fold_filter(path):
+    """How to turn this file into one mono signal without losing it.
+
+    A plain downmix (L+R) cancels out when the channels are in opposite polarity (some recorders and phones
+    write R inverted), leaving near silence: sync then fails and the mix comes out empty. Returns an ffmpeg
+    filter: normal downmix, L-R for opposite polarity, or the loudest channel when the others are silent."""
+    import os
+    try:
+        key = (str(path), os.path.getmtime(path))
+    except OSError:
+        return "aformat=channel_layouts=mono"
+    if key in _FOLD:
+        return _FOLD[key]
+    out = "aformat=channel_layouts=mono"
+    try:
+        info = probe(path)
+        n = min(8, (info.get("audio") or {}).get("channels") or 1)
+        if n >= 2:
+            cmd = [ffbin(), "-v", "error", "-t", "300", "-i", str(path), "-vn", "-ac", str(n), "-ar", "8000", "-f", "f32le", "-"]
+            r = subprocess.run(cmd, capture_output=True, **NOWIN)
+            x = np.frombuffer(r.stdout, dtype=np.float32)
+            x = x[: len(x) // n * n].reshape(-1, n).astype(np.float64)
+            rms = np.sqrt((x ** 2).mean(0)) + 1e-12
+            mix = np.sqrt((x.mean(1) ** 2).mean())
+            if len(x) and mix < 0.35 * rms.max():
+                if n == 2 and np.corrcoef(x[:, 0], x[:, 1])[0, 1] < -0.5:
+                    out = "pan=mono|c0=0.5*c0-0.5*c1"
+                else:
+                    out = f"pan=mono|c0=c{int(np.argmax(rms))}"
+    except Exception as e:
+        print("fold_filter:", e)
+    _FOLD[key] = out
+    return out
+
+
 def read_audio(path, sr=8000, channels=1, start=None, dur=None):
-    """Decode audio into float32 numpy array (frames, channels) or (frames,) for mono."""
+    """Decode audio into float32 numpy array (frames, channels) or (frames,) for mono (folded safely)."""
     cmd = [ffbin(), "-v", "error"]
     if start:
         cmd += ["-ss", str(start)]
     if dur:
         cmd += ["-t", str(dur)]
-    cmd += ["-i", str(path), "-vn", "-ac", str(channels), "-ar", str(sr), "-f", "f32le", "-"]
+    cmd += ["-i", str(path), "-vn"]
+    if channels == 1:
+        fold = fold_filter(path)
+        if fold.startswith("pan"):
+            cmd += ["-af", fold]
+    cmd += ["-ac", str(channels), "-ar", str(sr), "-f", "f32le", "-"]
     out = subprocess.run(cmd, capture_output=True, **NOWIN)
     if out.returncode != 0:
         raise RuntimeError("שגיאה בפענוח אודיו: " + out.stderr.decode(errors="ignore")[-300:])
@@ -157,8 +200,64 @@ _hw = {}
 import threading as _th
 _hw_lock = _th.Lock()
 
+# Colour: the browser (and YouTube, players) show HD video with the BT.709 matrix. ffmpeg turns RGB pictures
+# (subtitles and cards, logo, images) into YUV with BT.601 unless told otherwise, which shifts saturated colours
+# (lime came out a glowing green). RGB layers are converted explicitly, everything is tagged BT.709.
+# The layer is left untagged like the video under it, so no filter converts either of them again; an RGBA layer
+# on the overlay filter also made it convert the whole picture through RGB, which shifted the camera colours.
+RGB709 = "scale=out_color_matrix=bt709:out_range=tv,format=yuva420p,setparams=colorspace=unknown:color_primaries=unknown:color_trc=unknown:range=unknown"
+YUVA = "format=yuva420p"  # a video layer (already YUV): keep its numbers, just add alpha
+COLOR_ARGS = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]
+
+
+_ASSFIX = {}
+
+
+def ass_alpha_fix():
+    """Some ffmpeg builds draw ASS on a transparent layer with alpha squared and the colour premultiplied
+    (a 75 % box came out 56 %). Measured once on this ffmpeg with a tiny drawing; returns the filters that
+    undo it ("" when the build gets it right)."""
+    if "v" in _ASSFIX:
+        return _ASSFIX["v"]
+    fix = ""
+    try:
+        import tempfile
+        d = tempfile.mkdtemp(prefix="psass")
+        p = os.path.join(d, "t.ass")
+        with open(p, "w", encoding="utf-8") as f:
+            f.write("[Script Info]\nScriptType: v4.00+\nPlayResX: 64\nPlayResY: 64\n\n[V4+ Styles]\n"
+                    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, "
+                    "Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, "
+                    "MarginR, MarginV, Encoding\nStyle: D,Arial,20,&H40FFFFFF,&H40FFFFFF,&H40FFFFFF,&H40FFFFFF,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1\n\n"
+                    "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
+                    "Dialogue: 0,0:00:00.00,0:00:05.00,D,,0,0,0,,{\\p1\\pos(0,0)}m 0 0 l 64 0 64 64 0 64{\\p0}\n")
+        r = subprocess.run([ffbin(), "-v", "error", "-f", "lavfi", "-i", "color=c=black@0:s=64x64:d=0.1,format=rgba",
+                            "-vf", "ass=t.ass:alpha=1", "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"],
+                           capture_output=True, cwd=d, timeout=30, **NOWIN)
+        px = np.frombuffer(r.stdout, dtype=np.uint8).reshape(-1, 4)
+        if len(px):
+            a = int(px[len(px) // 2 + 32][3])  # 191 = right, about 143 = squared
+            if 120 < a < 170:
+                fix = ",lutrgb=a='sqrt(val/255)*255',unpremultiply=inplace=1"
+        shutil.rmtree(d, ignore_errors=True)
+    except Exception as e:
+        print("ass_alpha_fix:", e)
+    _ASSFIX["v"] = fix
+    return fix
+
+
+def ass_layer(assfile, W, H, fps, D, base, out):
+    """Filter chain: subtitles / cards from an ASS file drawn on a transparent RGBA layer, converted to YUV
+    with BT.709 and laid over [base]. (Drawing straight onto the YUV video used BT.601 colours.)"""
+    return (f"color=c=black@0:s={W}x{H}:r={fps}:d={D + 0.5:.4f},format=rgba,ass={assfile}:fontsdir=fonts:alpha=1{ass_alpha_fix()},"
+            f"{RGB709}[{out}_l];[{base}][{out}_l]overlay=0:0:eof_action=pass:format=auto[{out}]")
+
 
 def hw_args(name, crf=19, speed="auto"):
+    return _hw_args(name, crf, speed) + COLOR_ARGS
+
+
+def _hw_args(name, crf=19, speed="auto"):
     q = int(crf) + 2  # hardware quality scales run a little "hotter" than x264 crf for the same look
     fast = speed == "fast"
     if name == "h264_nvenc":
@@ -213,7 +312,7 @@ def venc(speed="auto", crf=19):
         if hw:
             return hw_args(hw, crf, speed or "auto")
     preset = {"fast": "ultrafast", "best": "medium"}.get(speed, "veryfast")
-    return ["-c:v", "libx264", "-preset", preset, "-crf", str(crf + (1 if speed == "fast" else 0)), "-pix_fmt", "yuv420p"]
+    return ["-c:v", "libx264", "-preset", preset, "-crf", str(crf + (1 if speed == "fast" else 0)), "-pix_fmt", "yuv420p"] + COLOR_ARGS
 
 
 def encode(pre, post, speed="auto", crf=19, duration=None, progress=None, cwd=None, cancel=None):
