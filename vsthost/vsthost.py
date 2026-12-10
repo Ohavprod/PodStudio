@@ -14,7 +14,7 @@ Public License as published by the Free Software Foundation, either version 3 of
 any later version. It uses pedalboard (https://github.com/spotify/pedalboard, GPL v3). This program is distributed
 WITHOUT ANY WARRANTY; see the GNU General Public License (LICENSE.txt next to this file) for details.
 """
-import base64, json, subprocess, sys, threading, time
+import base64, json, os, subprocess, sys, threading, time
 from pathlib import Path
 
 VERSION = "1.1"
@@ -133,7 +133,13 @@ class Vst2Plugin:
         C = T["C"]
         if _V2_CB is None:
             _V2_CB = T["master"](_v2_master)
+        path = os.path.abspath(path)
         try:
+            if sys.platform == "win32":
+                try:  # libraries the plugin ships next to itself
+                    self._dlldir = os.add_dll_directory(os.path.dirname(path))
+                except OSError:
+                    pass
             self.lib = C.WinDLL(path) if sys.platform == "win32" else C.CDLL(path)
         except OSError as e:
             raise RuntimeError(f"הקובץ לא נטען ({e}). אולי זה פלאגין של 32 ביט")
@@ -283,6 +289,18 @@ def _win32_editor(pl, close_event):
     u32.CreateWindowExW.argtypes = [W.DWORD, W.LPCWSTR, W.LPCWSTR, W.DWORD, C.c_int, C.c_int, C.c_int, C.c_int,
                                     W.HWND, W.HMENU, W.HINSTANCE, W.LPVOID]
     k32.GetModuleHandleW.restype = W.HMODULE
+    k32.GetModuleHandleW.argtypes = [W.LPCWSTR]
+    # 64-bit handles: every call needs its argument types, or ctypes passes them as 32-bit ints
+    for name, res, args in (
+            ("ShowWindow", W.BOOL, [W.HWND, C.c_int]), ("SetForegroundWindow", W.BOOL, [W.HWND]),
+            ("SetWindowPos", W.BOOL, [W.HWND, W.HWND, C.c_int, C.c_int, C.c_int, C.c_int, W.UINT]),
+            ("PeekMessageW", W.BOOL, [C.c_void_p, W.HWND, W.UINT, W.UINT, W.UINT]),
+            ("TranslateMessage", W.BOOL, [C.c_void_p]), ("DispatchMessageW", LRESULT, [C.c_void_p]),
+            ("DestroyWindow", W.BOOL, [W.HWND]), ("UnregisterClassW", W.BOOL, [W.LPCWSTR, W.HINSTANCE]),
+            ("RegisterClassW", W.ATOM, [C.c_void_p]), ("LoadCursorW", W.HANDLE, [W.HINSTANCE, C.c_void_p]),
+            ("AdjustWindowRectEx", W.BOOL, [C.c_void_p, W.DWORD, W.BOOL, W.DWORD])):
+        fn = getattr(u32, name)
+        fn.restype, fn.argtypes = res, args
 
     class WNDCLASSW(C.Structure):
         _fields_ = [("style", W.UINT), ("lpfnWndProc", WNDPROC), ("cbClsExtra", C.c_int), ("cbWndExtra", C.c_int),
@@ -330,7 +348,7 @@ def _win32_editor(pl, close_event):
         pl.on_resize(w2, h2)
     u32.ShowWindow(hwnd, 5)
     u32.SetForegroundWindow(hwnd)
-    u32.SetWindowPos(hwnd, W.HWND(-2), 0, 0, 0, 0, 0x0001 | 0x0002)   # not topmost any more, just in front
+    u32.SetWindowPos(hwnd, W.HWND(-2 & (2 ** (8 * C.sizeof(C.c_void_p)) - 1)), 0, 0, 0, 0, 0x0001 | 0x0002)   # not topmost any more, just in front
     msg = W.MSG()
     try:
         while state["open"] and not (close_event and close_event.is_set()):
@@ -548,6 +566,11 @@ def main(argv):
     """PodStudioVST <cmd> <job.json>  |  PodStudioVST version  |  PodStudioVST --script newer/vsthost.py <cmd> ...
     --script: the installed app runs a newer copy of this file, downloaded with the app's code updates, inside
     this program (same libraries)."""
+    for st in (sys.stdout, sys.stderr):  # messages are Hebrew; PodStudio reads them as UTF-8
+        try:
+            st.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     if len(argv) > 2 and argv[0] == "--script" and Path(argv[1]).is_file():
         import runpy
         sys.argv = [argv[1]] + argv[2:]

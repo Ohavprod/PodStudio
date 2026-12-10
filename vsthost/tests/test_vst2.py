@@ -10,7 +10,7 @@ import soundfile as sf
 
 HERE = Path(__file__).resolve().parent
 HOST = HERE.parent / "vsthost.py"
-plug = sys.argv[1]
+plug = os.path.abspath(sys.argv[1])
 try:  # CI: ffmpeg from the static_ffmpeg package
     import static_ffmpeg
     static_ffmpeg.add_paths()
@@ -23,8 +23,9 @@ tmp = Path(tempfile.mkdtemp())
 def run(cmd, job, timeout=60):
     jf = tmp / f"{cmd}.json"
     jf.write_text(json.dumps(job), "utf-8")
-    r = subprocess.run([sys.executable, str(HOST), cmd, str(jf)], capture_output=True, text=True, timeout=timeout)
-    print(cmd, "->", r.returncode, (r.stdout + r.stderr).strip()[-400:])
+    r = subprocess.run([sys.executable, str(HOST), cmd, str(jf)], capture_output=True, text=True, timeout=timeout,
+                       encoding="utf-8", errors="replace")
+    print(cmd, "->", r.returncode, (r.stdout + r.stderr).strip()[-400:].encode("ascii", "backslashreplace").decode())
     assert r.returncode == 0, cmd
 
 
