@@ -284,6 +284,7 @@ def probe(path):
         return {"error": "רכיב ה-VST לא מותקן. מעדכנים את PodStudio (או מריצים שוב את install.bat)"}
     out = Path(tempfile.mkstemp(suffix=".json")[1])
     job = _job_file({"path": path, "out": str(out)})
+    cmd = None
     try:
         cmd, cwd = _helper("probe", job)
         from . import media
@@ -296,6 +297,10 @@ def probe(path):
         return res
     except subprocess.TimeoutExpired:
         return {"error": "הפלאגין לא הגיב (טעינה ארוכה מדי)"}
+    except OSError as e:  # the host program couldn't start: missing, or blocked by an antivirus
+        print("vst host:", cmd, e)
+        return {"error": f"לא הצלחתי להפעיל את רכיב ה-VST (PodStudioVST.exe): {e}. "
+                         "אם יש אנטי-וירוס, בודקים שהוא לא חסם או העביר להסגר את הקובץ"}
     finally:
         job.unlink(missing_ok=True); out.unlink(missing_ok=True)
 

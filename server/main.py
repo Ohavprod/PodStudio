@@ -1825,6 +1825,13 @@ def rec_close():
 
 
 # ---------------- static ----------------
+@app.exception_handler(Exception)
+async def _any_error(request: Request, exc: Exception):
+    """An unexpected error: log the traceback and show its text, not just "Internal Server Error"."""
+    traceback.print_exception(type(exc), exc, exc.__traceback__)
+    return JSONResponse({"detail": f"{type(exc).__name__}: {exc}"}, status_code=500)
+
+
 @app.middleware("http")
 async def no_cache_ui(request, call_next):
     """The UI files change with every update - never let the browser keep an old copy."""
