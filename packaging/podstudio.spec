@@ -19,7 +19,21 @@ for f in (ROOT / "server").glob("*.py"):
             imports.add(node.module)
 imports = {m for m in imports if m.split(".")[0] not in ("server", "static_ffmpeg")}
 
-hidden = sorted(imports) + ["tkinter", "tkinter.filedialog"]
+hidden = sorted(imports) + ["tkinter", "tkinter.filedialog", "livecode"]
+# newer app code can arrive from GitHub without a new EXE (packaging/livecode.py); it may use parts of Python's
+# standard library that the code this EXE was built from did not, so bring the commonly useful ones along
+hidden += ["ctypes", "ctypes.wintypes", "ctypes.util", "importlib.util", "importlib.metadata", "runpy", "sqlite3", "csv",
+           "zipfile", "tarfile", "gzip", "bz2", "lzma", "wave", "struct", "queue", "socket", "ssl", "http.client",
+           "http.server", "email", "email.mime.text", "email.mime.multipart", "base64", "hashlib", "hmac", "secrets",
+           "statistics", "fractions", "decimal", "colorsys", "difflib", "textwrap", "unicodedata", "html",
+           "html.parser", "xml.etree.ElementTree", "xml.dom.minidom", "shlex", "glob", "fnmatch", "bisect", "heapq",
+           "itertools", "functools", "dataclasses", "enum", "typing", "asyncio", "concurrent.futures",
+           "multiprocessing", "platform", "locale", "mimetypes", "webbrowser", "urllib.parse", "urllib.request",
+           "urllib.error", "copy", "pprint", "string", "calendar", "zoneinfo", "logging", "logging.handlers",
+           "argparse", "configparser", "pickle", "array", "codecs", "contextlib", "weakref", "inspect", "ast",
+           "signal", "selectors", "socketserver", "winreg", "uuid", "tempfile", "traceback", "plistlib", "graphlib",
+           "filecmp", "shutil", "stat", "numbers", "math", "cmath", "random", "operator", "collections.abc"]
+hidden = [m for m in hidden if not (m == "winreg" and not WIN)]
 for pkg in ("uvicorn", "fastapi", "starlette", "anyio", "multipart", "python_multipart", "h11",
             "faster_whisper", "ctranslate2", "av", "sounddevice", "soundfile", "fontTools.ttLib", "tokenizers",
             "huggingface_hub", "onnxruntime", "scipy.signal", "scipy.ndimage", "email.mime"):

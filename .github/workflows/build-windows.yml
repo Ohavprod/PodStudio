@@ -1,14 +1,10 @@
 name: Build Windows installer
-# Builds PodStudio-Setup.exe and publishes it when VERSION on main has no release yet. Started after each
-# auto-merge (auto=true: skipped if a release went out in the last 12 hours, to save Actions minutes), every
-# night as a catch-up, and by hand any time (Actions > Run workflow, or the API dispatch). It publishes it as a release of the public downloads
-# repo (needs the RELEASES_TOKEN secret: a token with write access to that repo). The installed app updates
-# itself from those releases.
+# Builds PodStudio-Setup.exe and publishes it when VERSION on main has no release yet. Runs ONLY when started by
+# hand (Actions > Run workflow, or the API dispatch): day-to-day changes reach the installed app as code updates
+# from main (packaging/livecode.py), without an installer. An installer is needed when requirements.txt or the
+# PyInstaller specs change, and for the final version. It publishes it as a release of the public downloads
+# repo (needs the RELEASES_TOKEN secret: a token with write access to that repo).
 on:
-  schedule:
-    - cron: "0 1 * * *"   # 03:00 Israel time
-  pull_request:
-    paths: ["packaging/**", "requirements.txt"]   # test builds only when the packaging itself changes
   workflow_dispatch:
     inputs:
       auto:

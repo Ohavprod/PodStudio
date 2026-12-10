@@ -12,7 +12,7 @@ Switch off: PODSTUDIO_LIVE_WEB=0, or LIVE_WEB = False below. A private repo answ
 import hashlib, json, os, shutil, threading, time, urllib.error, urllib.request
 from pathlib import Path
 
-from .appdirs import ROOT, LOCAL, FROZEN
+from .appdirs import ROOT, LOCAL, FROZEN, CODE
 
 LIVE_WEB = True
 REPO = os.environ.get("PODSTUDIO_REPO", "Ohavprod/PodStudio")
@@ -27,6 +27,8 @@ rev = None                 # web tree sha now being served (None = the built-in 
 
 
 def enabled():
+    if CODE != ROOT:  # the whole app's code comes from GitHub already (packaging/livecode.py), screens included
+        return False
     return FROZEN and LIVE_WEB and os.environ.get("PODSTUDIO_LIVE_WEB", "1") != "0" and built() is not None
 
 
@@ -51,6 +53,9 @@ def _valid(d):
 def web_dir():
     """The folder to serve the UI from: the newest valid downloaded screens, else the built-in ones."""
     global rev
+    if CODE != ROOT and (CODE / "web" / "index.html").is_file():
+        rev = None
+        return CODE / "web"
     if enabled():
         try:
             cur = (LIVE / "current").read_text("utf-8").strip()

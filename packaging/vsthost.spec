@@ -5,7 +5,8 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_submodules, collect_data_files, collect_dynamic_libs
 
 ROOT = Path(SPECPATH).parent
-hidden = ["numpy", "soundfile", "sounddevice"]
+hidden = ["numpy", "soundfile", "sounddevice", "ctypes", "ctypes.wintypes", "runpy", "struct", "base64",
+          "concurrent.futures", "importlib.util"]  # VST2 (ctypes) and newer host scripts from GitHub (--script)
 for pkg in ("pedalboard", "pedalboard_native"):
     try:
         hidden += collect_submodules(pkg)

@@ -1,0 +1,22 @@
+name: VST host test
+# Runs the VST host (vsthost/vsthost.py) against a tiny test VST2 plugin on Windows: probe, offline render,
+# saved settings and the plugin window. No installer is built.
+on:
+  pull_request:
+    paths: ["vsthost/**", ".github/workflows/vst-host-test.yml"]
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install
+        run: python -m pip install numpy soundfile sounddevice pedalboard static-ffmpeg
+      - name: Build the test plugin
+        run: clang -O2 -shared -o testgain.dll vsthost/tests/testgain.c -luser32
+      - name: Test
+        run: python vsthost/tests/test_vst2.py testgain.dll

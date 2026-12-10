@@ -12,7 +12,7 @@
 בתמלול הראשון יורד המודל העברי של ivrit.ai (כ-1.6GB). אחרי זה הוא עובד גם בלי אינטרנט.
 
 ## עדכונים וקבצי פרויקט
-- **עדכון אוטומטי:** בכל הפעלה התוכנה בודקת ב-GitHub ‏(Ohavprod/PodStudio) אם יש גרסה חדשה ומתעדכנת לבד. כשהיא כבר פתוחה, מופיע למעלה כפתור "עדכון זמין".
+- **עדכון אוטומטי:** בכל הפעלה התוכנה בודקת ב-GitHub ‏(Ohavprod/PodStudio) אם יש גרסה חדשה ומתעדכנת לבד. כשהיא כבר פתוחה, מופיע למעלה כפתור "עדכון זמין". בתוכנה המותקנת הקוד החדש יורד ישר מ-GitHub, בלי קובץ התקנה; התקנה מלאה נבנית רק כשמשתנים הרכיבים (requirements.txt או קבצי ה-spec).
 - **קבצי ‎.pod:** "שמור כקובץ ‎.pod" שומר את כל העריכה בקובץ קטן. הוא נשמר מחדש אוטומטית בכל שינוי. לחיצה כפולה עליו פותחת את הפרויקט (Ctrl+O פותח, Ctrl+S שומר). המדיה לא נכנסת לקובץ. כדאי לשמור את ה-‎.pod באותה תיקייה עם הצילומים, וכך אפשר להעביר את התיקייה כולה למחשב אחר.
 
 ## זרימת עבודה
@@ -54,7 +54,7 @@
 
 **אפקטים:** בפאנל הקליף, "אפקטים": מראה מוכן בלחיצה או סליידר לכל אפקט.
 
-**אפקטים מהמחשב (VST3):** כפתור האפקטים (שלושה סליידרים) בכותרת של מיקרופון או של ערוץ אודיו פותח שרשרת אפקטים מתוך הפלאגינים שמותקנים במחשב (UAD, FabFilter, Waves וכו'). "הגדרות" פותח את החלון של הפלאגין, ו"האזנה עם האפקטים" מנגן את הערוץ דרכם בזמן שמכוונים. ההגדרות נשמרות כשסוגרים את החלון, והאפקטים נכנסים לתצוגה ולייצוא. רק VST3 (ובמק גם AU), לא VST2.
+**אפקטים מהמחשב (VST3):** כפתור האפקטים (שלושה סליידרים) בכותרת של מיקרופון או של ערוץ אודיו פותח שרשרת אפקטים מתוך הפלאגינים שמותקנים במחשב (UAD, FabFilter, Waves וכו'). "הגדרות" פותח את החלון של הפלאגין, ו"האזנה עם האפקטים" מנגן את הערוץ דרכם בזמן שמכוונים. ההגדרות נשמרות כשסוגרים את החלון, והאפקטים נכנסים לתצוגה ולייצוא. עובד עם VST3 ועם VST2 (‎.dll של 64 ביט), ובמק גם AU.
 
 **עריכה מהירה:** Shift+קליק או גרירת מלבן בוחרים כמה קליפים; Ctrl+C/V/D מעתיקים, מדביקים ומשכפלים; M מוסיף סמן; N מדליק/מכבה הצמדה; חצים למעלה/למטה קופצים בין חיתוכים וסמנים.
 
@@ -85,7 +85,11 @@ user's PC), ffmpeg is included (GPL, as a separate program, licence in `ffmpeg/`
 Hebrew installer with a desktop shortcut and the `.pod` file type. GitHub Actions
 (`.github/workflows/build-windows.yml`) builds it on every push to main and, when VERSION is new, publishes it
 to the public downloads repo, which the installed app checks for updates.
-Wizard images: `python tools/make_installer_art.py`.
+Wizard images: `python tools/make_installer_art.py`. The installer is built only on request (Actions > Build Windows
+installer > Run workflow). Between installers, the installed app runs newer code from main: `packaging/livecode.py`
+downloads server/, web/ and vsthost/ at start (verified against their git hashes) when requirements.txt and the
+PyInstaller specs are still the ones the EXE was built from (`build/tree.json`), and the entry runs it instead of the
+compiled copy. Code that fails to import is skipped and the built-in code runs.
 
 VST plugins run in a separate program, `vsthost/vsthost.py` (GPL v3, like the pedalboard library it uses), built
 by `packaging/vsthost.spec` into `vst/PodStudioVST.exe` next to the app and shipped with its source and licence.
