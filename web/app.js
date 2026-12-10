@@ -291,17 +291,38 @@ function go(tab) { const pid = S.p?.id || S.lastPid; if (pid) location.hash = `#
 const MODES = [['podcast', 'פודקאסט', 'כמה מצלמות ומיקרופונים. העריכה האוטומטית מזהה מי מדבר וחותכת בין המצלמות', 'mic'],
   ['general', 'סרטון רגיל', 'סרטון אחד (אפשר גם עם קובץ סאונד חיצוני). העריכה האוטומטית מסנכרנת את הסאונד, מתמללת ומוסיפה כתוביות', 'film']];
 const isGeneral = p => p?.settings?.mode === 'general';
+const TARGETS = [
+  ['tiktok', 'טיקטוק', 'tt', [['tiktok', 'סרטון', '9:16', 'tiktok']]],
+  ['ig', 'אינסטגרם', 'ig', [['ig_reel', 'ריל', '9:16', 'reels'], ['ig_sq', 'ריבוע', '1:1', 'sq'], ['ig_feed', 'פיד', '4:5', 'igfeed'], ['ig_wide', 'רוחב', '16:9', null]]],
+  ['fb', 'פייסבוק', 'fb', [['fb_reel', 'ריל', '9:16', 'reels'], ['fb_sq', 'ריבוע', '1:1', 'sq'], ['fb_wide', 'רוחב', '16:9', null]]],
+  ['yt', 'יוטיוב', 'yt', [['yt', 'סרטון', '16:9', 'yt'], ['yt_short', 'שורטס', '9:16', 'shorts']]],
+];
+const TGT = Object.fromEntries(TARGETS.flatMap(([g, gn, ico, L]) => L.map(([id, n, f, pre]) => [id, { id, name: `${gn} ${n}`, short: n, fmt: f, pre, ico, group: gn }])));
+const arBox = f => { const [w, h] = f.split(':').map(Number), k = 16 / Math.max(w, h); return `<i class="arb" style="width:${Math.round(w * k)}px;height:${Math.round(h * k)}px"></i>`; };
+function targetCards(cur) {
+  return `<div class="tgts">${TARGETS.map(([g, gn, ico, L]) => `<div class="tgg"><div class="tgh">${PRE_ICO[ico]}<b>${gn}</b></div><div class="tgl">${L.map(([id, n, f]) => `<button type="button" class="tgt ${id === cur ? 'on' : ''}" data-tgt="${id}">${arBox(f)}<span>${n}</span><small dir="ltr">${f}</small></button>`).join('')}</div></div>`).join('')}
+    <div class="tgg"><div class="tgh"><b>אחר</b></div><div class="tgl"><button type="button" class="tgt ${!cur ? 'on' : ''}" data-tgt=""><i class="arb free"></i><span>חופשי</span><small>בוחרים פורמט לבד</small></button></div></div></div>`;
+}
+async function setTarget(id) {
+  const p = S.p, t = TGT[id]; if (!p) return;
+  const upd = { target: id || null }; if (t) upd.format = t.fmt;
+  Object.assign(p.settings, upd); await api('/api/projects/' + p.id, 'PATCH', { settings: upd });
+  if (t) toast(`${t.name}: פורמט ${t.fmt}. בייצוא ההגדרות של ${t.group} ייבחרו מראש`, 4500);
+}
 function modeCards(cur) { return `<div class="modec">${MODES.map(([k, t, d, ic]) => `<button type="button" class="mcard ${k === cur ? 'on' : ''}" data-mode="${k}">${ICON[ic]}<b>${t}</b><span>${d}</span></button>`).join('')}</div>`; }
 function newProject() {
   const bg = document.createElement('div'); bg.className = 'modalbg';
   bg.innerHTML = `<div class="modal newpm"><div class="mh">פרויקט חדש</div><div class="mb"><label class="dim">שם</label><input type="text" value="פרק חדש">
-    <label class="dim" style="margin-top:12px;display:block">מה עורכים?</label>${modeCards('podcast')}<div class="dim" style="font-size:calc(11.5px*var(--fk));margin-top:6px">אפשר לשנות אחר כך בלשונית מדיה</div></div>
+    <label class="dim" style="margin-top:12px;display:block">מה עורכים?</label>${modeCards('podcast')}
+    <label class="dim" style="margin-top:14px;display:block">לאן זה הולך?</label>${targetCards('')}<div class="dim" style="font-size:calc(11.5px*var(--fk));margin-top:6px">אפשר לשנות את שניהם אחר כך בלשונית מדיה</div></div>
     <div class="mf"><button class="btn" data-c>ביטול</button><button class="btn pri" data-o>צור</button></div></div>`;
   document.body.appendChild(bg);
-  let mode = 'podcast'; const inp = $('input', bg); inp.focus(); inp.select();
+  let mode = 'podcast', tgt = ''; const inp = $('input', bg); inp.focus(); inp.select();
+  $$('.tgt', bg).forEach(b => b.onclick = () => { tgt = b.dataset.tgt; $$('.tgt', bg).forEach(x => x.classList.toggle('on', x === b)); });
   $$('.mcard', bg).forEach(b => b.onclick = () => { mode = b.dataset.mode; $$('.mcard', bg).forEach(x => x.classList.toggle('on', x === b)); });
   const close = () => bg.remove();
-  const ok = async () => { const name = inp.value.trim() || 'פרויקט חדש'; close(); const p = await api('/api/projects', 'POST', { name }); if (mode !== 'podcast') await api('/api/projects/' + p.id, 'PATCH', { settings: { mode, format: '16:9' } }); location.hash = `#/p/${p.id}/media`; };
+  const ok = async () => { const name = inp.value.trim() || 'פרויקט חדש'; close(); const p = await api('/api/projects', 'POST', { name }); const set = {}; if (mode !== 'podcast') Object.assign(set, { mode, format: '16:9' }); if (TGT[tgt]) Object.assign(set, { target: tgt, format: TGT[tgt].fmt });
+    if (Object.keys(set).length) await api('/api/projects/' + p.id, 'PATCH', { settings: set }); location.hash = `#/p/${p.id}/media`; };
   $('[data-o]', bg).onclick = ok; $('[data-c]', bg).onclick = close;
   bg.onkeydown = e => { if (e.key === 'Enter') ok(); if (e.key === 'Escape') close(); };
   bg.onmousedown = e => { if (e.target === bg) close(); };
@@ -652,7 +673,7 @@ function mediaTab() {
   const p = S.p;
   const spkOpts = (sel, wide) => `<option value="">—</option>` + p.speakers.map(s => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(s.name)}</option>`).join('') + (wide ? `<option value="wide" ${sel === 'wide' ? 'selected' : ''}>שוט רחב</option>` : '');
   $('#tab').innerHTML = `<div style="flex:1;display:grid;grid-template-rows:auto var(--gap) 1fr var(--gap) auto;min-height:0">
-    <div class="panel"><div class="ph"><span class="t">סוג הפרויקט</span><div class="segc" id="pmode" style="width:230px">${MODES.map(([k, t, d, ic]) => `<button data-pm="${k}" class="${(p.settings.mode || 'podcast') === k ? 'on' : ''}" title="${d}">${ICON[ic]} ${t}</button>`).join('')}</div>
+    <div class="panel"><div class="ph"><span class="t">סוג הפרויקט</span><div class="segc" id="pmode" style="width:230px">${MODES.map(([k, t, d, ic]) => `<button data-pm="${k}" class="${(p.settings.mode || 'podcast') === k ? 'on' : ''}" title="${d}">${ICON[ic]} ${t}</button>`).join('')}</div><select id="ptgt" title="לאן הסרטון הולך: קובע את הפורמט ואת הגדרות הייצוא" style="height:28px;margin-inline-start:10px"><option value="">יעד: חופשי</option>${TARGETS.map(([g, gn, ico, L]) => `<optgroup label="${gn}">${L.map(([id, n, f]) => `<option value="${id}" ${p.settings.target === id ? 'selected' : ''}>${gn} · ${n} (${f})</option>`).join('')}</optgroup>`).join('')}</select>
       ${isGeneral(p) ? `<span class="dim" style="font-weight:400">מייבאים סרטון (ואם יש, קובץ סאונד חיצוני) ולוחצים "עריכה אוטומטית": סנכרון, תמלול וכתוביות</span></div>` : `<span class="t" style="margin-inline-start:14px">משתתפים</span><span class="dim" style="font-weight:400">הצבע הוא צבע הכתוביות של כל דובר</span></div>`}
       <div style="padding:8px 10px" ${isGeneral(p) ? 'hidden' : ''}><div class="chips" id="spks">${p.speakers.map((s, i) => `<div class="chip"><input type="color" value="${s.color}" data-i="${i}" data-k="color"><input type="text" value="${esc(s.name)}" data-i="${i}" data-k="name">${p.speakers.length > 1 ? `<button class="btn sm ico ghost" data-rm="${i}" title="הסר">${ICON.x}</button>` : ''}</div>`).join('')}
         <button class="btn sm ghost" id="addSpk">${ICON.plus} דובר</button></div></div></div>
@@ -682,6 +703,7 @@ function mediaTab() {
   </div><input type="file" id="fpick" multiple hidden>`;
 
   $$('[data-pm]').forEach(b => b.onclick = () => setMode(b.dataset.pm));
+  $('#ptgt').onchange = e => setTarget(e.target.value);
   $$('#spks input').forEach(inp => inp.onchange = () => { p.speakers[+inp.dataset.i][inp.dataset.k] = inp.value; saveP({ speakers: p.speakers }); });
   $$('[data-rm]').forEach(b => b.onclick = () => { p.speakers.splice(+b.dataset.rm, 1); api('/api/projects/' + p.id, 'PATCH', { speakers: p.speakers }).then(mediaTab); });
   $('#addSpk').onclick = () => {
@@ -5085,7 +5107,7 @@ async function exportTab() {
   const [ex, yt, enc] = await Promise.all([api(`/api/projects/${p.id}/exports`), api('/api/youtube').catch(() => ({})), api('/api/encoder').catch(() => ({}))]);
   const HWN = { h264_nvenc: 'NVIDIA', h264_qsv: 'Intel', h264_amf: 'AMD', h264_videotoolbox: 'Apple' }[enc.hw];
   const hasRange = S.inT != null || S.outT != null;
-  const st = { format: set.format, short: 1080, range: hasRange ? 'io' : 'all', pre: null };
+  const st = { format: set.format, short: 1080, range: hasRange ? 'io' : 'all', pre: null }, tgtPre = TGT[set.target]?.pre;
   const nCh = (p.chapters || []).length;
   $('#tab').innerHTML = `<div class="dgrid">
     <div class="panel"><div class="ph"><span class="t">הגדרות רינדור</span></div><div class="pb" style="padding:12px">
@@ -5173,6 +5195,7 @@ async function exportTab() {
     refresh();
   });
   bindSettings();
+  if (tgtPre) $(`#pres [data-pre="${tgtPre}"]`)?.click();  // the project's target (media tab) picks its preset
   $('#xgo').onclick = async () => {
     const body = { speed: set.render_speed || 'auto', format: st.format, short: st.short, subs: $('#xsubs').checked, srt: $('#xsrt').checked, intro: $('#xintro').checked, chapters: $('#xch').checked, name: $('#xname').value };
     if (st.pre) body.name += ' – ' + PRESETS.find(o => o.id === st.pre).name;
