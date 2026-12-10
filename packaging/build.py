@@ -152,7 +152,7 @@ def bundle_vst():
     import importlib.metadata as md
     lic = [f for f in (md.files("pedalboard") or []) if f.name.upper().startswith(("LICENSE", "COPYING"))]
     if lic:
-        (dst / "LICENSE.txt").write_text(lic[0].read_text("utf-8", errors="replace"), "utf-8")
+        (dst / "LICENSE.txt").write_text(Path(lic[0].locate()).read_text("utf-8", errors="replace"), "utf-8")
     (dst / "SOURCE.txt").write_text(
         "PodStudioVST is a separate program that runs VST3 plugins for PodStudio. It is licensed under the GNU GPL\n"
         "v3 (LICENSE.txt). Its full source is vsthost.py in this folder. It uses pedalboard " + md.version("pedalboard")
