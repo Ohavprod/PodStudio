@@ -266,7 +266,7 @@ def _build_mix(p, progress):
     mixwav = cache / "mix.wav"
     clean = bool(p["settings"].get("clean_on"))
     if all_muted(p):  # the user muted every mic: the podcast is silent (their choice)
-        (cache / "mix_raw.m4a").unlink(missing_ok=True)
+        store.unlink((cache / "mix_raw.m4a"))
         media.run_ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{dur:.3f}", "-c:a", "pcm_s16le",
                           str(mixwav)], dur, lambda f: progress(f * 0.8))
     elif clean:
@@ -279,9 +279,9 @@ def _build_mix(p, progress):
             media.run_ffmpeg(["-i", str(fl), "-af", loudness.limiter(-1.0), "-c:a", "pcm_s16le", str(mixwav)], dur,
                              lambda f: progress(0.7 + f * 0.1))
         finally:
-            fl.unlink(missing_ok=True)
+            store.unlink(fl)
     else:
-        (cache / "mix_raw.m4a").unlink(missing_ok=True)
+        store.unlink((cache / "mix_raw.m4a"))
         _raw_mix(p, mixwav, ["-c:a", "pcm_s16le"], lambda f: progress(f * 0.8))
     media.run_ffmpeg(["-i", str(mixwav), "-ac", "1", "-ar", "16000", str(cache / "mix16k.wav")], dur,
                      lambda f: progress(0.8 + f * 0.1))
@@ -455,5 +455,5 @@ def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progr
             media.encode(pre, post, s.get("render_speed") or "auto", crf, D, progress, cwd=str(cache), cancel=cancel)
     finally:  # the render's own script files: they piled up in the cache by the hundred
         for f in (script, f"cmd_{tag}.txt", f"subs_{tag}.ass"):
-            (cache / f).unlink(missing_ok=True)
+            store.unlink((cache / f))
     return out_path

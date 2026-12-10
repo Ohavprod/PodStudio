@@ -7,6 +7,69 @@ PROJECTS = BASE / "projects"
 PROJECTS.mkdir(parents=True, exist_ok=True)
 _lock = threading.RLock()
 
+# ---- deleting files on Windows ----
+# A file that another program still has open (ffmpeg making a preview, the video player, an antivirus scan)
+# can't be deleted on Windows (WinError 32). Such a file is remembered and deleted later, so the action
+# that asked for the delete still succeeds.
+_LATER = BASE / ".delete-later.txt"
+_later_lk = threading.Lock()
+_later_thread = None
+
+
+def unlink(f):
+    """Delete `f` now if possible, else later. True when it is gone now."""
+    f = Path(f)
+    try:
+        f.unlink(missing_ok=True)
+        return True
+    except OSError:
+        pass
+    with _later_lk:
+        try:
+            old = set(_LATER.read_text("utf-8").splitlines()) if _LATER.exists() else set()
+            old.add(str(f))
+            _LATER.write_text("\n".join(sorted(old)), "utf-8")
+        except OSError:
+            pass
+    _start_later()
+    return False
+
+
+def _retry_later():
+    with _later_lk:
+        try:
+            todo = [l for l in _LATER.read_text("utf-8").splitlines() if l] if _LATER.exists() else []
+        except OSError:
+            return True
+        left = []
+        for l in todo:
+            try:
+                Path(l).unlink(missing_ok=True)
+            except OSError:
+                left.append(l)
+        try:
+            if left:
+                _LATER.write_text("\n".join(left), "utf-8")
+            else:
+                _LATER.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return not left
+
+
+def _start_later():
+    global _later_thread
+    if _later_thread and _later_thread.is_alive():
+        return
+
+    def run():
+        for _ in range(240):  # every 30 s for up to 2 hours; the rest is retried at the next launch
+            if _retry_later():
+                return
+            time.sleep(30)
+    _later_thread = threading.Thread(target=run, daemon=True)
+    _later_thread.start()
+
 SPEAKER_COLORS = ["#FFFFFF", "#FFD84D", "#7FE3FF", "#FF9EC7", "#B4FF8A", "#FFB070"]
 
 DEFAULT_SETTINGS = {
@@ -154,3 +217,7 @@ def media_path(p, item):
     """Absolute path of a media item (copied into project or linked by path)."""
     f = item["file"]
     return Path(f) if os.path.isabs(f) else _pdir(p["id"]) / f
+
+
+if _LATER.exists():  # files that were locked last time
+    _start_later()
