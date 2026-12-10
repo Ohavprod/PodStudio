@@ -2242,6 +2242,7 @@ class Timeline {
       pod ? it('shots', ICON.film, 'הפרדה לקליפים לפי השוטים', '') : '',
       n > 1 && !this.selList().every(k => k.grp && k.grp === this.selList()[0].grp) ? it('grp', ICON.link || ICON.copy, `קיבוץ (${n}) – יזוזו יחד`, 'Ctrl+G') : '',
       this.selList().some(k => k.grp) ? it('ungrp', ICON.x, 'ביטול קיבוץ', 'Ctrl+Shift+G') : '',
+      c && c.src !== 'pod' && c.src !== 'text' && ['video', 'image'].includes(clipInfo(this.p, c).kind) && trackOf(this.p, c.track)?.kind !== 'audio' ? it('gkey', ICON.wand, c.key?.on ? 'ביטול הסרת המסך הירוק' : 'הסרת מסך ירוק (רקע ירוק או כחול)', '') : '',
       c && c.src !== 'pod' && c.src !== 'text' && !c.frz && clipInfo(this.p, c).kind === 'video' && (libItem(this.p, c.src)?.has_audio ?? true) && trackOf(this.p, c.track)?.kind !== 'audio' && (c.vol ?? 1) > 0 ? it('detach', ICON.mic, 'הפרדת האודיו לערוץ נפרד', '') : '',
       c && c.src === 'pod' && !c.frz && !rampSegs(c) && (c.vol ?? 1) > 0 && trackOf(this.p, c.track)?.kind !== 'audio' ? it('detachp', ICON.mic, 'הפרדת האודיו לערוץ נפרד', '') : '',
       c && c.src !== 'pod' && c.src !== 'text' && c.ch == null && trackOf(this.p, c.track)?.kind === 'audio' && (libItem(this.p, c.src)?.channels ?? 2) >= 2 ? it('chs', ICON.wave, 'פיצול הסטריאו לערוצי מונו', '') : '',
@@ -2258,7 +2259,7 @@ class Timeline {
     const r = m.getBoundingClientRect(); if (r.bottom > innerHeight - 8) m.style.top = Math.max(8, e.clientY - r.height) + 'px'; if (r.right > innerWidth - 8) m.style.left = Math.max(8, e.clientX - r.width) + 'px';
     m.onclick = ev => {
       const b = ev.target.closest('[data-m]'); if (!b || b.disabled) return; closeFloat();
-      ({ split: splitClip, copy: () => copyClips(), cut: () => copyClips(true), paste: () => pasteClips(), dup: duplicateClips, frz: () => freezeFrame(), shots: () => splitShots(c), del: deleteClip, grp: groupClips, ungrp: ungroupClips, detach: () => detachAudio(c), detachp: () => detachPod(c), chs: () => splitChannels(c),
+      ({ split: splitClip, copy: () => copyClips(), cut: () => copyClips(true), paste: () => pasteClips(), dup: duplicateClips, frz: () => freezeFrame(), shots: () => splitShots(c), del: deleteClip, grp: groupClips, ungrp: ungroupClips, detach: () => detachAudio(c), gkey: () => greenKey(c), detachp: () => detachPod(c), chs: () => splitChannels(c),
         mk: toggleMarker, snap: toggleSnap, all: () => this.selectClips(tlOf(this.p).clips.slice()) })[b.dataset.m]();
     };
     return true;
@@ -3077,6 +3078,30 @@ function detachAudio(c) {
     a.start = r4(c.start); t.clips.push(a); S.tl.clipSel = a.id;
   });
   toast('האודיו הופרד לערוץ משלו. הוא מקובץ עם הווידאו (Ctrl+Shift+G מבטל)');
+}
+/* green screen in one click: the backdrop colour is read from the edges of the clip's picture */
+async function keyColor(p, it) {
+  const src = it.thumb ? `/files/${p.id}/${encodeURI(it.thumb)}` : null; if (!src) return '#00ff00';
+  const im = new Image(); im.src = src;
+  try { await im.decode(); } catch (e) { return '#00ff00'; }
+  const cv = document.createElement('canvas'), W = cv.width = 64, H = cv.height = 36, x = cv.getContext('2d');
+  x.drawImage(im, 0, 0, W, H); const d = x.getImageData(0, 0, W, H).data;
+  let r = 0, g = 0, b = 0, n = 0;
+  for (let y = 0; y < H; y++) for (let i = 0; i < W; i++) {
+    if (y > 3 && y < H - 4 && i > 5 && i < W - 6) continue;  // the border only: the person is in the middle
+    const k = (y * W + i) * 4, R = d[k], G = d[k + 1], B = d[k + 2];
+    if (G > R * 1.25 && G > B * 1.1 || B > R * 1.25 && B > G * 1.1) { r += R; g += G; b += B; n++; }
+  }
+  if (n < 20) return '#00ff00';
+  const h = v => Math.round(v / n).toString(16).padStart(2, '0'); return '#' + h(r) + h(g) + h(b);
+}
+async function greenKey(c) {
+  const p = S.p;
+  if (c.key?.on) { tlEdit(() => { c.key = { ...c.key, on: 0 }; }); return toast('המסך הירוק חזר'); }
+  const color = await keyColor(p, libItem(p, c.src) || {});
+  tlEdit(() => { c.key = { sim: 0.3, blend: 0.1, spill: 0.5, ...(c.key || {}), color, on: 1 }; S.tl.clipSel = c.id; });
+  renderClipProps(); $('#cKeySec')?.scrollIntoView({ block: 'nearest' });
+  toast(c.track === 'V1' ? 'הרקע הוסר. כדי לשים משהו מאחוריו, גוררים את הקליפ לערוץ V2 ושמים רקע ב-V1. עוצמה וריכוך שוליים בפאנל "קליפ נבחר"' : 'הרקע הוסר. עוצמה, ריכוך שוליים וניקוי הצבע מהשוליים בפאנל "קליפ נבחר"', 6000);
 }
 /* the sound of the main video (a synced podcast / video piece) -> clips of its sound files on audio tracks,
    cut and placed exactly like the piece. The piece itself is muted; all of them are grouped. */
