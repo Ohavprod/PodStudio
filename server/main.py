@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, HTM
 from fastapi.staticfiles import StaticFiles
 
 from . import store, media, sync, speakers, edit, subtitles, render, podfile, update, loudness, graphics, shorts, fonts
-from . import timeline, color, matte, silence, voice, chapters, stabilize, youtube, vst, convert
+from . import timeline, color, matte, silence, voice, chapters, stabilize, youtube, vst, convert, enhance
 from .recorder import REC
 
 from .appdirs import ROOT, FROZEN, CODE
@@ -81,6 +81,8 @@ def _mark_missing(p):
                 it.pop("missing", None)
             else:
                 it["missing"] = True
+            if it.get("enh"):  # the improved sound is there (else the original plays, and an export makes it again)
+                it["enh"]["ok"] = bool(enhance.ready(p, it))
     return p
 
 
@@ -170,6 +172,8 @@ def _relink_one(pid, mid, path):
                 if not keep:
                     for k in ("proxy", "mask", "stab"):
                         x.pop(k, None)
+                if not same:
+                    x.pop("enh", None)
                     if kind != "image":
                         x.pop("thumb", None)
                 if kind == "image":
@@ -481,6 +485,89 @@ async def stabilize_clip(pid: str, req: Request):
     return submit(Job(pid, "stab", f"ייצוב – {it['name']}"), work)
 
 
+def _enh_items(p, mids):
+    out = [(k, x) for k in ("cameras", "audio", "library") for x in p.get(k) or [] if x["id"] in mids]
+    out = [(k, x) for k, x in out if x.get("has_audio", k == "audio" or x.get("kind") == "audio")]
+    if not out:
+        raise HTTPException(400, "אין בקובץ הזה סאונד")
+    return out
+
+
+@app.post("/api/projects/{pid}/enhance")
+async def enhance_audio(pid: str, req: Request):
+    """Cleaner, clearer sound for whole files (server/enhance.py). {mids, nr, q, pre} or {mids, off: true}."""
+    b = await req.json()
+    p = store.load(pid)
+    items, off = _enh_items(p, set(b.get("mids") or [])), bool(b.get("off"))
+    e = enhance.params(b)
+    if not off and e["nr"] <= 0.01 and e["q"] <= 0.01:
+        off = True
+    for _, it in items:
+        if not off and not store.media_path(p, it).is_file():
+            raise HTTPException(400, f'הקובץ "{it["name"]}" לא נמצא')
+
+    def work(j):
+        done = {}
+        used = {a["id"] for a in render._tracks(p)} if p.get("sync") and (p["audio"] or p["cameras"]) else set()
+        remix = [it["id"] for k, it in items if k != "library" and it["id"] in used]
+        part = 0.85 if remix else 1.0
+        for i, (_, it) in enumerate(items):
+            if not off:
+                j.step = it["name"] if len(items) > 1 else ""
+                new = {**e, "file": enhance.rel(p, it, e)}
+                enhance.run(p, it, new, lambda f, i=i: setattr(j, "progress", (i + f) / len(items) * part), lambda: j.cancelled)
+                done[it["id"]] = new
+        ids = {it["id"] for _, it in items}
+
+        def put(q):
+            for k in ("cameras", "audio", "library"):
+                for x in q.get(k) or []:
+                    if x["id"] in ids:
+                        x.pop("enh", None)
+                        if x["id"] in done:
+                            x["enh"] = done[x["id"]]
+        store.update(pid, put)
+        if remix:
+            j.step = "עדכון המיקס"
+            render.build_mix(store.load(pid), lambda f: setattr(j, "progress", part + f * (1 - part)))
+        enhance.prune(store.load(pid))
+        return {"mids": sorted(ids), "mix": bool(remix), "net": enhance._net_ok}
+    names = items[0][1]["name"] if len(items) == 1 else f"{len(items)} קבצים"
+    return submit(Job(pid, "enhance", f"{'ביטול שיפור השמע' if off else 'שיפור השמע'} – {names}"), work)
+
+
+@app.post("/api/projects/{pid}/enhance_try")
+def enhance_try(pid: str, b: dict):
+    """A few seconds before / after, to listen to before choosing. {mid, t, nr, q}"""
+    p = store.load(pid)
+    _, it = _enh_items(p, {b.get("mid")})[0]
+    f = store.media_path(p, it)
+    if not f.is_file():
+        raise HTTPException(400, "הקובץ לא נמצא")
+    dur, e = float(it.get("duration") or 0), enhance.params(b)
+    n = min(12.0, dur or 12.0)
+    t = max(0.0, min(float(b.get("t") or 0), dur - n))
+    d = store.path(pid, "cache", "enh")
+    d.mkdir(parents=True, exist_ok=True)
+    tag = f"{it['id']}_{int(t * 100)}"
+    a, z = d / f"try_{tag}.m4a", d / f"try_{tag}_{int(e['nr'] * 100)}_{int(e['q'] * 100)}.m4a"
+    now = time.time()
+    for old in d.glob("try_*"):  # earlier listens
+        if old not in (a, z) and now - old.stat().st_mtime > 600:
+            store.unlink(old)
+    ch = min(2, enhance.channels(p, it))
+    try:
+        if not a.is_file():
+            media.run_ffmpeg(["-ss", f"{t:.3f}", "-t", f"{n:.3f}", "-i", str(f), "-vn", "-ac", str(ch), "-ar", "48000",
+                              "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(a)])
+        if not z.is_file():
+            enhance.process(f, ch, e, z, dur, t0=t, length=n)
+    except RuntimeError as x:
+        raise HTTPException(500, f"ההשמעה לא הצליחה: {x}")
+    u = lambda x: f"/files/{pid}/cache/enh/{x.name}?v={int(x.stat().st_mtime)}"
+    return {"before": u(a), "after": u(z), "t": round(t, 2), "dur": round(n, 2), "net": enhance._net_ok}
+
+
 @app.post("/api/projects/{pid}/upload")
 async def upload(pid: str, kind: str, file: UploadFile = File(...)):
     safe = "".join(ch for ch in file.filename if ch not in '\\/:*?"<>|') or "file"
@@ -700,7 +787,15 @@ async def lib_from(pid: str, req: Request):
     old = next((x for x in p.get("library") or [] if x["file"] == it["file"]), None)
     if old:
         return old
-    return _add_clip_media(pid, it["file"], it["name"], media.probe(store.media_path(p, it)), reuse=it)
+    new = _add_clip_media(pid, it["file"], it["name"], media.probe(store.media_path(p, it)), reuse=it)
+    if it.get("enh"):  # same file, same improved copy
+        def fn(q):
+            for x in q.get("library") or []:
+                if x["id"] == new["id"]:
+                    x["enh"] = dict(it["enh"])
+        store.update(pid, fn)
+        new = {**new, "enh": {**it["enh"], "ok": bool(enhance.ready(p, it))}}
+    return new
 
 
 @app.post("/api/projects/{pid}/link")
@@ -743,9 +838,9 @@ async def promote(pid: str, req: Request):
     b = await req.json()
     p = store.load(pid)
     it = next((x for x in p.get("library") or [] if x["id"] == b.get("lid")), None)
-    if not it or it.get("kind") != "video":
-        raise HTTPException(400, "אפשר להפוך לסרטון הראשי רק סרטון")
-    cam = _add_media(pid, "camera", it["file"], it["name"])
+    if not it or it.get("kind") not in ("video", "audio"):
+        raise HTTPException(400, "אפשר להפוך לקובץ הראשי רק סרטון או הקלטה")
+    cam = _add_media(pid, "camera" if it["kind"] == "video" else "audio", it["file"], it["name"])
 
     def fn(q):
         q["library"] = [x for x in q.get("library") or [] if x["id"] != it["id"]]
@@ -754,8 +849,10 @@ async def promote(pid: str, req: Request):
             tl["clips"] = [c for c in tl.get("clips") or [] if c.get("src") != it["id"]]
             if not tl["clips"]:
                 q["timeline"] = None
-        for c in q["cameras"]:  # reuse the preview that the editor already made
+        for c in q["cameras"] + q["audio"]:  # reuse the preview that the editor already made
             if c["id"] == cam["id"]:
+                if it.get("enh"):
+                    c["enh"] = it["enh"]
                 for k in ("proxy", "thumb"):
                     if it.get(k) and not c.get(k):
                         c[k] = it[k]
@@ -768,7 +865,8 @@ STEPS = {"sync": "סנכרון", "mix": "מיקס וניקוי סאונד", "spe
 
 
 def is_general(p):
-    return (p.get("settings") or {}).get("mode") == "general"
+    """One ordinary video, or (mode "audio") a sound recording: no speakers to tell apart, no multicam."""
+    return (p.get("settings") or {}).get("mode") in ("general", "audio")
 
 
 def _place_pod(p, dur):
@@ -1487,6 +1585,11 @@ def version():
 
 
 # ---------------- audio previews ----------------
+def _enh_tag(p, it):
+    f = enhance.ready(p, it)
+    return "_e" + f.stem[:8] if f else ""
+
+
 @app.get("/api/projects/{pid}/preview_audio")
 def preview_audio(pid: str, mid: str, ch: str = "all", aligned: int = 1):
     """Browser-friendly AAC of one audio track / one channel, optionally aligned to the master timeline."""
@@ -1494,9 +1597,9 @@ def preview_audio(pid: str, mid: str, ch: str = "all", aligned: int = 1):
     it = next((x for x in p["audio"] + p["cameras"] if x["id"] == mid), None)
     if not it:
         raise HTTPException(404)
-    src = store.media_path(p, it)
+    src = enhance.heard(p, it)
     aligned = bool(aligned and p.get("sync"))
-    key = f"pv_{mid}_{ch}_{'a' if aligned else 'r'}.m4a"
+    key = f"pv_{mid}_{ch}_{'a' if aligned else 'r'}{_enh_tag(p, it)}.m4a"
     out = store.path(pid, "cache", key)
     if not out.exists() or out.stat().st_mtime < src.stat().st_mtime:
         f = []
@@ -1540,8 +1643,8 @@ def waveform(pid: str, rel: str = "", rate: int = 50, ch: int = -1, mid: str = "
         it = next((x for x in p["cameras"] + p["audio"] + (p.get("library") or []) if x["id"] == mid), None)
         if not it:
             raise HTTPException(404)
-        f = Path(store.media_path(p, it)).resolve()
-        cache = store.path(pid, "cache") / f"wave2_{mid}_{rate}{'' if ch < 0 else f'_c{ch}'}.json"
+        f = Path(enhance.heard(p, it)).resolve()
+        cache = store.path(pid, "cache") / f"wave2_{mid}{_enh_tag(p, it)}_{rate}{'' if ch < 0 else f'_c{ch}'}.json"
     else:
         f = store.path(pid, rel).resolve()
         if store.path(pid).resolve() not in f.parents:
@@ -1654,7 +1757,7 @@ def _listen_src(p, target, b):
         a = next((x for x in p["audio"] if x["id"] == aid), None)
         if not a:
             return None
-        src = store.media_path(p, a)
+        src = enhance.heard(p, a)
         r = ((p.get("sync") or {}).get("sources") or {}).get(aid) or {"start": 0, "drift": 0}
         t = (float(b.get("mt") or 0) - float(r.get("start") or 0)) / (1 + float(r.get("drift") or 0))
         pre, n = vst.mic_pre(src, int(ch))
@@ -1672,7 +1775,7 @@ def _listen_src(p, target, b):
         if not it:
             return None
         pre, n = vst.track_pre(c)
-        return {"src": str(store.media_path(p, it)), "pre": pre, "chans": n, "t": float(c["in"] if t is None else t)}
+        return {"src": str(enhance.heard(p, it)), "pre": pre, "chans": n, "t": float(c["in"] if t is None else t)}
     return None
 
 

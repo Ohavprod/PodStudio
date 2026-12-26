@@ -667,3 +667,13 @@ tr.miss .thumb{display:grid;place-items:center;color:#ff8a8d;background:#e5484d1
 .tgt.on{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}
 .tgt.on .arb{color:var(--acc)}
 .modal.newpm{width:min(600px,94vw)}
+.newpm .modec,.enhm .modec{grid-template-columns:repeat(3,1fr)}
+/* better sound for a recording */
+.modal.enhm{width:min(600px,94vw)}
+.modal.enhm .mb{white-space:normal}
+.modal.enhm .mb input[type=range]{margin:0}
+.modal.enhm .mh .icon{width:18px;height:18px;color:var(--acc);margin-inline-end:8px}
+.enab{display:grid;grid-template-columns:190px 1fr;gap:6px 12px;align-items:center;margin-top:12px}
+.enab .pbar{width:100%;height:4px;border-radius:4px;background:var(--line2);overflow:hidden}
+.enab .pbar i{display:block;height:100%;background:var(--acc)}
+.enab>.dim{grid-column:1/-1;font-size:calc(12px*var(--fk))}

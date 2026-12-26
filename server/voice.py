@@ -10,7 +10,7 @@ import math
 
 import numpy as np
 
-from . import store, timeline as TL
+from . import enhance, store, timeline as TL
 from .silence import _silences
 
 ATT, REL = 0.15, 0.6     # seconds to go down before speech / to come back up after it
@@ -44,7 +44,7 @@ def voice(p, tl, thr_db=-40.0):
             path = mix if mix.exists() else None
         else:
             it = TL.lib_item(p, c["src"])
-            path = store.media_path(p, it) if it and it["kind"] == "video" and it.get("has_audio") else None
+            path = enhance.heard(p, it) if it and it["kind"] in ("video", "audio") and it.get("has_audio") else None
         if not path:
             continue
         sp, a, b = TL.speed(c), float(c["in"]), float(c["out"])

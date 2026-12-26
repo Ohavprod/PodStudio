@@ -13,7 +13,7 @@ graphics and cleaned mix. Everything else is a file from the library. Times are 
 """
 import uuid
 from pathlib import Path
-from . import store, media, loudness, subtitles, graphics, color, matte, effects, stabilize
+from . import store, media, loudness, subtitles, graphics, color, matte, effects, stabilize, enhance
 
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
 IMAGE_LEN = 5.0
@@ -748,7 +748,7 @@ def build_audio(p, out_wav, T0=0.0, T1=None, progress=lambda f: None, cancel=Non
                 continue
             fxw = vst.clip_fx(p, tl, c, cancel=cancel)  # the track's effects: the processed file, same timing
             args += ["-ss", f"{src_in:.4f}", "-t", f"{src_span(c, src_in, length):.4f}", "-i",
-                     str(fxw or store.media_path(p, it))]
+                     str(fxw or enhance.src(p, it, cancel))]
         i = len(labels)
         ch = c.get("ch")
         pick = f"pan=stereo|c0=c{int(ch)}|c1=c{int(ch)}," if ch is not None and c["src"] != "pod" else ""  # one channel of the file
@@ -903,7 +903,7 @@ def render(p, out_path, T0=0.0, T1=None, with_subs=True, with_intro=False, progr
             lab = f"m{k}"
             h0, h1 = head[k], tail[k]
             L = length + h0 + h1  # with the transition handles
-            if v1_off and c["src"] != "pod":
+            if c["src"] != "pod" and (v1_off or lib_item(p, c["src"])["kind"] == "audio"):  # hidden, or sound only
                 i = add(["-f", "lavfi", "-t", f"{L:.4f}", "-i", f"color=c=black:s={W}x{H}:r={fps}"])
                 fc.append(f"[{i}:v]format=yuv420p,setsar=1,settb=AVTB[{lab}]")
             elif c["src"] == "pod":
