@@ -198,7 +198,7 @@ function renderRail(h = location.hash.replace(/^#\/?/, '').split('/')) {
   const cur = curTab();
   const it = (href, key, label, ic, dis) => `<a ${dis ? '' : `href="${href}"`} class="${cur === key ? 'on' : ''} ${dis ? 'dis' : ''}" title="${label}"><span class="ri">${ICON[ic]}</span>${label}</a>`;
   $('#rail').innerHTML = it('#/', 'home', 'פרויקטים', 'home') + '<hr>'
-    + RAIL.map(([k, l, ic]) => it(`#/p/${pid}/${k}`, k, l, ic, !pid)).join('')
+    + RAIL.filter(([k]) => !(isAudio(S.p) && S.p.id === pid && ['gfx', 'shorts'].includes(k))).map(([k, l, ic]) => it(`#/p/${pid}/${k}`, k, l, ic, !pid)).join('')
     + '<div class="rs"></div>' + it('#/rec', 'rec', 'הקלטה', 'mic');
 }
 
@@ -235,7 +235,8 @@ function menus() {
       ['x', 'ניקוי In/Out', () => { S.inT = S.outT = null; S.tl?.draw(); }, '', S.inT == null && S.outT == null],
     ]],
     ['actions', 'פעולות', [
-      ['wand', 'עריכה אוטומטית מלאה', () => autoEdit(), '', !p],
+      ['wand', p?.settings?.mode === 'audio' ? 'תמלול ההקלטה' : 'עריכה אוטומטית מלאה', () => autoEdit(), '', !p],
+      ['wave', 'שיפור איכות השמע וניקוי רעשים…', () => enhDlg(), '', !p],
       '-',
       ['refresh', 'סנכרון מחדש', () => runSteps(isGeneral(p) ? ['sync', 'mix', 'edit'] : ['sync', 'speakers', 'mix', 'edit']), '', !p],
       ['film', 'בניית המולטיקאם מחדש', () => runSteps(['speakers', 'edit']), '', !synced],
@@ -290,8 +291,12 @@ function closeMenus() { $$('.mi.open').forEach(m => m.classList.remove('open'));
 document.addEventListener('mousedown', e => { if (e.target.isConnected && !e.target.closest('#menubar')) closeMenus(); });
 function go(tab) { const pid = S.p?.id || S.lastPid; if (pid) location.hash = `#/p/${pid}/${tab}`; }
 const MODES = [['podcast', 'פודקאסט', 'כמה מצלמות ומיקרופונים. העריכה האוטומטית מזהה מי מדבר וחותכת בין המצלמות', 'mic'],
-  ['general', 'סרטון רגיל', 'סרטון אחד (אפשר גם עם קובץ סאונד חיצוני). העריכה האוטומטית מסנכרנת את הסאונד, מתמללת ומוסיפה כתוביות', 'film']];
-const isGeneral = p => p?.settings?.mode === 'general';
+  ['general', 'סרטון רגיל', 'סרטון אחד (אפשר גם עם קובץ סאונד חיצוני). העריכה האוטומטית מסנכרנת את הסאונד, מתמללת ומוסיפה כתוביות', 'film'],
+  ['audio', 'אודיו בלבד', 'הקלטות בלי וידאו: חיתוך, ניקוי רעשים, שיפור הקלטות מטלפון, מוזיקה וייצוא ל-MP3 או WAV', 'wave']];
+const isGeneral = p => ['general', 'audio'].includes(p?.settings?.mode);  // no speakers, no multicam
+const isAudio = p => p?.settings?.mode === 'audio';  // sound only: the recordings play one after the other on V1
+/* is there anything to look at: a camera, a video, a picture or a text layer */
+const hasPic = p => p.cameras.length > 0 || tlOf(p).clips.some(c => c.src === 'text' || ['video', 'image'].includes(libItem(p, c.src)?.kind) && trackOf(p, c.track)?.kind === 'video');
 const TARGETS = [
   ['tiktok', 'טיקטוק', 'tt', [['tiktok', 'סרטון', '9:16', 'tiktok']]],
   ['ig', 'אינסטגרם', 'ig', [['ig_reel', 'ריל', '9:16', 'reels'], ['ig_sq', 'ריבוע', '1:1', 'sq'], ['ig_feed', 'פיד', '4:5', 'igfeed'], ['ig_wide', 'רוחב', '16:9', null]]],
@@ -315,14 +320,14 @@ function newProject() {
   const bg = document.createElement('div'); bg.className = 'modalbg';
   bg.innerHTML = `<div class="modal newpm"><div class="mh">פרויקט חדש</div><div class="mb"><label class="dim">שם</label><input type="text" value="פרק חדש">
     <label class="dim" style="margin-top:12px;display:block">מה עורכים?</label>${modeCards('podcast')}
-    <label class="dim" style="margin-top:14px;display:block">לאן זה הולך?</label>${targetCards('')}<div class="dim" style="font-size:calc(11.5px*var(--fk));margin-top:6px">אפשר לשנות את שניהם אחר כך בלשונית מדיה</div></div>
+    <div id="npTgt"><label class="dim" style="margin-top:14px;display:block">לאן זה הולך?</label>${targetCards('')}</div><div class="dim" style="font-size:calc(11.5px*var(--fk));margin-top:6px">אפשר לשנות אחר כך בלשונית מדיה</div></div>
     <div class="mf"><button class="btn" data-c>ביטול</button><button class="btn pri" data-o>צור</button></div></div>`;
   document.body.appendChild(bg);
   let mode = 'podcast', tgt = ''; const inp = $('input', bg); inp.focus(); inp.select();
   $$('.tgt', bg).forEach(b => b.onclick = () => { tgt = b.dataset.tgt; $$('.tgt', bg).forEach(x => x.classList.toggle('on', x === b)); });
-  $$('.mcard', bg).forEach(b => b.onclick = () => { mode = b.dataset.mode; $$('.mcard', bg).forEach(x => x.classList.toggle('on', x === b)); });
+  $$('.mcard', bg).forEach(b => b.onclick = () => { mode = b.dataset.mode; $$('.mcard', bg).forEach(x => x.classList.toggle('on', x === b)); $('#npTgt', bg).hidden = mode === 'audio'; });
   const close = () => bg.remove();
-  const ok = async () => { const name = inp.value.trim() || 'פרויקט חדש'; close(); const p = await api('/api/projects', 'POST', { name }); const set = {}; if (mode !== 'podcast') Object.assign(set, { mode, format: '16:9' }); if (TGT[tgt]) Object.assign(set, { target: tgt, format: TGT[tgt].fmt });
+  const ok = async () => { const name = inp.value.trim() || 'פרויקט חדש'; close(); const p = await api('/api/projects', 'POST', { name }); const set = {}; if (mode !== 'podcast') Object.assign(set, { mode, format: '16:9' }); if (TGT[tgt] && mode !== 'audio') Object.assign(set, { target: tgt, format: TGT[tgt].fmt });
     if (Object.keys(set).length) await api('/api/projects/' + p.id, 'PATCH', { settings: set }); location.hash = `#/p/${p.id}/media`; };
   $('[data-o]', bg).onclick = ok; $('[data-c]', bg).onclick = close;
   bg.onkeydown = e => { if (e.key === 'Enter') ok(); if (e.key === 'Escape') close(); };
@@ -331,7 +336,8 @@ function newProject() {
 async function setMode(mode) {
   const p = S.p; if (!p || p.settings.mode === mode) return;
   p.settings.mode = mode; await api('/api/projects/' + p.id, 'PATCH', { settings: { mode } });
-  toast(mode === 'general' ? 'סרטון רגיל: העריכה האוטומטית תסנכרן, תתמלל ותוסיף כתוביות, בלי חיתוכי מולטיקאם' : 'פודקאסט: העריכה האוטומטית מזהה דוברים וחותכת בין המצלמות', 5000);
+  renderRail(); autoButton();
+  toast(mode === 'audio' ? 'אודיו בלבד: ההקלטות מסתדרות אחת אחרי השנייה בציר הזמן, והייצוא הוא קובץ שמע' : mode === 'general' ? 'סרטון רגיל: העריכה האוטומטית תסנכרן, תתמלל ותוסיף כתוביות, בלי חיתוכי מולטיקאם' : 'פודקאסט: העריכה האוטומטית מזהה דוברים וחותכת בין המצלמות', 5000);
   mediaTab();
 }
 const AUTO_STEPS = p => isGeneral(p) ? ['sync', 'mix', 'edit', 'subs'] : ['sync', 'speakers', 'mix', 'edit', 'subs'];
@@ -562,21 +568,35 @@ async function projectPage(pid, tab) {
   $('#pname').onchange = e => { S.p.name = e.target.value; saveP({ name: e.target.value }); };
   $('#bartools').innerHTML = `<button class="btn sm ico ghost" id="bUndo" title="ביטול (Ctrl+Z)">${ICON.undo}</button><button class="btn sm ico ghost" id="bRedo" title="ביצוע מחדש (Ctrl+Y)">${ICON.redo}</button>
     <button class="btn sm" id="bSave" title="שמירה (Ctrl+S)">${ICON.save} שמירה</button>
-    <button class="btn sm pri" id="autoBtn" title="סנכרון, זיהוי דוברים, מולטיקאם וכתוביות">${ICON.wand} עריכה אוטומטית</button>`;
+    <button class="btn sm pri" id="autoBtn"></button>`;
   $('#bUndo').onclick = undo; $('#bRedo').onclick = redo; $('#bSave').onclick = saveNow;
   histButtons();
   $('#view').innerHTML = `<div class="ws"><div class="wsbody" id="tab"></div></div>`;
-  $('#autoBtn').onclick = () => autoEdit();
+  autoButton();
   ({ media: mediaTab, edit: editTab, subs: subsTab, text: textTab, gfx: gfxTab, shorts: shortsTab, export: exportTab })[tab]?.();
   pollJobs();
   if ((S.p.timeline?.tracks || []).some(t => fxSig(t.fx))) fxEnsure();
   if (!FXV.open) api('/api/vst/editor').then(st => { if (st.open && st.pid === pid) { FXV.open = st; fxPoll(); } }).catch(() => { });
 }
 
+/* the main button of the top bar: the automatic edit, or in a sound-only project the sound improvement */
+function autoButton() {
+  const b = $('#autoBtn'); if (!b) return; const a = isAudio(S.p);
+  b.innerHTML = `${ICON.wand} ${a ? 'שיפור השמע' : 'עריכה אוטומטית'}`;
+  b.title = a ? 'ניקוי רעשים ושיפור האיכות של ההקלטה' : 'סנכרון, זיהוי דוברים, מולטיקאם וכתוביות';
+  b.onclick = () => a ? enhDlg() : autoEdit();
+}
 async function autoEdit() { return runSteps(AUTO_STEPS(S.p)); }
 async function runSteps(steps) {
   let p = S.p;
-  if (isGeneral(p) && !p.cameras.length) {  // the video was imported for free editing: make it the main video
+  if (isAudio(p) && !p.audio.length) {  // the recording becomes the main sound, so it can be transcribed
+    const first = tlV1(p).map(c => libItem(p, c.src)).find(it => it?.kind === 'audio') || (p.library || []).find(x => x.kind === 'audio' && !x.missing);
+    if (!first) return toast('קודם מייבאים הקלטה');
+    const cut = tlOf(p).clips.filter(c => c.src === first.id);
+    if (!await ask('תמלול ההקלטה', `"${first.name}" תתומלל, ואז אפשר לערוך אותה גם לפי הטקסט.${cut.length > 1 || cut.some(c => c.in > 0.05 || c.out < first.duration - 0.05) ? ' שימו לב: החיתוכים שנעשו בה יוחלפו בהקלטה המלאה, לכן כדאי לתמלל לפני שחותכים.' : ''}`)) return;
+    try { S.p = p = await api(`/api/projects/${p.id}/promote`, 'POST', { lid: first.id }); } catch (e) { return toast(e.message); }
+    S.undo = []; S.redo = [];
+  } else if (isGeneral(p) && !isAudio(p) && !p.cameras.length) {  // the video was imported for free editing: make it the main video
     const vids = (p.library || []).filter(x => x.kind === 'video' && !x.missing);
     if (!vids.length) return toast('קודם מייבאים סרטון (בלשונית מדיה, או ל"מדיה לעריכה")');
     const first = tlV1(p).map(c => libItem(p, c.src)).find(it => it?.kind === 'video') || vids[0];
@@ -602,7 +622,7 @@ function renderStatus(jobs) {
       : err ? `<div class="job err" id="jobBtn">${ICON.alert} ${esc(err.title)} נכשל – לחץ לפרטים</div>`
         : `<div class="job" id="jobBtn"><span class="dotok"></span>מוכן</div>`}
     <span class="spacer"></span>
-    ${S.p ? `<span>${S.p.cameras.length} מצלמות · ${S.p.audio.length} אודיו</span>${dur ? `<span class="mono">${tc(dur, false)}</span>` : ''}<span>${S.p.settings.format}</span>` : ''}
+    ${S.p ? `<span>${isAudio(S.p) ? `${S.p.audio.length + (S.p.library || []).length} הקלטות` : `${S.p.cameras.length} מצלמות · ${S.p.audio.length} אודיו`}</span>${dur ? `<span class="mono">${tc(dur, false)}</span>` : ''}${isAudio(S.p) ? '' : `<span>${S.p.settings.format}</span>`}` : ''}
     <span class="dim">PodStudio ${esc(S.version || '')}</span>`;
   $('#jobBtn').onclick = () => $('#pop').classList.toggle('on');
   $('#pop').innerHTML = jobs.length ? jobs.slice(0, 8).map(j => `<div class="it ${j.status}"><div class="h">${j.status === 'running' || j.status === 'queued' ? '<span class="spin"></span>' : j.status === 'done' ? ICON.check : ICON.alert}${esc(j.title)}<span class="spacer"></span>
@@ -632,6 +652,7 @@ async function pollJobs() {
       if (j.kind === 'pipeline' || curTab === 'media' || (j.kind === 'export' && curTab === 'export')) refresh = true;
       if (j.kind === 'export') toast('הייצוא הסתיים');
       if (j.kind === 'fx') fxRefresh();
+      if (j.kind === 'enhance') { if (j.result?.mix && curTab === 'edit') { S.seekTo = S.player?.t ?? null; refresh = true; } else if (curTab !== 'media') await enhDone(j.result?.mids || []); toast(j.result?.net === false ? 'השמע שופר בניקוי הבסיסי, כי הרכיב החכם עוד לא ירד. כשיש אינטרנט אפשר להחיל שוב לתוצאה טובה יותר' : 'השמע מוכן', 5000); }
       if (j.kind === 'youtube') { toast('הסרטון עלה ליוטיוב. הקישור בשורת הסטטוס למטה', 5000); $('#pop').classList.add('on'); }
     }
     if (prev && prev !== 'error' && j.status === 'error') toast('המשימה נכשלה – פרטים בשורת הסטטוס', 4000);
@@ -667,20 +688,43 @@ function libRows(p, kinds) {
   const uses = id => tlOf(p).clips.filter(c => c.src === id).length;
   return `<div class="libsec"><div class="lsh">${ICON.film} קבצים בעורך <span class="dim">${L.length}</span><span class="spacer"></span><button class="btn sm ghost" data-lgo>לעריכה</button></div>
     <table class="tbl"><tbody>${L.map(it => `<tr class="${it.missing ? 'miss' : ''}"><td style="width:60px"><div class="thumb" style="${it.thumb && !it.missing ? `background-image:url('/files/${p.id}/${encodeURI(it.thumb)}');` : ''}">${it.missing ? ICON.alert : it.kind === 'audio' ? ICON.wave : it.thumb ? '' : '<span class="spin"></span>'}</div></td>
-      <td><b dir="auto">${esc(it.name)}</b> ${convTag(it)}${it.missing ? missBtn(it) : ''}</td><td class="mono dim">${it.kind === 'image' ? 'תמונה' : tcs(it.duration)}</td>
+      <td><b dir="auto">${esc(it.name)}</b> ${convTag(it)}${enhTag(it)}${it.missing ? missBtn(it) : ''}</td><td class="mono dim">${it.kind === 'image' ? 'תמונה' : tcs(it.duration)}</td>
       <td class="dim" style="font-size:calc(11.5px*var(--fk))">${uses(it.id) ? `בציר הזמן ×${uses(it.id)}` : 'לא בשימוש'}</td>
-      <td style="width:34px"><button class="btn sm ico ghost danger" data-ldel="${it.id}" title="הסר">${ICON.trash}</button></td></tr>`).join('')}</tbody></table></div>`;
+      <td style="width:1px;white-space:nowrap">${it.has_audio && !it.missing ? enhBtn(it) : ''}<button class="btn sm ico ghost danger" data-ldel="${it.id}" title="הסר">${ICON.trash}</button></td></tr>`).join('')}</tbody></table></div>`;
+}
+const enhTag = it => it.enh ? `<span class="tag ok" title="ניקוי רעשים ${Math.round(it.enh.nr * 100)}% · שיפור הקול ${Math.round(it.enh.q * 100)}%">שמע משופר</span>` : '';
+const enhBtn = it => `<button class="btn sm ico ghost" data-enh="${it.id}" title="שיפור איכות השמע וניקוי רעשים">${ICON.wand}</button>`;
+/* recordings imported in a sound-only project go straight to the timeline, one after the other */
+function placeAudio(items) {
+  const p = S.p, t = tlOf(p); let T = tlDur(p) + 1;
+  for (const it of items) if (it.kind !== 'image' && it.duration) t.clips.push({ id: newId(), track: 'V1', src: it.id, start: T++, in: 0, out: r4(it.duration), vol: 1 });
+  tlNorm(p); return api('/api/projects/' + p.id, 'PATCH', { timeline: p.timeline });
+}
+async function importAudio(files, done) {
+  const before = new Set((S.p.library || []).map(x => x.id));
+  const fin = async () => { const add = (S.p.library || []).filter(x => !before.has(x.id)); if (add.length) await placeAudio(add); done(add); };
+  if (files) { await uploadFiles(files, 'clip', () => { }); return fin(); }
+  let fb = false;
+  await nativeImport('clip', () => { }, () => { fb = true; const f = document.createElement('input'); f.type = 'file'; f.multiple = true; f.accept = `audio/*,.wav,.mp3,.m4a,video/*,${RARE_A},${RARE_V}`; f.onchange = () => importAudio([...f.files], done); f.click(); });
+  if (!fb) return fin();
+}
+/* the media screen of a sound-only project: one list of recordings */
+function mediaAudio(p) {
+  return `<div class="panel dropzone" data-kind="clip"><div class="ph"><span class="t">הקלטות ומוזיקה</span><span class="dim">${p.audio.length + (p.library || []).length}</span><span class="spacer"></span><button class="btn sm" data-imp="clip">${ICON.imp} ייבוא</button></div>
+    <div class="pb">${p.audio.length ? `<table class="tbl"><tbody>${p.audio.map(a => `<tr class="${a.missing ? 'miss' : ''}"><td style="width:40px">${a.missing ? ICON.alert : `<button class="btn sm ico" data-listen="${a.id}" title="השמעה">${ICON.play}</button>`}</td><td><b dir="auto">${esc(a.name)}</b> ${convTag(a)}${enhTag(a)}${missBtn(a)}</td><td class="mono dim">${tcs(a.duration)}</td>
+        <td class="dim" style="font-size:calc(11.5px*var(--fk))">הקלטה ראשית</td><td style="width:1px;white-space:nowrap">${a.missing ? '' : enhBtn(a)}<button class="btn sm ico ghost danger" data-del="${a.id}" title="הסר">${ICON.trash}</button></td></tr>`).join('')}</tbody></table>` : ''}
+      ${p.audio.length || (p.library || []).length ? '' : `<div class="emptyp"><div>${ICON.wave}גוררים לכאן הקלטות ומוזיקה<br><span style="font-size:calc(12px*var(--fk))">MP3 · WAV · M4A · הודעות קוליות · הקלטות מהטלפון · גם סרטון, ולוקחים ממנו רק את הסאונד</span></div></div>`}${libRows(p, ['audio', 'video', 'image'])}</div><div id="mini"></div></div>`;
 }
 function mediaTab() {
   const p = S.p;
   const spkOpts = (sel, wide) => `<option value="">—</option>` + p.speakers.map(s => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${esc(s.name)}</option>`).join('') + (wide ? `<option value="wide" ${sel === 'wide' ? 'selected' : ''}>שוט רחב</option>` : '');
   $('#tab').innerHTML = `<div style="flex:1;display:grid;grid-template-rows:auto var(--gap) 1fr var(--gap) auto;min-height:0">
-    <div class="panel"><div class="ph"><span class="t">סוג הפרויקט</span><div class="segc" id="pmode" style="width:230px">${MODES.map(([k, t, d, ic]) => `<button data-pm="${k}" class="${(p.settings.mode || 'podcast') === k ? 'on' : ''}" title="${d}">${ICON[ic]} ${t}</button>`).join('')}</div><select id="ptgt" title="לאן הסרטון הולך: קובע את הפורמט ואת הגדרות הייצוא" style="height:28px;margin-inline-start:10px"><option value="">יעד: חופשי</option>${TARGETS.map(([g, gn, ico, L]) => `<optgroup label="${gn}">${L.map(([id, n, f]) => `<option value="${id}" ${p.settings.target === id ? 'selected' : ''}>${gn} · ${n} (${f})</option>`).join('')}</optgroup>`).join('')}</select>
-      ${isGeneral(p) ? `<span class="dim" style="font-weight:400">מייבאים סרטון (ואם יש, קובץ סאונד חיצוני) ולוחצים "עריכה אוטומטית": סנכרון, תמלול וכתוביות</span></div>` : `<span class="t" style="margin-inline-start:14px">משתתפים</span><span class="dim" style="font-weight:400">הצבע הוא צבע הכתוביות של כל דובר</span></div>`}
+    <div class="panel"><div class="ph"><span class="t">סוג הפרויקט</span><div class="segc" id="pmode" style="width:340px">${MODES.map(([k, t, d, ic]) => `<button data-pm="${k}" class="${(p.settings.mode || 'podcast') === k ? 'on' : ''}" title="${d}">${ICON[ic]} ${t}</button>`).join('')}</div><select id="ptgt" ${isAudio(p) ? 'hidden' : ''} title="לאן הסרטון הולך: קובע את הפורמט ואת הגדרות הייצוא" style="height:28px;margin-inline-start:10px"><option value="">יעד: חופשי</option>${TARGETS.map(([g, gn, ico, L]) => `<optgroup label="${gn}">${L.map(([id, n, f]) => `<option value="${id}" ${p.settings.target === id ? 'selected' : ''}>${gn} · ${n} (${f})</option>`).join('')}</optgroup>`).join('')}</select>
+      ${isGeneral(p) ? `<span class="dim" style="font-weight:400;margin-inline-start:10px">${isAudio(p) ? 'מייבאים הקלטות, עורכים בציר הזמן ומייצאים ל-MP3 או WAV' : `מייבאים סרטון (ואם יש, קובץ סאונד חיצוני) ולוחצים "עריכה אוטומטית": סנכרון, תמלול וכתוביות`}</span></div>` : `<span class="t" style="margin-inline-start:14px">משתתפים</span><span class="dim" style="font-weight:400">הצבע הוא צבע הכתוביות של כל דובר</span></div>`}
       <div style="padding:8px 10px" ${isGeneral(p) ? 'hidden' : ''}><div class="chips" id="spks">${p.speakers.map((s, i) => `<div class="chip"><input type="color" value="${s.color}" data-i="${i}" data-k="color"><input type="text" value="${esc(s.name)}" data-i="${i}" data-k="name">${p.speakers.length > 1 ? `<button class="btn sm ico ghost" data-rm="${i}" title="הסר">${ICON.x}</button>` : ''}</div>`).join('')}
         <button class="btn sm ghost" id="addSpk">${ICON.plus} דובר</button></div></div></div>
     <div class="gutter"></div>
-    <div style="display:grid;grid-template-columns:1fr var(--gap) 1fr;min-height:0">
+    ${isAudio(p) ? mediaAudio(p) : `<div style="display:grid;grid-template-columns:1fr var(--gap) 1fr;min-height:0">
       <div class="panel dropzone" data-kind="camera"><div class="ph"><span class="t">וידאו</span><span class="dim">${p.cameras.length + (p.library || []).filter(x => x.kind !== 'audio').length}</span><span class="spacer"></span><button class="btn sm" data-imp="camera">${ICON.imp} ייבוא</button></div>
         <div class="pb">${p.cameras.length ? `<table class="tbl"><thead><tr><th></th><th>שם</th><th>משך</th><th>פורמט</th><th>במצלמה</th><th>סנכרון</th><th></th></tr></thead><tbody>
           ${p.cameras.map((c, i) => `<tr class="${c.missing ? 'miss' : ''}"><td style="width:60px"><div class="thumb" style="${c.thumb && !c.missing ? `background-image:url('/files/${p.id}/${c.thumb}');` : ''}box-shadow:inset 0 -2px 0 ${PAL[i % PAL.length]}">${c.missing ? ICON.alert : c.thumb ? '' : '<span class="spin"></span>'}</div></td>
@@ -691,16 +735,16 @@ function mediaTab() {
       <div class="gutter"></div>
       <div class="panel dropzone" data-kind="audio"><div class="ph"><span class="t">אודיו</span><span class="dim">${p.audio.length + (p.library || []).filter(x => x.kind === 'audio').length}</span><span class="spacer"></span><button class="btn sm" data-imp="audio">${ICON.imp} ייבוא</button></div>
         <div class="pb">${p.audio.length ? `<table class="tbl"><thead><tr><th></th><th>שם</th><th>משך</th><th>ערוצים ושיוך לדובר</th><th>סנכרון</th><th></th></tr></thead><tbody>
-          ${p.audio.map(a => `<tr class="${a.missing ? 'miss' : ''}"><td style="width:40px">${a.missing ? ICON.alert : `<button class="btn sm ico" data-listen="${a.id}" title="השמעה">${ICON.play}</button>`}</td><td><b>${esc(a.name)}</b> ${convTag(a)}${missBtn(a)}</td><td class="mono dim">${tcs(a.duration)}</td>
+          ${p.audio.map(a => `<tr class="${a.missing ? 'miss' : ''}"><td style="width:40px">${a.missing ? ICON.alert : `<button class="btn sm ico" data-listen="${a.id}" title="השמעה">${ICON.play}</button>`}</td><td><b>${esc(a.name)}</b> ${convTag(a)}${enhTag(a)}${missBtn(a)}</td><td class="mono dim">${tcs(a.duration)}</td>
             <td><label class="mixt" title="הקלטה אחת שבה שומעים את כולם (רקורדר, זום, מיקרופון אחד על השולחן). הדוברים יזוהו לפי הקול"><input type="checkbox" data-mixed="${a.id}" ${a.mixed ? 'checked' : ''}> כל הדוברים בקובץ הזה</label>
               ${a.mixed ? `<div class="dim mixn">${ICON.wave} זיהוי לפי הקול · ${p.speakers.length} דוברים</div>` : `<div class="chmap">${a.channel_map.map((m, ch) => `<label><span class="mono">${ch + 1}</span><select data-aud="${a.id}" data-ch="${ch}">${spkOpts(m)}</select></label>`).join('')}</div>`}</td>
-            <td>${syncTag(a.id)}</td><td style="width:34px"><button class="btn sm ico ghost danger" data-del="${a.id}">${ICON.trash}</button></td></tr>`).join('')}</tbody></table>`
+            <td>${syncTag(a.id)}</td><td style="width:1px;white-space:nowrap">${a.missing ? '' : enhBtn(a)}<button class="btn sm ico ghost danger" data-del="${a.id}">${ICON.trash}</button></td></tr>`).join('')}</tbody></table>`
       : `<div class="emptyp ${libRows(p, ['audio']) ? 'mini' : ''}"><div>${ICON.mic}${isGeneral(p) ? 'סאונד חיצוני (לא חובה)' : 'גוררים לכאן את קבצי המיקרופונים'}<br><span style="font-size:calc(12px*var(--fk))">${isGeneral(p) ? 'הקלטה ממיקרופון או רקורדר שתסונכרן לסרטון. בלי קובץ כזה משתמשים בסאונד של הסרטון' : 'WAV מכרטיס הקול או מהרקורדר. ערוץ נפרד לכל דובר, או קובץ אחד שבו כל הדוברים'}</span></div></div>`}${libRows(p, ['audio'])}</div><div id="mini"></div></div>
-    </div>
+    </div>`}
     <div class="gutter"></div>
     <div class="panel"><div style="display:flex;align-items:center;gap:8px;padding:6px 10px">${ICON.link}<span class="muted" style="white-space:nowrap">הוספה לפי נתיב</span>
       <input type="text" id="lpath" placeholder="D:\\צילומים\\פרק 3\\cam1.mp4" style="flex:1;direction:ltr;text-align:left;height:26px">
-      <select id="lkind" style="height:26px"><option value="camera">וידאו</option><option value="audio">אודיו</option></select><button class="btn sm" id="lbtn">הוסף</button>
+      <select id="lkind" style="height:26px" ${isAudio(p) ? 'hidden' : ''}><option value="camera">וידאו</option><option value="audio">אודיו</option></select><button class="btn sm" id="lbtn">הוסף</button>
       <span class="dim" style="font-size:calc(11.5px*var(--fk));white-space:nowrap">בלי להעתיק את הקובץ · Shift+קליק ימני ← "העתק כנתיב"</span></div></div>
   </div><input type="file" id="fpick" multiple hidden>`;
 
@@ -722,8 +766,9 @@ function mediaTab() {
     if (p.sync && p.activity && p.speakers.length >= 2) runSteps(['speakers', 'edit']);  /* detect again (asks before replacing cuts) */
   });
   $$('[data-del]').forEach(b => b.onclick = async () => { if (!await ask('הסרת קובץ', 'להסיר את הקובץ מהפרויקט?', 'הסר', true)) return; S.p = await api(`/api/projects/${p.id}/media/${b.dataset.del}`, 'DELETE'); mediaTab(); renderStatus([]); });
-  $('#lbtn').onclick = async () => { try { await api(`/api/projects/${p.id}/link`, 'POST', { path: $('#lpath').value, kind: $('#lkind').value }); await loadP(p.id); mediaTab(); pollJobs(); } catch (e) { toast(e.message); } };
-  const pick = kind => nativeImport(kind, null, () => { const f = $('#fpick'); f.accept = kind === 'camera' ? `video/*,.mov,${RARE_V}` : `audio/*,.wav,.mp3,.m4a,video/*,${RARE_A},${RARE_V}`; f.onchange = () => uploadFiles([...f.files], kind); f.click(); });
+  $('#lbtn').onclick = async () => { try { const it = await api(`/api/projects/${p.id}/link`, 'POST', { path: $('#lpath').value, kind: isAudio(p) ? 'clip' : $('#lkind').value }); await loadP(p.id); if (isAudio(p)) await placeAudio([it]); mediaTab(); pollJobs(); } catch (e) { toast(e.message); } };
+  $$('[data-enh]').forEach(b => b.onclick = () => enhDlg({ mid: b.dataset.enh }));
+  const pick = kind => isAudio(p) ? importAudio(null, () => mediaTab()) : nativeImport(kind, null, () => { const f = $('#fpick'); f.accept = kind === 'camera' ? `video/*,.mov,${RARE_V}` : `audio/*,.wav,.mp3,.m4a,video/*,${RARE_A},${RARE_V}`; f.onchange = () => uploadFiles([...f.files], kind); f.click(); });
   $$('[data-imp]').forEach(b => b.onclick = () => pick(b.dataset.imp));
   $$('[data-listen]').forEach(b => b.onclick = () => miniPlayer(p.audio.find(a => a.id === b.dataset.listen)));
   $$('[data-relink]').forEach(b => b.onclick = () => relinkMedia(b.dataset.relink));
@@ -734,7 +779,7 @@ function mediaTab() {
   });
   $$('[data-lgo]').forEach(b => b.onclick = () => { location.hash = `#/p/${p.id}/edit`; });
   $$('.emptyp').forEach(e => e.onclick = () => pick(e.closest('[data-kind]').dataset.kind));
-  bindDrop($$('.dropzone'), (files, kind) => uploadFiles(files, kind));
+  bindDrop($$('.dropzone'), (files, kind) => isAudio(p) ? importAudio(files, () => mediaTab()) : uploadFiles(files, kind));
 }
 function bindDrop(els, fn) {
   els.forEach(d => {
@@ -1131,7 +1176,11 @@ function clipBox(W, H, c, it) {
 /* the file a library clip plays from: the stabilized copy when it asks for one and it is ready */
 const stabK = v => Math.max(1, Math.min(10, Math.round((+v || 0) * 10)));
 function stabReady(it, c) { return !!(c?.stab && it?.stab?.includes(stabK(c.stab))); }
-function clipURL(p, c, it = libItem(p, c.src)) { return fxURL(p, c, it) || `/files/${p.id}/${stabReady(it, c) ? `cache/stab_${it.id}_${stabK(c.stab)}.mp4` : it.proxy || 'media:' + it.id}`; }
+/* the improved sound of a file (server/enhance.py): sound clips play it, a video plays it next to its own muted picture */
+const enhURL = (p, it) => it?.enh?.ok ? `/files/${p.id}/${it.enh.file.replace(/\.\w+$/, '.m4a')}` : null;
+const isSnd = (p, c, it) => it?.kind === 'audio' || trackOf(p, c.track)?.kind === 'audio';
+const clipKey = (p, c, it) => clipURL(p, c, it) + '|' + (enhURL(p, it) || '');
+function clipURL(p, c, it = libItem(p, c.src)) { return fxURL(p, c, it) || (isSnd(p, c, it) && enhURL(p, it)) || `/files/${p.id}/${stabReady(it, c) ? `cache/stab_${it.id}_${stabK(c.stab)}.mp4` : it.proxy || 'media:' + it.id}`; }
 function clipById(p, id) { return id ? tlOf(p).clips.find(c => c.id === id) : null; }
 const saveTL = debounce(() => api('/api/projects/' + S.p.id, 'PATCH', { timeline: S.p.timeline }).then(() => fxEnsure()).catch(e => toast('שמירה נכשלה: ' + e.message)), 300);
 
@@ -1213,7 +1262,7 @@ class Player {
   pause() {
     this._playing = false;
     this.audio.pause(); for (const s of Object.values(this.slots)) s.v.pause();
-    for (const e of Object.values(this.ext)) e.media?.pause();
+    for (const e of Object.values(this.ext)) { e.media?.pause(); e.aud?.pause(); }
     this.frame(true);
   }
   srcTime(c, t) { const r = this.p.sync?.sources?.[c.id] || { start: 0, drift: 0 }; return (t - r.start) / (1 + (r.drift || 0)); }
@@ -1231,7 +1280,7 @@ class Player {
   seqChanged() {
     if (!this.seq) return;
     const ids = new Set(tlOf(this.p).clips.map(c => c.id));
-    for (const [id, e] of Object.entries(this.ext)) if (!ids.has(id) || e.c !== clipById(this.p, id) || (e.url && e.it && e.url !== clipURL(this.p, e.c, e.it))) { for (const m of [e.media, e.v, e.aud]) if (m) { m.pause(); m.src = ''; } e.box?.remove(); delete this.ext[id]; }
+    for (const [id, e] of Object.entries(this.ext)) if (!ids.has(id) || e.c !== clipById(this.p, id) || (e.url && e.it && e.url !== clipKey(this.p, e.c, libItem(this.p, e.c.src)))) { for (const m of [e.media, e.v, e.aud]) if (m) { m.pause(); m.src = ''; } e.box?.remove(); delete this.ext[id]; }
     this.dur = Math.max(0.1, tlDur(this.p)); if (this._T > this.dur) this._T = this.dur;
     this.lastKey = ''; this.syncSeq(true); this.frame(true);
   }
@@ -1248,11 +1297,11 @@ class Player {
     }
     const it = libItem(this.p, c.src); if (!it) return null;
     const url = clipURL(this.p, c, it);
-    e = { c, it, url };
+    e = { c, it, url: clipKey(this.p, c, it) };
     if (it.kind === 'audio' || trackOf(this.p, c.track)?.kind === 'audio') { e.media = new Audio(url); e.media.preload = 'auto'; }
     else {
       e.box = document.createElement('div'); e.box.className = 'clipl'; e.box.style.inset = 'auto';
-      if (it.kind === 'video') { e.media = document.createElement('video'); e.media.preload = 'auto'; e.media.playsInline = true; e.media.src = url; e.box.appendChild(e.media); }
+      if (it.kind === 'video') { e.media = document.createElement('video'); e.media.preload = 'auto'; e.media.playsInline = true; e.media.src = url; e.box.appendChild(e.media); const u = enhURL(this.p, it); if (u) { e.aud = new Audio(u); e.aud.preload = 'auto'; } }
       else { const img = document.createElement('img'); img.src = `/files/${this.p.id}/media:${it.id}`; img.draggable = false; e.box.appendChild(img); }
       this.el.insertBefore(e.box, this.gfx);
     }
@@ -1307,7 +1356,14 @@ class Player {
       if (e.media) {
         if ((hard || !on || c.frz || Math.abs(e.media.currentTime - src) > 0.3 * R) && Math.abs(e.media.currentTime - src) > 0.04) e.media.currentTime = src;
         if (e.media.playbackRate !== R) { e.media.playbackRate = R; e.media.preservesPitch = true; }
-        audOut(e.media, (c.vol ?? 1) * duckGain(c, T) * fadeG(c, T), c.vox, c.ch); e.media.muted = !!tr?.muted;
+        const snd = e.aud || e.media; audOut(snd, (c.vol ?? 1) * duckGain(c, T) * fadeG(c, T), c.vox, c.ch); snd.muted = !!tr?.muted;
+        if (e.aud) {  // improved sound of a video: its own player, kept within 60 ms of the picture
+          const a = e.aud, go = on && playing && !c.frz, at = e.media.currentTime; e.media.muted = true;
+          if (a.playbackRate !== R) { a.playbackRate = R; a.preservesPitch = true; }
+          if (Math.abs(a.currentTime - at) > (go && !hard ? 0.06 * Math.max(1, R) : 0.02) && !a.seeking) a.currentTime = at;
+          if (go && !e.media.paused && e.media.readyState >= 3 && a.paused) a.play().catch(() => { });
+          if ((!go || e.media.readyState < 3) && !a.paused) a.pause();
+        }
         if (on && playing && !c.frz && e.media.paused) e.media.play().catch(() => { });
         if ((!on || !playing || c.frz) && !e.media.paused) e.media.pause();
       }
@@ -1938,6 +1994,7 @@ class Timeline {
         continue;
       }
       const v1del = btn('v1del', true, ICON.trash, ICON.trash, 'מחיקת כל מה שבערוץ הווידאו הראשי', 1);
+      if (r.main && isAudio(p)) { const m = !!trackOf(p, 'V1')?.muted; h += row(r.y, TL.shotH, ICON.mic, 'הקלטה', 'ראשי', btn('tmute:V1', !m, ICON.vol, ICON.voloff, m ? 'החזרת הסאונד' : 'השתקת הערוץ') + btn('v1del', true, ICON.trash, ICON.trash, 'מחיקת כל מה שבערוץ הראשי', 1)); continue; }
       if (r.main) { h += row(r.y, TL.shotH, ICON.film, 'וידאו', 'V1', vbtn + v1del); continue; }
       const tr = trackOf(p, r.id), vid = r.kind === 'video';
       h += row(r.y, r.h, vid ? ICON.photo : ICON.wave, vid ? 'שכבה' : 'אודיו', r.id,
@@ -1970,8 +2027,8 @@ class Timeline {
     }
     if (a === 'v1del') {
       const n = tlOf(p).clips.filter(c => c.track === 'V1').length;
-      if (!n) return toast('ערוץ הווידאו הראשי כבר ריק');
-      if (!await ask('ניקוי ערוץ הווידאו', `${n === 1 ? 'הקליפ' : `כל ${n} הקליפים`} בערוץ V1 יימחקו. הערוץ עצמו נשאר (הוא הערוץ הראשי). אפשר לבטל עם Ctrl+Z.`, 'מחיקה', true)) return;
+      if (!n) return toast('הערוץ הראשי כבר ריק');
+      if (!await ask('ניקוי הערוץ הראשי', `${n === 1 ? 'הקליפ' : `כל ${n} הקליפים`} בערוץ V1 יימחקו. הערוץ עצמו נשאר (הוא הערוץ הראשי). אפשר לבטל עם Ctrl+Z.`, 'מחיקה', true)) return;
       tlEdit(() => { const t = tlOf(p); t.clips = t.clips.filter(c => c.track !== 'V1'); }, true); return;
     }
     if (a.startsWith('tdel:')) {
@@ -2244,13 +2301,14 @@ class Timeline {
       n ? it('cut', ICON.cut, 'גזירה', 'Ctrl+X') : '',
       it('paste', ICON.copy, 'הדבקה כאן', 'Ctrl+V', !S.clipboard?.length),
       n ? it('dup', ICON.plus, 'שכפול', 'Ctrl+D') : '',
-      c && !c.frz && (c.src === 'pod' || clipInfo(this.p, c).kind === 'video') ? it('frz', ICON.snow, 'הקפאת פריים', 'F') : '',
+      c && c.src !== 'text' && !c.frz && enhFor(this.p, c).length ? it('enh', ICON.wand, 'שיפור איכות השמע וניקוי רעשים…', '') : '',
+      c && !c.frz && !isAudio(this.p) && (c.src === 'pod' || clipInfo(this.p, c).kind === 'video') ? it('frz', ICON.snow, 'הקפאת פריים', 'F') : '',
       pod ? it('shots', ICON.film, 'הפרדה לקליפים לפי השוטים', '') : '',
       n > 1 && !this.selList().every(k => k.grp && k.grp === this.selList()[0].grp) ? it('grp', ICON.link || ICON.copy, `קיבוץ (${n}) – יזוזו יחד`, 'Ctrl+G') : '',
       this.selList().some(k => k.grp) ? it('ungrp', ICON.x, 'ביטול קיבוץ', 'Ctrl+Shift+G') : '',
       c && c.src !== 'pod' && c.src !== 'text' && ['video', 'image'].includes(clipInfo(this.p, c).kind) && trackOf(this.p, c.track)?.kind !== 'audio' ? it('gkey', ICON.wand, c.key?.on ? 'ביטול הסרת המסך הירוק' : 'הסרת מסך ירוק (רקע ירוק או כחול)', '') : '',
       c && c.src !== 'pod' && c.src !== 'text' && !c.frz && clipInfo(this.p, c).kind === 'video' && (libItem(this.p, c.src)?.has_audio ?? true) && trackOf(this.p, c.track)?.kind !== 'audio' && (c.vol ?? 1) > 0 ? it('detach', ICON.mic, 'הפרדת האודיו לערוץ נפרד', '') : '',
-      c && c.src === 'pod' && !c.frz && !rampSegs(c) && (c.vol ?? 1) > 0 && trackOf(this.p, c.track)?.kind !== 'audio' ? it('detachp', ICON.mic, 'הפרדת האודיו לערוץ נפרד', '') : '',
+      c && c.src === 'pod' && !isAudio(this.p) && !c.frz && !rampSegs(c) && (c.vol ?? 1) > 0 && trackOf(this.p, c.track)?.kind !== 'audio' ? it('detachp', ICON.mic, 'הפרדת האודיו לערוץ נפרד', '') : '',
       c && c.src !== 'pod' && c.src !== 'text' && c.ch == null && trackOf(this.p, c.track)?.kind === 'audio' && (libItem(this.p, c.src)?.channels ?? 2) >= 2 ? it('chs', ICON.wave, 'פיצול הסטריאו לערוצי מונו', '') : '',
       n ? it('del', ICON.trash, n > 1 ? `מחיקה (${n})` : 'מחיקה', 'Del') : '',
       '<div class="sep"></div>',
@@ -2265,7 +2323,7 @@ class Timeline {
     const r = m.getBoundingClientRect(); if (r.bottom > innerHeight - 8) m.style.top = Math.max(8, e.clientY - r.height) + 'px'; if (r.right > innerWidth - 8) m.style.left = Math.max(8, e.clientX - r.width) + 'px';
     m.onclick = ev => {
       const b = ev.target.closest('[data-m]'); if (!b || b.disabled) return; closeFloat();
-      ({ split: splitClip, copy: () => copyClips(), cut: () => copyClips(true), paste: () => pasteClips(), dup: duplicateClips, frz: () => freezeFrame(), shots: () => splitShots(c), del: deleteClip, grp: groupClips, ungrp: ungroupClips, detach: () => detachAudio(c), gkey: () => greenKey(c), detachp: () => detachPod(c), chs: () => splitChannels(c),
+      ({ split: splitClip, copy: () => copyClips(), cut: () => copyClips(true), paste: () => pasteClips(), dup: duplicateClips, frz: () => freezeFrame(), shots: () => splitShots(c), del: deleteClip, grp: groupClips, ungrp: ungroupClips, detach: () => detachAudio(c), gkey: () => greenKey(c), detachp: () => detachPod(c), enh: () => enhDlg({ clip: c }), chs: () => splitChannels(c),
         mk: toggleMarker, snap: toggleSnap, all: () => this.selectClips(tlOf(this.p).clips.slice()) })[b.dataset.m]();
     };
     return true;
@@ -2332,7 +2390,7 @@ class Timeline {
       if (!moved && Math.abs(ev.clientX - x0) < 4 && Math.abs(ev.clientY - y0) < 6) return;
       if (!moved) { pushUndo(); moved = true; this.cv.style.cursor = 'grabbing'; }
       const row = this.rowAt(y);
-      const target = row && (row.kind === 'audio') === isAud && !(isText && row.main) ? row.id : c.track;
+      const target = row && ((row.kind === 'audio') === isAud || row.main && isAud && isAudio(this.p)) && !(isText && row.main) ? row.id : c.track;
       if (target === 'V1') this.insertV1(c, T);
       else {
         const len = clipLen(c);
@@ -2482,7 +2540,7 @@ class Timeline {
     const row = this.rowAt(y), lib = e.dataTransfer.getData('text/x-lib');
     const place = it => {
       const aud = it.kind === 'audio';
-      let track = row && (row.kind === 'audio') === aud ? row.id : null;
+      let track = row && ((row.kind === 'audio') === aud || row.main && isAudio(this.p)) ? row.id : null;
       if (!track && !aud && y < TL.shotY) track = '+video';
       addClip(it, track, T);
     };
@@ -2544,7 +2602,7 @@ class Timeline {
       c.restore(); this.map = null;
     }
     // clips of the free timeline
-    for (const r of TL.rows) for (const k of tlOf(p).clips) if (k.track === r.id && (k.src !== 'pod' || k.frz)) this.drawClip(k, r, COL);
+    for (const r of TL.rows) for (const k of tlOf(p).clips) if (k.track === r.id && (k.src !== 'pod' || k.frz || isAudio(p) && r.main)) this.drawClip(k, r, COL);
     for (const r of TL.rows) for (const k of tlOf(p).clips) if (k.track === r.id) this.drawFade(k, r);
     // separators between V1 pieces + selection of a podcast piece
     for (const k of tlV1(p)) {
@@ -2621,7 +2679,7 @@ class Timeline {
     addEventListener('mousemove', move); addEventListener('mouseup', up);
   }
   drawClip(k, r, COL) {
-    const c = this.ctx, { kind, name } = clipInfo(this.p, k), it0 = libItem(this.p, k.src) || { kind, name };
+    const c = this.ctx, snd = k.src === 'pod' && isAudio(this.p), { kind, name } = snd ? { kind: 'audio', name: 'הקלטה' } : clipInfo(this.p, k), it0 = libItem(this.p, k.src) || { kind, name, has_audio: snd };
     const x = this.X(k.start), w = Math.max(2, clipLen(k) * this.pps - 1), y = r.y, h = r.h;
     if (x + w < 0 || x > this.W) return;
     const tr = trackOf(this.p, k.track), it = tr?.kind === 'audio' && it0.kind !== 'audio' ? { ...it0, kind: 'audio' } : it0, dimmed = tr?.hidden || tr?.muted || (k.track === 'V1' && this.p.settings.video_off);
@@ -2635,7 +2693,7 @@ class Timeline {
       for (let q = Math.max(x, x + Math.floor((0 - x) / tw) * tw); q < Math.min(x + w, this.W); q += tw) c.drawImage(im, q, y + 16, tw, th);
       c.globalAlpha = dimmed ? 0.35 : 1;
     }
-    const wv = !k.frz && it.has_audio && this.waves?.['lib:' + it.id], ksp = clipSp(k);
+    const wv = !k.frz && it.has_audio && (snd ? audioView.wave : this.waves?.['lib:' + it.id]), ksp = clipSp(k);
     if (wv && wv.peaks.length && (it.kind === 'audio' || !im || h > 50)) {
       const pk = wv.peaks, rate = wv.rate, mid = it.kind === 'audio' ? y + h / 2 + 6 : y + h - 8, amp = it.kind === 'audio' ? (h - 18) / 2 : 6;
       c.fillStyle = '#ffffffb0';
@@ -2833,7 +2891,7 @@ document.addEventListener('keydown', e => {
 function tlEdit(fn) {
   const p = S.p, n0 = tlOf(p).tracks.length;
   pushUndo(); fn(); tlNorm(p); saveTL();
-  S.player?.seqChanged();
+  S.player?.seqChanged(); audioView.check();
   if (S.tl) { if (tlOf(p).tracks.length !== n0) S.tl.relayout(); else { S.tl.loadWaves(); S.tl.resize(); } }
   renderClipProps(); updTlInfo();
 }
@@ -2851,6 +2909,9 @@ function addClip(it, track, T) {
   tlEdit(() => {
     const c = { id: newId(), track: 'V1', src: it.id, start: 0, in: 0, out: r4(len), vol: 1 };
     const free = id => S.tl.fits(id, T, len, c.id) === T;
+    if (it.kind === 'audio' && isAudio(p) && (!track || track === 'V1')) {  // sound-only project: the main track holds recordings
+      tlOf(p).clips.push(c); S.tl.insertV1(c, track ? T : 1e9); S.tl.clipSel = c.id; return;
+    }
     if (it.kind === 'audio') {
       c.duck = 12;  // music goes down by itself when someone talks
       if (!(track && trackOf(p, track)?.kind === 'audio' && free(track))) track = tlOf(p).tracks.find(x => x.kind === 'audio' && free(x.id))?.id || newTrack('audio');
@@ -3205,11 +3266,98 @@ function micMenu(r, x, y) {
   closeFloat();
   const m = document.createElement('div'); m.className = 'menu float cmenu';
   m.style.cssText = `display:block;position:fixed;left:${x}px;top:${y}px`;
-  m.innerHTML = it('free', ICON.cut, 'עריכת האודיו: פיצול, חיתוך והזזה') + (!mapped && n >= 2 ? it('split', ICON.wave, `פיצול הסטריאו ל-${n} ערוצי מונו (דובר בכל ערוץ)`) : '')
+  m.innerHTML = it('enh', ICON.wand, 'שיפור איכות השמע וניקוי רעשים…') + it('free', ICON.cut, 'עריכת האודיו: פיצול, חיתוך והזזה') + (!mapped && n >= 2 ? it('split', ICON.wave, `פיצול הסטריאו ל-${n} ערוצי מונו (דובר בכל ערוץ)`) : '')
     + it('fx', ICON.fx, 'אפקטים (VST)…') + it('mute', r.muted ? ICON.vol : ICON.voloff, r.muted ? 'החזרת הסאונד' : 'השתקה') + it('del', ICON.trash, 'מחיקת הערוץ');
   document.body.appendChild(m);
   const b = m.getBoundingClientRect(); if (b.bottom > innerHeight - 8) m.style.top = Math.max(8, y - b.height) + 'px'; if (b.right > innerWidth - 8) m.style.left = Math.max(8, x - b.width) + 'px';
-  m.onclick = ev => { const q = ev.target.closest('[data-m]'); if (!q) return; closeFloat(); ({ free: () => micToClips(r), split: () => micSplit(r), fx: () => fxPanel(`mic:${r.a.id}:${r.ch}`), mute: () => S.tl.trackAct('mute:' + r.key), del: () => micDelete(r) })[q.dataset.m](); };
+  m.onclick = ev => { const q = ev.target.closest('[data-m]'); if (!q) return; closeFloat(); ({ enh: () => enhDlg({ mid: r.a.id }), free: () => micToClips(r), split: () => micSplit(r), fx: () => fxPanel(`mic:${r.a.id}:${r.ch}`), mute: () => S.tl.trackAct('mute:' + r.key), del: () => micDelete(r) })[q.dataset.m](); };
+}
+/* ---------------- better sound for a recording (server/enhance.py) ----------------
+   item.enh = {nr, q, pre, file, ok} on a media file: every clip made from the file, and the podcast mix, use the
+   improved copy. The original file never changes. */
+const ENH = [['clean', 'ניקוי רעשים', 'מסיר רעש רקע והד. הקול עצמו נשאר כמו שהוקלט', 0.8, 0, 'wave'],
+  ['phone', 'הקלטה מטלפון', 'ניקוי רעשים, וקול מלא, ברור וחזק יותר. גם להודעות קוליות', 0.8, 0.8, 'mic'],
+  ['strong', 'רעש חזק', 'רחוב, רוח, מזגן או אולם. ניקוי מלא ושיפור עדין של הקול', 1, 0.5, 'bolt']];
+/* the files a clip's sound comes from */
+function enhFor(p, c) {
+  if (c.src === 'pod') return p.audio.length ? p.audio.filter(a => !a.missing) : p.cameras.filter(x => x.id === p.sync?.reference && x.has_audio !== false && !x.missing);
+  const it = libItem(p, c.src); return it && it.has_audio && !it.missing ? [it] : [];
+}
+function enhFiles(p) {
+  const ref = p.audio.length ? [] : p.cameras.filter(x => x.has_audio !== false && (!p.sync || x.id === p.sync.reference));
+  return [...p.audio, ...ref, ...(p.library || []).filter(x => x.kind !== 'image' && x.has_audio)].filter(x => !x.missing);
+}
+function enhDlg({ clip = null, mid = null } = {}) {
+  const p = S.p, all = enhFiles(p);
+  if (!clip && !mid && S.tl?.clipSel) { const c = clipById(p, S.tl.clipSel); if (c && c.src !== 'text' && enhFor(p, c).length) clip = c; }
+  const from = clip ? enhFor(p, clip) : mid ? all.filter(x => x.id === mid) : [];
+  for (const x of from) if (!all.includes(x)) all.push(x);
+  if (!all.length) return toast('קודם מייבאים קובץ עם סאונד');
+  S.player?.pause(); S.mini?.pause();
+  let sel = from.length > 1 ? 'from' : (from[0] || all[0]).id;
+  const targets = () => sel === 'all' ? all : sel === 'from' ? from : all.filter(x => x.id === sel), main = () => targets()[0];
+  const init = main().enh, st = init ? { nr: init.nr, q: init.q, pre: init.pre } : { nr: ENH[1][3], q: ENH[1][4], pre: 'phone' };
+  const bg = dlg(`<div class="mh">${ICON.wand} שיפור איכות השמע</div><div class="mb">
+    ${all.length > 1 ? `<label class="dim">קובץ</label><select id="enF" style="width:100%;margin:4px 0 12px">${from.length > 1 ? `<option value="from">כל המיקרופונים (${from.length})</option>` : ''}${all.map(x => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(x.name)}${x.enh ? ' ✓' : ''}</option>`).join('')}<option value="all">כל קבצי השמע בפרויקט (${all.length})</option></select>` : `<div style="margin-bottom:10px"><b dir="auto" style="color:var(--text)">${esc(all[0].name)}</b></div>`}
+    <div class="modec">${ENH.map(([k, t, d, , , ic]) => `<button type="button" class="mcard" data-en="${k}">${ICON[ic]}<b>${t}</b><span>${d}</span></button>`).join('')}</div>
+    <div style="margin-top:12px"><div class="prop"><label>ניקוי רעשים</label><input type="range" min="0" max="1" step="0.05" data-ek="nr"><span class="v" data-ev="nr"></span></div>
+      <div class="prop"><label>שיפור הקול</label><input type="range" min="0" max="1" step="0.05" data-ek="q"><span class="v" data-ev="q"></span></div></div>
+    <div class="enab"><div class="segc"><button type="button" data-ab="before">${ICON.play} לפני</button><button type="button" data-ab="after">${ICON.play} אחרי</button></div><div class="pbar"><i id="enP" style="width:0"></i></div><span class="dim" id="enS">שומעים 12 שניות לפני שמחליטים</span></div>
+    <div class="note" style="margin-top:12px">חל על כל הקובץ, בכל הקליפים שלו. הקובץ המקורי במחשב לא משתנה. מיועד לדיבור: על מוזיקה לא כדאי להפעיל, כי היא נשמעת לתוכנה כמו רעש.</div></div>
+    <div class="mf"><button class="btn ghost" data-off style="margin-inline-end:auto" hidden>חזרה למקור</button><button class="btn" data-c>ביטול</button><button class="btn pri" data-o>החלה</button></div>`, 'enhm');
+  const au = {}; let playing = null, seq = 0;
+  const stop = () => { for (const a of Object.values(au)) a.pause(); playing = null; ab(); };
+  const ab = () => $$('[data-ab]', bg).forEach(b => { const on = playing === b.dataset.ab; b.classList.toggle('on', on); b.innerHTML = `${on ? ICON.pause : ICON.play} ${b.dataset.ab === 'before' ? 'לפני' : 'אחרי'}`; });
+  const show = () => {
+    $$('[data-en]', bg).forEach(b => b.classList.toggle('on', b.dataset.en === st.pre));
+    for (const k of ['nr', 'q']) { $(`[data-ek="${k}"]`, bg).value = st[k]; $(`[data-ev="${k}"]`, bg).textContent = st[k] > 0 ? Math.round(st[k] * 100) + '%' : 'כבוי'; }
+    $('[data-off]', bg).hidden = !targets().some(x => x.enh); $('[data-o]', bg).disabled = !(st.nr > 0 || st.q > 0);
+  };
+  const where = it => {  // the place in the file to listen to: the playhead, when it is on this file
+    const P = S.player, T = P?.T ?? 0;
+    if (!P) return 0;
+    const c = clip && clip.src === it.id ? clip : tlOf(p).clips.find(k => k.src === it.id && T >= k.start && T < k.start + clipLen(k));
+    if (c) return srcAt(c, Math.max(c.start, Math.min(T, c.start + clipLen(c))));
+    return p.sync?.sources?.[it.id] ? Math.max(0, P.srcTime(it, P.t)) : 0;
+  };
+  const listen = async k => {
+    if (playing === k) return stop();
+    const at = playing ? au[playing].currentTime : 0, me = ++seq, it = main(), key = [it.id, st.nr, st.q].join();
+    if (au.key !== key) {
+      stop(); $('#enS', bg).innerHTML = '<span class="spin"></span> מכין להשמעה…';
+      let r; try { r = await api(`/api/projects/${p.id}/enhance_try`, 'POST', { mid: it.id, t: where(it), nr: st.nr, q: st.q }); } catch (e) { if (bg.isConnected && me === seq) $('#enS', bg).textContent = e.message; return; }
+      if (!bg.isConnected || me !== seq) return;
+      for (const n of ['before', 'after']) { const a = new Audio(r[n]); a.preload = 'auto'; a.onended = stop; a.ontimeupdate = () => { if (playing === n) $('#enP', bg).style.width = a.currentTime / (a.duration || 12) * 100 + '%'; }; Object.defineProperty(au, n, { value: a, enumerable: true, configurable: true, writable: true }); }
+      Object.defineProperty(au, 'key', { value: key, enumerable: false, configurable: true, writable: true });
+      $('#enS', bg).textContent = r.net === false && st.nr > 0 ? 'ניקוי בסיסי: הרכיב החכם צריך אינטרנט בפעם הראשונה' : `מ-${tcs(r.t)} בהקלטה`;
+    }
+    for (const n of ['before', 'after']) if (n !== k) au[n].pause();
+    playing = k; au[k].currentTime = at; au[k].play().catch(() => { }); ab();
+  };
+  const close = () => { seq++; stop(); mo.disconnect(); bg.remove(); };
+  const mo = new MutationObserver(() => { if (!bg.isConnected) { seq++; for (const a of Object.values(au)) a.pause(); mo.disconnect(); } }); mo.observe(document.body, { childList: true });
+  const changed = () => { seq++; if (playing) stop(); show(); };
+  $$('[data-en]', bg).forEach(b => b.onclick = () => { const x = ENH.find(e => e[0] === b.dataset.en); Object.assign(st, { pre: x[0], nr: x[3], q: x[4] }); changed(); });
+  $$('[data-ek]', bg).forEach(r => r.oninput = () => { st[r.dataset.ek] = +r.value; st.pre = ENH.find(e => e[3] === st.nr && e[4] === st.q)?.[0] || ''; changed(); });
+  $$('[data-ab]', bg).forEach(b => b.onclick = () => listen(b.dataset.ab));
+  if ($('#enF', bg)) $('#enF', bg).onchange = e => { sel = e.target.value; const o = main().enh; if (o) Object.assign(st, { nr: o.nr, q: o.q, pre: o.pre }); changed(); };
+  const send = async off => {
+    const files = new Set(targets().map(x => x.file)), mids = all.filter(x => files.has(x.file)).map(x => x.id);  // the same recording may be both a mic and an editor file
+    close();
+    try {
+      const j = await api(`/api/projects/${p.id}/enhance`, 'POST', off ? { mids, off: true } : { mids, nr: st.nr, q: st.q, pre: st.pre });
+      S.jobsSeen[j.id] = 'queued'; pollJobs(); toast(off ? 'חוזרים לסאונד המקורי…' : 'משפר את השמע ברקע. אפשר להמשיך לעבוד, וזה יתחלף לבד כשיהיה מוכן', 5000);
+    } catch (e) { toast(e.message, 6000); }
+  };
+  $('[data-c]', bg).onclick = close; $('[data-o]', bg).onclick = () => send(false); $('[data-off]', bg).onclick = () => send(true);
+  show();
+}
+/* a file's sound was replaced: new players and waveforms */
+async function enhDone(mids) {
+  const p = S.p, q = await api('/api/projects/' + p.id).catch(() => null); if (!q || S.p !== p) return;
+  for (const k of ['cameras', 'audio', 'library']) for (const o of p[k] || []) if (mids.includes(o.id)) o.enh = (q[k] || []).find(x => x.id === o.id)?.enh;
+  if (S.tl) { for (const id of mids) for (const w of Object.keys(S.tl.waves || {})) if (w === 'lib:' + id || w === id || w.startsWith(id + ':')) delete S.tl.waves[w]; S.tl.loadWaves(); S.tl.draw(); }
+  S.voice = null; S.player?.seqChanged?.(); renderClipProps(); fxEnsure();
 }
 /* ---------------- VST effects on audio channels ----------------
    A chain = [{id, path, plugin, name, vendor, on, state}] on a microphone channel (p.audio[i].fx["<ch>"], -1 =
@@ -3671,7 +3819,7 @@ function updTlInfo() {
   const el = $('#tlinfo'); if (!el || !S.p) return;
   const n = tlOf(S.p).clips.length;
   const ns = S.tl ? S.tl.selList().length : 0;
-  el.textContent = `${n} ${n === 1 ? 'קליפ' : 'קליפים'} · ${tcs(tlDur(S.p))}` + (S.p.sync ? ` · ${S.p.segments.length} שוטים` : '') + (ns > 1 ? ` · נבחרו ${ns}` : '');
+  el.textContent = `${n} ${n === 1 ? 'קליפ' : 'קליפים'} · ${tcs(tlDur(S.p))}` + (S.p.sync && !isAudio(S.p) ? ` · ${S.p.segments.length} שוטים` : '') + (ns > 1 ? ` · נבחרו ${ns}` : '');
 }
 /* the subtitles selected on the timeline: their own appear effect (or the one of all subtitles) */
 function renderSubProps() {
@@ -3695,7 +3843,7 @@ function renderClipProps() {
   const ci = clipInfo(p, c), { name, it } = ci, kind = trackOf(p, c.track)?.kind === 'audio' && ci.kind === 'video' ? 'audio' : ci.kind;  // a video's detached sound is an audio clip
   const pod = kind === 'pod', aud = pod || it?.has_audio, layer = kind === 'video' || kind === 'image';
   const canSp = !c.frz && (pod || kind === 'video' || kind === 'audio');
-  const hasPrev = c.track === 'V1' && tlV1(p).indexOf(c) > 0;
+  const hasPrev = c.track === 'V1' && kind !== 'audio' && tlV1(p).indexOf(c) > 0, enhL = aud && !c.frz ? enhFor(p, c) : [];
   const pic = pod || kind === 'video' || kind === 'image', ce = effC(c, S.player.T);
   const csl = (k, label) => sl('col.' + k, label, -1, 1, 0.01, c.col?.[k] || 0, v => Math.round(v * 100));
   const sl = (id, label, min, max, step, val, fmt) => `<div class="prop"><label>${label}</label><input type="range" min="${min}" max="${max}" step="${step}" value="${val}" data-cp="${id}"><span class="v" data-cpv="${id}">${fmt(val)}</span></div>`;
@@ -3761,6 +3909,7 @@ function renderClipProps() {
     ${c.frz ? `<div class="note" style="margin:2px 0 8px">פריים קפוא מ-<span dir="ltr">${tcs(c.in)}</span>. גוררים את הקצוות כדי לשנות את האורך.</div>` : ''}
     <div class="sublbl">הופעה והיעלמות</div>${sl('fi', 'הופעה הדרגתית', 0, Math.min(5, r4(clipLen(c) / 2)), 0.05, c.fi || 0, v => +v > 0 ? (+v).toFixed(2) + 's' : 'כבוי')}${sl('fo', 'היעלמות הדרגתית', 0, Math.min(5, r4(clipLen(c) / 2)), 0.05, c.fo || 0, v => +v > 0 ? (+v).toFixed(2) + 's' : 'כבוי')}
     ${aud && !c.frz ? `<div class="prop vdbp"><label>עוצמה</label><input type="range" min="-60" max="12" step="0.5" value="${vol2db(c.vol ?? 1)}" data-cp="vdb"><span class="v vdb"><input type="number" id="cVdb" min="-60" max="12" step="0.5" value="${dbTxt(c.vol ?? 1)}" dir="ltr" title="dB · ‏0 = בלי שינוי, ‎-60 = שקט"><small>dB</small></span></div>` + sl('vox', 'קול אולפן', 0, 1, 0.05, c.vox || 0, v => +v > 0 ? pct(v) : 'כבוי') : ''}
+    ${enhL.length ? `<div class="row" style="gap:6px;flex-wrap:wrap;margin:6px 0"><button class="btn sm" id="cEnh" title="ניקוי רעשים, ושיפור הקלטות מטלפון או באיכות נמוכה">${ICON.wand} שיפור איכות השמע…</button>${enhL.every(x => x.enh) ? '<span class="tag ok">משופר</span>' : ''}</div>` : ''}
     ${aud && !c.frz && c.track !== 'V1' ? sl('duck', 'הנמכה בדיבור', 0, 24, 1, c.duck || 0, v => +v > 0 ? `−${v}dB` : 'כבוי')
       + `<div class="note" style="margin:2px 0 6px">${c.duck > 0 ? `הקליפ יורד ב-${c.duck}dB כשמישהו מדבר (הקו הצהוב בציר הזמן), ועולה בחזרה בהפסקות.` : 'מפעילים כדי שהמוזיקה תרד לבד כשמישהו מדבר.'}</div>` : ''}
     <div class="row" style="margin-top:10px;gap:6px;flex-wrap:wrap"><button class="btn sm" id="cSplit">${ICON.cut} פיצול<kbd>B</kbd></button><button class="btn sm" id="cDel">${ICON.trash} מחיקה<kbd>Del</kbd></button>${canSp && kind !== 'audio' ? `<button class="btn sm" id="cFrz">${ICON.snow} הקפאה<kbd>F</kbd></button>` : ''}</div>`;
@@ -3786,6 +3935,7 @@ function renderClipProps() {
   const dk = $('[data-cp="duck"]', box); if (dk) dk.onchange = () => renderClipProps();
   const vd = $('#cVdb', box); if (vd) { vd.onfocus = () => pushUndo(); vd.onchange = () => { const v = Math.max(-60, Math.min(12, parseFloat(vd.value) || 0)); c.vol = db2vol(v); vd.value = dbTxt(c.vol); $('[data-cp="vdb"]', box).value = vol2db(c.vol); live(); }; }
   const sb = $('[data-cp="stab"]', box); if (sb) sb.onchange = () => renderClipProps();
+  if ($('#cEnh')) $('#cEnh').onclick = () => enhDlg({ clip: c });
   if ($('#cStab')) $('#cStab').onclick = () => stabilizeClip(c, it);
   $$('#cFit button').forEach(b => b.onclick = () => tlEdit(() => { c.fit = b.dataset.v; }));
   $$('[data-fxl]', box).forEach(b => b.onclick = () => tlEdit(() => { const L = FX_LOOKS.find(x => x[0] === b.dataset.fxl); c.fx = L[0] ? { ...L[2], look: L[0] } : undefined; }));
@@ -4240,7 +4390,7 @@ function renderThumb() {
   drawThumb();
 }
 async function textTab() {
-  const p = S.p;
+  const p = S.p; if (isAudio(p) && !p.sync) return needSync('תמלול');
   if (!p.sync && !(p.library || []).length) return needSync('תמלול');
   $('#tab').innerHTML = `<div class="subgrid txgrid" style="grid-template-columns:1fr var(--gap) 460px">
     <div class="panel"><div class="ph"><span class="t">תמלול</span><span class="dim" id="txInfo"></span><span class="spacer"></span>
@@ -4283,6 +4433,15 @@ async function textTab() {
 
 /* ---------------- shared ---------------- */
 function needSync(title) {
+  if (isAudio(S.p)) {
+    const has = (S.p.library || []).some(x => x.kind === 'audio'), ed = curTab() === 'edit';
+    $('#tab').innerHTML = `<div class="panel" style="flex:1"><div class="emptyp"><div style="max-width:420px">${ICON.wave}
+      <div style="color:var(--text);font-weight:700;font-size:calc(15px*var(--fk));margin-bottom:6px">${ed || !has ? 'עוד אין הקלטות' : 'ההקלטה עוד לא תומללה'}</div>
+      <div style="margin-bottom:14px">${ed || !has ? 'מייבאים הקלטה מהטלפון, הודעה קולית, קובץ MP3 או WAV, והיא נכנסת ישר לציר הזמן.' : 'אחרי התמלול אפשר לערוך את ההקלטה לפי הטקסט: מוחקים מילים, והסאונד נחתך איתן.'}</div>
+      <div class="row" style="justify-content:center">${ed || !has ? `<button class="btn pri" id="nsAud">${ICON.imp} ייבוא הקלטות</button>` : `<button class="btn pri" onclick="autoEdit()">${ICON.wand} תמלול ההקלטה</button>`}</div></div></div></div>`;
+    if ($('#nsAud')) $('#nsAud').onclick = () => importAudio(null, add => { if (add.length) ed ? editTab() : go('edit'); });
+    return;
+  }
   $('#tab').innerHTML = `<div class="panel" style="flex:1"><div class="emptyp"><div style="max-width:420px">${ICON.wand}
     <div style="color:var(--text);font-weight:700;font-size:calc(15px*var(--fk));margin-bottom:6px">${title}: עוד אין עריכה</div>
     <div style="margin-bottom:14px">אחרי ייבוא המצלמות והמיקרופונים, "עריכה אוטומטית" מסנכרנת את הקבצים, מזהה מי מדבר ובונה את ציר הזמן.</div>
@@ -4339,7 +4498,8 @@ function editTab() {
         ${prop('clean_floor', 'עומק ההשתקה', -40, 0, 1, v => v + 'dB')}
         ${prop('clean_hpf', 'High-pass', 0, 200, 10, v => v ? v + 'Hz' : 'כבוי')}
         <div class="note" style="margin:6px 0 8px">כל מיקרופון מנוקה בנפרד. הרעש מופחת, והמיקרופון יורד בכל פעם שהדובר שלו לא מדבר. ההשתקה צריכה ערוץ נפרד לכל דובר כדי לעבוד הכי טוב. השוואה: במצב <b>שמע</b> בוחרים "מיקס מקורי".</div>
-        <button class="btn sm pri" id="cleanBtn">${ICON.wand} החל ועבד מחדש</button></div></details>
+        <button class="btn sm pri" id="cleanBtn">${ICON.wand} החל ועבד מחדש</button>
+        <button class="btn sm" id="cleanEnh" style="margin-top:8px" title="להקלטה רועשת, מטלפון או באיכות נמוכה">${ICON.wand} שיפור איכות ההקלטה…</button></div></details>
       <details class="sec" id="silSec" ${S.silOpen ? 'open' : ''}><summary>הסרת שתיקות ו"אממ"</summary><div class="in" id="silBox"></div></details>
       <details class="sec" ${pod && !isGeneral(p) ? '' : 'hidden'}><summary>עריכה אוטומטית</summary><div class="in">
         ${prop('intro_split', 'שוט משותף בפתיחה', 0, 30, 1, v => v + 's')}${prop('min_shot', 'אורך שוט מינימלי', 0.5, 6, 0.1, v => v + 's')}
@@ -4369,7 +4529,12 @@ function editTab() {
   S.tl = new Timeline($('#tl'), S.player);
   if (S.seekTo != null) { const t = S.seekTo; S.seekTo = null; setTimeout(() => { S.player.seek(t); S.tl.sc.scrollLeft = Math.max(0, (m2T(p, t) ?? t) * S.tl.pps - 60); S.tl.draw(); }, 50); }
   bindTransport();
-  if (pod) audioView.init(p); else { $('#awave').style.display = 'none'; $('#awinfo').style.display = 'none'; }
+  if (isAudio(p)) {
+    for (const id of ['tAddV', 'tAddT', 'tTr', 'tFrz']) $('#' + id).hidden = true;
+    $('#tTr').previousElementSibling.previousElementSibling.hidden = true;
+  }
+  audioView.tl = isAudio(p) || !pod && !hasPic(p);
+  if (audioView.tl) audioView.initTl(p); else if (pod) audioView.init(p); else { $('#awave').style.display = 'none'; $('#awinfo').style.display = 'none'; }
   renderLib(); renderClipProps(); updTlInfo();
   $('#libSec').ontoggle = e => { S.libOpen = e.target.open; };
   $('#silSec').ontoggle = e => { S.silOpen = e.target.open; }; renderSil();
@@ -4417,6 +4582,7 @@ function editTab() {
   };
   bindSettings(() => S.player.frame(true));
   $('#cleanSec').ontoggle = e => { S.openClean = e.target.open; };
+  $('#cleanEnh').onclick = () => enhDlg();
   $('#cleanBtn').onclick = async () => {
     try { await api(`/api/projects/${p.id}/run`, 'POST', { steps: ['mix'] }); S.openClean = true; S.audioSrc = 'mix'; pollJobs(); toast('מעבד את הסאונד…'); } catch (e) { toast(e.message); }
   };
@@ -4437,24 +4603,52 @@ const audioView = {
     return L;
   },
   async init(p) {
-    this.p = p; this.cv = $('#awave'); this.ctx = this.cv.getContext('2d');
+    this.bind(p);
     const src = this.sources(p);
     if (!src.find(x => x.k === S.audioSrc)) S.audioSrc = 'mix';
     $('#asrc').innerHTML = src.map(x => `<option value="${x.k}" ${x.k === S.audioSrc ? 'selected' : ''}>${esc(x.label)}</option>`).join('');
     $('#asrc').onchange = e => this.select(e.target.value);
     $$('#modeSeg button').forEach(b => b.onclick = () => this.setMode(b.dataset.mode === 'a'));
-    this.cv.addEventListener('mousedown', e => {
-      const r = this.cv.getBoundingClientRect(), x0 = e.clientX, t0 = S.player.t, pps = r.width / this.span;
-      const move = ev => S.player.seek(t0 - (ev.clientX - x0) / pps);
-      const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); };
-      if (e.detail === 2) S.player.seek(t0 + (e.clientX - r.left - r.width / 2) / pps);
-      addEventListener('mousemove', move); addEventListener('mouseup', up);
-    });
-    this.cv.addEventListener('wheel', e => { e.preventDefault(); if (e.ctrlKey || e.altKey) this.span = Math.max(2, Math.min(120, this.span * (e.deltaY > 0 ? 1.25 : 0.8))); else S.player.seek(S.player.t + e.deltaY / 400 * this.span / 4); }, { passive: false });
-    new ResizeObserver(() => this.resize()).observe($('.viewer'));
-    S.player.cbs.push(t => { if (S.player.audioOnly) this.draw(t); });
     this.setMode(S.player.audioOnly);
     await this.select(S.audioSrc, true);
+  },
+  /* sound without any picture: the big waveform shows the timeline itself (all its clips), in timeline time */
+  initTl(p) {
+    this.bind(p); this.wave = null; this.srcColor = null;
+    $('#modeSeg').hidden = $('#asrc').hidden = true; $('#stage').style.display = 'none'; $('#fmtSeg').style.display = 'none';
+    this.cv.style.display = 'block'; $('#awinfo').style.display = '';
+    $('#awinfo').innerHTML = `${ICON.wave}<span class="dim">גרירה: גלילה · Ctrl+גלגלת: זום · לחיצה כפולה: קפיצה</span>`;
+    S.player.setAudioOnly(true); this.resize();
+    if (p.sync) api(`/api/projects/${p.id}/waveform?rel=${encodeURIComponent('cache/mix.m4a')}`).then(w => { this.wave = w; this.draw(this.now()); S.tl?.draw(); }).catch(() => { });
+  },
+  /* a video or picture joined a sound-only timeline: show the picture again */
+  check() { if (this.tl && S.tl && !isAudio(S.p) && $('#awave') && hasPic(S.p)) { this.tl = false; const T = S.player.T; S.player.destroy(); editTab(); S.player.seekT(T); } },
+  now() { return this.tl ? S.player?.T || 0 : S.player?.t || 0; },
+  go(t) { this.tl ? S.player.seekT(t) : S.player.seek(t); },
+  /* loudest moment (0..255) of the timeline in [a, b) */
+  tlPeak(a, b) {
+    let m = 0;
+    for (const c of this._clips) {
+      if (b <= c.start || a >= c.start + c._len) continue;
+      const w = c.src === 'pod' ? this.wave : S.tl?.waves?.['lib:' + c.src]; if (!w) continue;
+      const i0 = Math.floor(srcAt(c, Math.max(a, c.start)) * w.rate), i1 = Math.max(i0 + 1, Math.ceil(srcAt(c, Math.min(b, c.start + c._len)) * w.rate));
+      let v = 0; for (let i = Math.max(0, i0); i < i1 && i < w.peaks.length; i++) if (w.peaks[i] > v) v = w.peaks[i];
+      m = Math.max(m, v * Math.min(1.4, c.vol ?? 1) * duckGain(c, a) * fadeG(c, a));
+    }
+    return Math.min(255, m);
+  },
+  bind(p) {
+    this.p = p; this.cv = $('#awave'); this.ctx = this.cv.getContext('2d');
+    this.cv.addEventListener('mousedown', e => {
+      const r = this.cv.getBoundingClientRect(), x0 = e.clientX, t0 = this.now(), pps = r.width / this.span;
+      const move = ev => this.go(t0 - (ev.clientX - x0) / pps);
+      const up = () => { removeEventListener('mousemove', move); removeEventListener('mouseup', up); };
+      if (e.detail === 2) this.go(t0 + (e.clientX - r.left - r.width / 2) / pps);
+      addEventListener('mousemove', move); addEventListener('mouseup', up);
+    });
+    this.cv.addEventListener('wheel', e => { e.preventDefault(); if (e.ctrlKey || e.altKey) this.span = Math.max(2, Math.min(120, this.span * (e.deltaY > 0 ? 1.25 : 0.8))); else this.go(this.now() + e.deltaY / 400 * this.span / 4); }, { passive: false });
+    new ResizeObserver(() => this.resize()).observe($('.viewer'));
+    S.player.cbs.push(() => { if (S.player.audioOnly) this.draw(this.now()); });
   },
   setMode(a) {
     S.audioMode = a; S.player.setAudioOnly(a);
@@ -4482,7 +4676,7 @@ const audioView = {
     const r = this.cv.parentElement.getBoundingClientRect(), dpr = devicePixelRatio || 1;
     this.W = r.width; this.H = r.height;
     this.cv.width = this.W * dpr; this.cv.height = this.H * dpr; this.cv.style.width = this.W + 'px'; this.cv.style.height = this.H + 'px';
-    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0); this.draw(S.player?.t || 0);
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0); this.draw(this.now());
   },
   draw(t) {
     const c = this.ctx, W = this.W, H = this.H; if (!c || !W) return;
@@ -4497,7 +4691,9 @@ const audioView = {
     }
     c.fillStyle = '#1d1f23'; c.fillRect(0, mid, W, 1);
     // waveform
-    const w = this.wave, act = this.p.activity;
+    const w = this.tl ? { rate: 50 } : this.wave, act = this.tl ? null : this.p.activity;
+    if (this.tl) this._clips = tlOf(this.p).clips.filter(x => x.src !== 'text' && !x.frz && !trackOf(this.p, x.track)?.muted).map(x => { const o = Object.create(x); o._len = clipLen(x); return o; });
+    const end = this.tl ? tlDur(this.p) * 50 : w?.peaks.length;
     if (w) {
       // bars are anchored in time (bar k always shows the same peaks) and snapped to whole pixels, so the
       // picture slides smoothly while playing instead of shimmering
@@ -4505,15 +4701,15 @@ const audioView = {
       const n = Math.max(1, Math.round(step * w.rate)), dt = n / w.rate, bpx = dt * pps;
       for (let k = Math.max(0, Math.floor(t0 / dt)); ; k++) {
         const tt = k * dt, x = Math.round((tt - t0) * pps); if (x > W) break;
-        const i0 = k * n; if (i0 >= w.peaks.length) break;
-        let v = 0; for (let i = i0; i < i0 + n && i < w.peaks.length; i++) v = Math.max(v, w.peaks[i]);
+        const i0 = k * n; if (i0 >= end) break;
+        let v = 0; if (this.tl) v = this.tlPeak(tt, tt + dt); else for (let i = i0; i < i0 + n && i < w.peaks.length; i++) v = Math.max(v, w.peaks[i]);
         const h = Math.max(1, Math.round(v / 255 * amp));
-        let col = this.srcColor || '#4c8dff';
+        let col = this.srcColor || (this.tl ? '#3fb5a5' : '#4c8dff');
         if (!this.srcColor && act) { const l = act.labels[Math.floor(tt / act.hop)]; col = l ? spkColor(l) : '#3a5a8c'; }
         c.fillStyle = col; c.globalAlpha = tt < t ? 0.95 : 0.55; c.fillRect(x, Math.round(mid) - h, Math.max(1, Math.round(bpx - gap)), h * 2); c.globalAlpha = 1;
       }
       // meter
-      const lv = (w.peaks[Math.floor(t * w.rate)] || 0) / 255;
+      const lv = (this.tl ? this.tlPeak(t, t + 0.02) : w.peaks[Math.floor(t * w.rate)] || 0) / 255;
       c.fillStyle = '#16181b'; c.fillRect(W - 22, 30, 10, H - 60);
       const mh = (H - 60) * lv; const gr = c.createLinearGradient(0, H - 30, 0, 30); gr.addColorStop(0, '#3fae5a'); gr.addColorStop(0.7, '#d7c23a'); gr.addColorStop(1, '#e5484d');
       c.fillStyle = gr; c.fillRect(W - 22, H - 30 - mh, 10, mh);
@@ -5222,7 +5418,15 @@ async function exportTab() {
         <td style="white-space:nowrap;width:100px">${e.audio ? '' : `<button class="btn sm ico ghost" data-yt="${esc(e.file)}" title="העלאה ליוטיוב">${YT_ICO}</button>`}<a class="btn sm ico ghost" href="/files/${p.id}/${encodeURI(e.file).replace(/#/g, "%23")}" target="_blank" title="צפייה">${ICON.play}</a><a class="btn sm ico ghost" href="/files/${p.id}/${encodeURI(e.file).replace(/#/g, "%23")}" download="${esc(e.name)}" title="הורדה">${ICON.dl}</a></td></tr>`).join('')}</tbody></table>`
       : `<div class="emptyp"><div>${ICON.out}עוד לא רונדר כלום</div></div>`}</div></div>
   </div><input type="file" id="fpick" hidden>`;
-  const aw = { kind: 'mix', clean: '1', fmt: 'wav', bits: '24', kbps: '192' };
+  if (isAudio(p)) {  // sound only: the audio part of the screen; the video part (black picture) on request
+    const box = $('#xgo').parentElement, keep = new Set([$('#rg'), $('#xname'), $('#xdirPick')].map(x => x.closest('.fld')));
+    const hide = []; for (const el of box.children) { if (el.querySelector('#awFmt')) break; if (!keep.has(el)) hide.push(el); }
+    hide.forEach(el => { el.hidden = true; el.dataset.d = el.style.display; el.style.display = 'none'; });
+    $('#awGo').classList.add('pri');
+    box.insertAdjacentHTML('beforeend', `<button class="btn sm ghost" id="xvid" style="width:100%;margin-top:10px" title="למשל להעלאת ההקלטה ליוטיוב">${ICON.film} צריך גם סרטון? ייצוא עם רקע שחור</button>`);
+    $('#xvid').onclick = () => { hide.forEach(el => { el.hidden = el.id === 'preWarn'; el.style.display = el.dataset.d; }); $('#xvid').remove(); $('#pres').scrollIntoView(); };
+  }
+  const aw = { kind: 'mix', clean: '1', fmt: isAudio(p) ? 'mp3' : 'wav', bits: '24', kbps: '192' };
   const AWK = [['awKind', 'kind'], ['awClean', 'clean'], ['awFmt', 'fmt'], ['awBits', 'bits'], ['awKbps', 'kbps']];
   const awRefresh = () => {
     AWK.forEach(([id, k]) => $$(`#${id} button`).forEach(b => b.classList.toggle('on', b.dataset.v === aw[k])));
@@ -5231,7 +5435,7 @@ async function exportTab() {
     $('#awGoT').textContent = mp3 ? 'ייצוא MP3' : 'ייצוא WAV';
     if (tlCustom(p) || !p.sync) {  // free timeline: the sound of the whole timeline (podcast pieces, clips, music)
       aw.kind = 'mix'; $('#awKind').closest('.fld').hidden = true; $('#awClean').closest('.fld').hidden = true; $('#awLoudF').hidden = false;
-      $('#awHint').textContent = 'קובץ סטריאו אחד עם כל הסאונד של ציר הזמן: הפודקאסט (אחרי ניקוי), הקליפים והמוזיקה. הטווח לפי הבחירה למעלה.';
+      $('#awHint').textContent = isAudio(p) ? 'קובץ סטריאו אחד עם כל ההקלטות והמוזיקה שבציר הזמן, אחרי העריכה והשיפור.' : 'קובץ סטריאו אחד עם כל הסאונד של ציר הזמן: הפודקאסט (אחרי ניקוי), הקליפים והמוזיקה. הטווח לפי הבחירה למעלה.';
       return;
     }
     $('#awHint').textContent = (aw.kind === 'stems' ? `קובץ מונו לכל דובר (${n}), מסונכרנים זה לזה ובלי נרמול – אפשר לגרור ישר לתוכנת הסאונד. ` : 'קובץ סטריאו אחד. ')

@@ -62,11 +62,11 @@ def _align_filters(p, a):
     return f
 
 
-def _parts(p, a, mapped, used):
+def _parts(p, a, mapped, used, orig=False):
     """[(input file, first ffmpeg filter (-> stereo), channels)] of one mic file: its mapped channels summed,
     or, for channels with effects (VST), the processed channel file on its own."""
-    from . import vst
-    src = store.media_path(p, a)
+    from . import vst, enhance
+    src = store.media_path(p, a) if orig else enhance.src(p, a)
     if not used:
         w = vst.mic_fx(p, a, -1)
         if w:
@@ -86,14 +86,15 @@ def _parts(p, a, mapped, used):
     return out
 
 
-def _raw_mix(p, out, codec, progress):
+def _raw_mix(p, out, codec, progress, orig=False):
+    """orig: from the files as recorded, without the sound improvement (enhance.py), to compare with."""
     dur = p["sync"]["duration"]
     args, chains = [], []
     tracks = [a for a in _tracks(p) if not (_chans(a)[0] and not _chans(a)[1])] or _tracks(p)[:1]
     for a in tracks:
         mapped, audible = _chans(a)
         used = [i for i, _ in audible] if mapped and audible else [i for i, s in enumerate(a.get("channel_map") or []) if s]
-        for path, first in _parts(p, a, mapped, used):  # mapped mic channels -> summed to the center
+        for path, first in _parts(p, a, mapped, used, orig):  # mapped mic channels -> summed to the center
             k = len(chains)
             args += ["-i", str(path)]
             f = [first, "aresample=48000"] + _align_filters(p, a)
@@ -159,10 +160,10 @@ def process_audio(p, progress=lambda x: None, clean=True, t0=0.0, t1=None, mix_o
     SR = 48000
     total = int((t1 - t0) * SR)
     streams = []
-    from . import vst
+    from . import vst, enhance
     for a in _tracks(p):
         mapped, used = _chans(a)
-        src = store.media_path(p, a)
+        src = enhance.src(p, a) if clean else store.media_path(p, a)
         parts = []
         for i, sid in (used if mapped else [(-1, f"trk:{a['id']}")]):
             w = vst.mic_fx(p, a, i)  # effects (VST) on this channel: its processed file
@@ -270,7 +271,7 @@ def _build_mix(p, progress):
         media.run_ffmpeg(["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", f"{dur:.3f}", "-c:a", "pcm_s16le",
                           str(mixwav)], dur, lambda f: progress(f * 0.8))
     elif clean:
-        _raw_mix(p, cache / "mix_raw.m4a", ["-c:a", "aac", "-b:a", "128k"], lambda f: progress(f * 0.2))
+        _raw_mix(p, cache / "mix_raw.m4a", ["-c:a", "aac", "-b:a", "128k"], lambda f: progress(f * 0.2), orig=True)
         # sum in float, then limit to 16-bit: loud speakers talking together used to clip hard here
         fl = cache / "mix_float.wav"
         process_audio(p, lambda f: progress(0.2 + f * 0.5), clean=True, mix_out=fl, subtype="FLOAT")
@@ -322,7 +323,9 @@ def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progr
     W, H = out_size(s["format"], short)
     fps = int(s.get("fps") or 30)
     segs = [g for g in p["segments"] if g["end"] > t0 and g["start"] < t1] or \
-           [{"start": t0, "end": t1, "shot": p["cameras"][0]["id"], "zoom": 0}]
+           [{"start": t0, "end": t1, "shot": p["cameras"][0]["id"] if p["cameras"] else "black", "zoom": 0}]
+    if not p["cameras"]:  # a recording without video: subtitles, graphics and logo on black
+        segs = [{"start": t0, "end": t1, "shot": "black", "zoom": 0}]
     cams = {c["id"]: c for c in p["cameras"]}
     spk_order = [sp["id"] for sp in p["speakers"]]
     spk_cams = edit.speaker_cams(p)
@@ -335,7 +338,7 @@ def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progr
             key = (split_cams[0] if split_cams else p["cameras"][0]["id"], 0)
             g["shot"] = key[0]
         needed.setdefault(key, len(needed))
-    use_cams = sorted({k[0] for k in needed if k[0] != "split"} | (set(split_cams) if ("split", 0) in needed else set()))
+    use_cams = sorted({k[0] for k in needed if k[0] not in ("split", "black")} | (set(split_cams) if ("split", 0) in needed else set()))
 
     cache = store.path(p["id"], "cache")
     args, fc = [], []
@@ -375,6 +378,8 @@ def render(p, out_path, t0=0.0, t1=None, with_subs=True, with_intro=False, progr
         stack = "vstack" if s["format"] == "9:16" else "hstack"
         fc.append("".join(f"[sp_{c}]" for c in split_cams) + f"{stack}=inputs={n},"
                   f"{_fill(W, H)}[csplit_0]")
+    if ("black", 0) in needed:
+        fc.append(f"color=c=black:s={W}x{H}:r={fps}:d={D + 1:.4f},format=yuv420p,setsar=1[cblack_0]")
     labels = {k: (f"c{k[0]}_{k[1]}" if k[0] != "split" else "csplit_0") for k in needed}
     order = sorted(needed, key=lambda k: needed[k])
     # commands

@@ -5,7 +5,7 @@ import json
 import re
 import subprocess
 
-from . import store, media, timeline as TL
+from . import enhance, store, media, timeline as TL
 
 FILLERS = {"אממ", "אמ", "אממממ", "אמממ", "אה", "אהה", "אההה", "אהם", "הממ", "ממ", "מממ", "אום", "אהמ", "אמם",
            "um", "umm", "uh", "uhh", "uhm", "hmm", "hm", "erm", "er", "ah", "eh"}
@@ -56,7 +56,7 @@ def find(p, tl_raw, thr_db=-38.0, min_len=0.6, pad=0.15, fillers=True):
             path = mix if mix.exists() else None
         else:
             it = TL.lib_item(q, c["src"])
-            path = store.media_path(q, it) if it and it["kind"] == "video" and it.get("has_audio") else None
+            path = enhance.heard(q, it) if it and it["kind"] in ("video", "audio") and it.get("has_audio") else None
         if path:
             for s0, s1 in _silences(path, a, b - a, thr_db, min_len):
                 x0, x1 = to_T(s0), to_T(s1)

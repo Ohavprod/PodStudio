@@ -407,20 +407,20 @@ def mic_jobs(p):
 def mic_fx(p, a, ch):
     """Processed file of a mic channel (None: no effects on it). Rendered here if missing (prepare_mics renders
     them ahead, with progress)."""
-    from . import store
+    from . import enhance
     chain = mic_chain(a, ch)
     if not active(chain):
         return None
-    src = store.media_path(p, a)
+    src = enhance.src(p, a)
     pre, n = mic_pre(src, ch)
     return ready(p["id"], src, pre, n, chain) or ensure(p["id"], src, pre, n, chain, float(a.get("duration") or 0))
 
 
 def prepare_mics(p, progress=lambda f: None):
-    from . import store
+    from . import enhance
     js = mic_jobs(p)
     for k, (a, ch, chain) in enumerate(js):
-        src = store.media_path(p, a)
+        src = enhance.src(p, a)
         pre, n = mic_pre(src, ch)
         ensure(p["id"], src, pre, n, chain, float(a.get("duration") or 0),
                lambda f, k=k: progress((k + f) / len(js)))
@@ -455,7 +455,7 @@ def track_jobs(p, tl):
 
 def clip_fx(p, tl, c, render_missing=True, cancel=None):
     """Processed file to play instead of the clip's own file (None: its track has no effects)."""
-    from . import store, timeline as TL
+    from . import enhance, timeline as TL
     tr = next((t for t in tl["tracks"] if t["id"] == c["track"]), None)
     chain = (tr or {}).get("fx")
     if not active(chain) or c["src"] in ("pod", "text"):
@@ -464,7 +464,7 @@ def clip_fx(p, tl, c, render_missing=True, cancel=None):
     if not it:
         return None
     pre, n = track_pre(c)
-    src = store.media_path(p, it)
+    src = enhance.src(p, it, cancel) if render_missing else enhance.heard(p, it)
     w = ready(p["id"], src, pre, n, chain)
     if w or not render_missing:
         return w
@@ -472,21 +472,21 @@ def clip_fx(p, tl, c, render_missing=True, cancel=None):
 
 
 def prepare_tracks(p, tl, progress=lambda f: None, cancel=None):
-    from . import store
+    from . import enhance
     js = track_jobs(p, tl)
     for k, (_, it, pre, n, chain) in enumerate(js):
-        ensure(p["id"], store.media_path(p, it), pre, n, chain, float(it.get("duration") or 0),
+        ensure(p["id"], enhance.src(p, it, cancel), pre, n, chain, float(it.get("duration") or 0),
                lambda f, k=k: progress((k + f) / len(js)), preview=True, cancel=cancel)
     return len(js)
 
 
 def track_status(p, tl):
     """{"<track>|<item>|<ch>": "cache/fx/<h>.m4a"} for the preview: processed files that are ready."""
-    from . import store
+    from . import enhance
     out = {}
     for key, it, pre, n, chain in track_jobs(p, tl):
         try:
-            w, m = fx_paths(p["id"], store.media_path(p, it), pre, n, chain)
+            w, m = fx_paths(p["id"], enhance.heard(p, it), pre, n, chain)
         except OSError:
             continue
         if w.exists() and m.exists():
@@ -496,18 +496,18 @@ def track_status(p, tl):
 
 def prune(p):
     """Delete processed files no chain uses any more (each change of a plugin's settings makes a new one)."""
-    from . import store, timeline as TL
+    from . import enhance, store, timeline as TL
     d = store.path(p["id"], "cache", "fx")
     if not d.is_dir():
         return
     keep = set()
     try:
         for a, ch, chain in mic_jobs(p):
-            src = store.media_path(p, a)
+            src = enhance.heard(p, a)
             pre, n = mic_pre(src, ch)
             keep.update(x.name for x in fx_paths(p["id"], src, pre, n, chain))
         for _, it, pre, n, chain in track_jobs(p, TL.get(p)):
-            keep.update(x.name for x in fx_paths(p["id"], store.media_path(p, it), pre, n, chain))
+            keep.update(x.name for x in fx_paths(p["id"], enhance.heard(p, it), pre, n, chain))
     except OSError:
         return  # a source file is missing: better keep everything
     for f in d.iterdir():

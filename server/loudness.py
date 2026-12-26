@@ -41,14 +41,19 @@ def target(settings):
     return float(settings.get("lufs", -14)), -1.0
 
 
-def measure(path, t0=None, dur=None, lufs=-14.0, tp=-1.0):
+def measure_af(path, af):
+    """Loudness of a file after the filters `af`."""
+    return measure(path, af=af)
+
+
+def measure(path, t0=None, dur=None, lufs=-14.0, tp=-1.0, af=""):
     """First pass. Returns the measured values dict that loudnorm prints."""
     cmd = [media.ffbin(), "-hide_banner", "-nostats"]
     if t0:
         cmd += ["-ss", f"{float(t0):.4f}"]
     if dur:
         cmd += ["-t", f"{float(dur):.4f}"]
-    cmd += ["-i", str(path), "-vn", "-af", f"loudnorm=I={lufs}:TP={tp}:LRA=11:print_format=json", "-f", "null", "-"]
+    cmd += ["-i", str(path), "-vn", "-af", (af + "," if af else "") + f"loudnorm=I={lufs}:TP={tp}:LRA=11:print_format=json", "-f", "null", "-"]
     out = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="ignore", **media.NOWIN)
     m = re.search(r"\{[^{}]*\"input_i\"[^{}]*\}", out.stderr, re.S)
     if not m:
