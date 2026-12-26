@@ -1,5 +1,5 @@
 """PodStudio local server (FastAPI). Run:  python -m server"""
-import json, os, shutil, subprocess, sys, threading, time, traceback, uuid
+import asyncio, json, os, shutil, subprocess, sys, threading, time, traceback, uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, HTM
 from fastapi.staticfiles import StaticFiles
 
 from . import store, media, sync, speakers, edit, subtitles, render, podfile, update, loudness, graphics, shorts, fonts
-from . import timeline, color, matte, silence, voice, chapters, stabilize, youtube, vst
+from . import timeline, color, matte, silence, voice, chapters, stabilize, youtube, vst, convert
 from .recorder import REC
 
 from .appdirs import ROOT, FROZEN, CODE
@@ -128,7 +128,8 @@ def _relink_one(pid, mid, path):
         raise HTTPException(404, "הקובץ לא נמצא בפרויקט")
     path = os.path.abspath(path)
     try:
-        info = media.probe(Path(path))
+        path, conv = _ready_media(pid, "audio" if key == "audio" or it.get("kind") == "audio" else "clip", path, it["name"])
+        info = _info(_full(pid, path))
     except Exception as e:
         raise HTTPException(400, f"לא הצלחתי לקרוא את הקובץ: {e}")
     kind = it.get("kind") or ("video" if key == "cameras" else "audio")
@@ -163,6 +164,9 @@ def _relink_one(pid, mid, path):
             if x["id"] == mid:
                 x.update(upd)
                 x.pop("missing", None)
+                x.pop("conv", None)
+                x.pop("orig", None)
+                x.update(conv)
                 if not keep:
                     for k in ("proxy", "mask", "stab"):
                         x.pop(k, None)
@@ -172,7 +176,7 @@ def _relink_one(pid, mid, path):
                     x["thumb"] = None if os.path.isabs(path) else path
     store.update(pid, fn)
     _, fresh = _find_item(store.load(pid), mid)
-    if not keep or (kind == "image" and not fresh.get("thumb")):
+    if not keep or conv.get("conv") == "wait" or (kind == "image" and not fresh.get("thumb")):
         start_proxy(pid, fresh, key)
     return {"id": mid, "name": it["name"], "changed": abs((upd.get("duration") or old_dur) - old_dur) > 1.0}
 
@@ -269,9 +273,54 @@ def _same_lr(path):
         return False
 
 
-def _add_media(pid, kind, rel_or_abs, name):
-    full = Path(rel_or_abs) if os.path.isabs(rel_or_abs) else store.path(pid, rel_or_abs)
+def _full(pid, rel_or_abs):
+    return Path(rel_or_abs) if os.path.isabs(rel_or_abs) else store.path(pid, rel_or_abs)
+
+
+def _info(full):
     info = media.probe(full)
+    if info["duration"] <= 0 and Path(full).suffix.lower() not in timeline.IMAGE_EXT:
+        info["duration"] = convert.measure(full)  # recordings made in a browser do not say how long they are
+    return info
+
+
+def _conv_name(pid, name, ext):
+    safe = "".join(ch for ch in name if ch not in '\\/:*?"<>|').strip()[:80] or "file"
+    return f"media/{uuid.uuid4().hex[:4]}_{safe}.{ext}"
+
+
+def _ready_media(pid, kind, rel_or_abs, name):
+    """Recognise a less common format and swap it for a converted copy in the project's folder. Sound and pictures
+    are converted here (seconds); a long video is only marked (conv "wait") and start_proxy converts it in the
+    background, until then the original is used. Returns (file to use, fields for the media item)."""
+    full = _full(pid, rel_or_abs)
+    if kind == "logo" and full.suffix.lower() == ".svg":
+        return rel_or_abs, {}
+    target = convert.plan(full, "audio" if kind == "audio" else "clip")
+    if not target or (target == "wav" and kind not in ("audio", "clip")):  # sound where a picture is needed: refused later
+        return rel_or_abs, {}
+    if target == "mp4" and kind != "intro":
+        return rel_or_abs, {"conv": "wait"}
+    rel = _conv_name(pid, name, {"anim": "mp4"}.get(target, target))
+    job = Job(pid, "convert", f"המרה {convert.label(full, target)} – {name}")
+    job.status = "running"
+    try:
+        convert.run(full, store.path(pid, rel), target, lambda f: setattr(job, "progress", f), lambda: job.cancelled)
+        job.status, job.progress = "done", 1.0
+    except Exception as e:
+        job.status, job.error = "cancelled" if job.cancelled else "error", str(e)
+        raise
+    out = {"conv": convert.label(full, target)}
+    if os.path.isabs(rel_or_abs):
+        out["orig"] = rel_or_abs
+    else:  # the copy that was uploaded into the project is not needed any more
+        store.unlink(full)
+    return rel, out
+
+
+def _add_media(pid, kind, rel_or_abs, name):
+    rel_or_abs, conv = _ready_media(pid, kind, rel_or_abs, name)
+    info = _info(_full(pid, rel_or_abs))
     mid = kind[0] + uuid.uuid4().hex[:6]
     if kind == "logo":
         if not info["video"]:
@@ -286,12 +335,12 @@ def _add_media(pid, kind, rel_or_abs, name):
         store.update(pid, fn)
         return {"intro": rel_or_abs}
     if kind == "clip":  # free timeline: any video, picture or sound
-        return _add_clip_media(pid, rel_or_abs, name, info)
+        return _add_clip_media(pid, rel_or_abs, name, info, conv=conv)
     if kind == "camera" and not info["video"]:
         raise HTTPException(400, "בקובץ הזה אין וידאו")
     if kind == "audio" and not info["audio"]:
         raise HTTPException(400, "בקובץ הזה אין אודיו")
-    item = {"id": mid, "file": rel_or_abs, "name": name, "duration": info["duration"]}
+    item = {"id": mid, "file": rel_or_abs, "name": name, "duration": info["duration"], **conv}
     if kind == "camera":
         item.update(info["video"])
         item["has_audio"] = bool(info["audio"])
@@ -323,7 +372,7 @@ def _add_media(pid, kind, rel_or_abs, name):
     return item
 
 
-def _add_clip_media(pid, rel_or_abs, name, info, reuse=None):
+def _add_clip_media(pid, rel_or_abs, name, info, reuse=None, conv=None):
     ext = Path(rel_or_abs).suffix.lower()
     if info["video"] and (ext in timeline.IMAGE_EXT or info["duration"] < 0.05):
         kind = "image"
@@ -335,7 +384,7 @@ def _add_clip_media(pid, rel_or_abs, name, info, reuse=None):
         raise HTTPException(400, "אין בקובץ הזה וידאו, תמונה או צליל")
     item = {"id": "l" + uuid.uuid4().hex[:6], "file": rel_or_abs, "name": name, "kind": kind,
             "duration": timeline.IMAGE_LEN if kind == "image" else info["duration"],
-            "has_audio": bool(info["audio"])}
+            "has_audio": bool(info["audio"]), **(conv or {})}
     if info["audio"]:
         item["channels"] = info["audio"]["channels"]
     if info["video"]:
@@ -360,8 +409,26 @@ def start_proxy(pid, item, key="cameras"):
     job = Job(pid, "proxy", f"הכנת תצוגה מקדימה – {name}")
 
     def work(j):
+        nonlocal full, dur
+        upd, swap = {}, None
+        if item.get("conv") == "wait":
+            swap = _conv_name(pid, name, "mp4")
+            j.step = f"המרה {convert.label(full, 'mp4')}"
+            try:
+                convert.run(full, store.path(pid, swap), "mp4", lambda f: setattr(j, "progress", f), lambda: j.cancelled)
+                info = media.probe(store.path(pid, swap))
+                upd = {"file": swap, "conv": convert.label(full, "mp4"), "duration": info["duration"]}
+                upd.update(info["video"] if key == "cameras" else {k: info["video"][k] for k in ("width", "height")})
+                if os.path.isabs(item["file"]):
+                    upd["orig"] = item["file"]
+                full, dur = store.path(pid, swap), info["duration"]
+            except Exception as e:  # keep working from the original, as with any other file
+                if j.cancelled:
+                    raise
+                j.say(f"ההמרה לא הצליחה, ממשיכים עם הקובץ המקורי: {e}")
+                swap, upd = None, {"conv": None}
+            j.step, j.progress = "", 0.0
         th = store.path(pid, "proxies", f"{mid}.jpg")
-        upd = {}
         if kind in ("video", "image"):
             media.thumb(full, th, min(3, dur / 2) if kind == "video" else 0)
             upd["thumb"] = f"proxies/{mid}.jpg"
@@ -373,11 +440,21 @@ def start_proxy(pid, item, key="cameras"):
                               str(store.path(pid, "proxies", f"{mid}.m4a"))], dur, lambda f: setattr(j, "progress", f))
             upd["proxy"] = f"proxies/{mid}.m4a"
 
+        found = []
+
         def done(p):
             for c in p.get(key) or []:
-                if c["id"] == mid:
+                if c["id"] == mid and (not swap or c["file"] == item["file"]):
                     c.update(upd)
+                    found.append(c)
         store.update(pid, done)
+        if swap:
+            used = [x["file"] for k in ("cameras", "audio", "library") for x in store.load(pid).get(k) or []]
+            busy = any(x.pid == pid and x.status == "running" and x.kind not in ("proxy", "convert") for x in JOBS.values())
+            if not found:  # taken out of the project while it was converted
+                store.unlink(full)
+            elif not os.path.isabs(item["file"]) and item["file"] not in used and not busy:
+                store.unlink(store.path(pid, item["file"]))  # the uploaded copy; an export may still be reading it
     submit(job, work)
 
 
@@ -427,7 +504,7 @@ async def upload(pid: str, kind: str, file: UploadFile = File(...)):
         store.update(pid, add_lut)
         return {"lut": it}
     try:
-        return _add_media(pid, kind, rel, Path(file.filename).stem)
+        return await asyncio.to_thread(_add_media, pid, kind, rel, Path(file.filename).stem)
     except HTTPException:
         dst.unlink(missing_ok=True)
         raise
@@ -452,13 +529,44 @@ async def import_pick(pid: str, req: Request):
     added, errors = [], []
     for pth in r["paths"]:
         try:
-            added.append(_add_media(pid, kind, os.path.abspath(pth), Path(pth).stem))
+            added.append(await asyncio.to_thread(_add_media, pid, kind, os.path.abspath(pth), Path(pth).stem))
             _LAST_DIR["dir"] = str(Path(pth).parent)
         except HTTPException as e:
             errors.append(f"{Path(pth).name}: {e.detail}")
         except Exception as e:
             errors.append(f"{Path(pth).name}: {e}")
     return {"added": added, "errors": errors}
+
+
+@app.post("/api/convert")
+async def convert_files(req: Request):
+    """The converter: pick files, each becomes an MP3 / WAV / MP4 next to the original. No project needed."""
+    b = await req.json()
+    to = b.get("to")
+    if to not in ("mp3", "wav", "mp4"):
+        raise HTTPException(400, "אפשר להמיר ל-MP3, WAV או MP4")
+    paths = b.get("paths")
+    if not paths:
+        r = await asyncio.to_thread(podfile.pick_medias, "any", _LAST_DIR["dir"], f"אילו קבצים להמיר ל-{to.upper()}?")
+        if r.get("error"):
+            return r
+        paths = r["paths"]
+    out = []
+    for pth in paths:
+        if not os.path.isfile(pth):
+            raise HTTPException(400, f"הקובץ לא נמצא: {pth}")
+        _LAST_DIR["dir"] = str(Path(pth).parent)
+        job = Job(None, "convert", f"המרה {convert.label(pth, to)} – {Path(pth).stem}")
+
+        def work(j, src=pth):
+            return {"path": str(convert.convert(src, to, lambda f: setattr(j, "progress", f), lambda: j.cancelled))}
+        out.append(submit(job, work))
+    return {"jobs": out}
+
+
+@app.get("/api/convert")
+def convert_status(ids: str):
+    return [JOBS[i].to() for i in ids.split(",") if i in JOBS and JOBS[i].kind == "convert"]
 
 
 @app.post("/api/projects/{pid}/ensure_proxies")
@@ -601,7 +709,7 @@ async def link(pid: str, req: Request):
     pth = b["path"].strip().strip('"')
     if not os.path.isfile(pth):
         raise HTTPException(400, "הקובץ לא נמצא בנתיב הזה")
-    return _add_media(pid, b["kind"], os.path.abspath(pth), Path(pth).stem)
+    return await asyncio.to_thread(_add_media, pid, b["kind"], os.path.abspath(pth), Path(pth).stem)
 
 
 @app.delete("/api/projects/{pid}/media/{mid}")

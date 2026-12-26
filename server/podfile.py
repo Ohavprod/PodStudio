@@ -4,6 +4,7 @@ so a folder with the .pod + media can be moved or opened on another computer."""
 import json, os, subprocess, sys, time
 from pathlib import Path
 from . import store
+from .convert import VIDEO_GLOB, AUDIO_GLOB, IMAGE_GLOB
 from .appdirs import ROOT, FROZEN, CODE
 
 FORMAT = "podstudio-project"
@@ -62,7 +63,8 @@ def write(p, path=None):
 
 
 def _resolve(it, base):
-    for cand in (it.get("abs"), (base / it["rel"]) if it.get("rel") else None, base / Path(it.get("abs") or it["file"]).name):
+    for cand in (it.get("abs"), (base / it["rel"]) if it.get("rel") else None, base / Path(it.get("abs") or it["file"]).name,
+                 it.get("orig")):  # last: a converted copy that is gone, use the file it was made from
         if cand and Path(cand).is_file():
             return str(Path(cand).resolve())
     return None
@@ -155,10 +157,11 @@ def dialog(save, initial_name="episode.pod", initial_dir=None):
 
 
 MEDIA_TYPES = {
-    "video": [("וידאו", "*.mp4 *.mov *.mts *.m2ts *.mxf *.mkv *.avi *.webm *.MP4 *.MOV *.MTS"), ("כל הקבצים", "*.*")],
-    "audio": [("אודיו", "*.wav *.mp3 *.m4a *.aif *.aiff *.flac *.ogg *.WAV *.MP3"), ("וידאו", "*.mp4 *.mov *.mkv"), ("כל הקבצים", "*.*")],
-    "image": [("תמונה", "*.png *.jpg *.jpeg *.webp *.bmp *.gif"), ("כל הקבצים", "*.*")],
-    "any": [("מדיה", "*.mp4 *.mov *.mts *.mkv *.wav *.mp3 *.m4a *.flac *.png *.jpg *.jpeg"), ("כל הקבצים", "*.*")],
+    "video": [("וידאו", VIDEO_GLOB), ("כל הקבצים", "*.*")],
+    "audio": [("אודיו", AUDIO_GLOB), ("וידאו", VIDEO_GLOB), ("כל הקבצים", "*.*")],
+    "image": [("תמונה", IMAGE_GLOB), ("כל הקבצים", "*.*")],
+    "any": [("מדיה", f"{VIDEO_GLOB} {AUDIO_GLOB} {IMAGE_GLOB}"), ("וידאו", VIDEO_GLOB), ("אודיו", AUDIO_GLOB),
+            ("תמונה", IMAGE_GLOB), ("כל הקבצים", "*.*")],
 }
 
 
